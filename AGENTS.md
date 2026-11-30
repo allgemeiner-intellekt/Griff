@@ -1,9 +1,9 @@
 # Maintaining SuperCmd
 
-This personal fork preserves the owner's daily workflows. Read
-[personal-requirements](.agents/skills/personal-requirements/SKILL.md) for upstream
-review, feature decisions, development, and fixes. Full Raycast API parity is an
-upstream ambition, not a requirement to expand this fork's scope.
+This personal fork serves the owner's daily use. Read
+[personal-requirements](.agents/skills/personal-requirements/SKILL.md) when taking
+inventory of features, adding, changing, or removing one, or evaluating upstream
+changes. An ordinary fix whose intended behavior is clear does not need it.
 
 ## Start here
 
@@ -21,6 +21,9 @@ upstream ambition, not a requirement to expand this fork's scope.
   bounded work, and deferred risks.
 
 ## Behavior to preserve
+
+These rules hold unless the owner explicitly requests a change, including through
+a recorded feature decision they have asked to implement.
 
 - Preserve the app identity, user-data location, settings, preferences,
   credentials, existing extensions, and external service integrations. Treat

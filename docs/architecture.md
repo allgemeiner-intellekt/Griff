@@ -86,8 +86,8 @@ reset an unchanged schedule.
 ## Documentation ownership
 
 `AGENTS.md` contains shared working rules; `CLAUDE.md` only routes to it. The
-[personal requirements](../.agents/skills/personal-requirements/SKILL.md) define
-product scope. The [cloud build skill](../.agents/skills/cloud-build/SKILL.md)
+[personal requirements](../.agents/skills/personal-requirements/SKILL.md) record
+the owner's feature decisions. The [cloud build skill](../.agents/skills/cloud-build/SKILL.md)
 owns build and artifact procedures. `package.json` and the workflow remain the
 source of commands and runner configuration.
 

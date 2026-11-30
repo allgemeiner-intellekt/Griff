@@ -1,31 +1,76 @@
 ---
 name: personal-requirements
-description: Assess upstream changes, feature proposals, development, and fixes against the owner's personal SuperCmd requirements.
+description: The owner's requirements for this personal SuperCmd fork. Use when taking inventory of current or upstream features, recording what the owner wants kept, changed, added, or removed, or checking a proposed change against those decisions.
 ---
 
 # Personal requirements
 
-Confirmed with the owner on 2026-11-03.
+This skill records what the owner wants this application to be. The current
+code and upstream show what is available; only the owner's decisions make a
+feature a requirement.
 
-## Maintenance baseline
+## Principles
 
-This fork, `allgemeiner-intellekt/SuperCmd`, supports the owner's established daily use. Upstream is `SuperCmdLabs/SuperCmd`; its reduced activity motivates independent maintenance, rather than a new product roadmap.
+- The application serves the owner's daily use. Parity with upstream or
+  Raycast is not a goal.
+- Deciding on a feature and implementing that decision are separate steps.
+  Recording a decision does not authorize a code change.
+- The owner's current instruction overrides this record. Update the record
+  when a requirement changes.
+- Working rules that apply to every code change, including Chinese IME,
+  HyperKey, and data preservation, are in [AGENTS.md](../../../AGENTS.md).
+  They stay in force while a feature is undecided.
 
-- Preserve the existing application's behavior, configuration, and established workflows. Prioritize stability and fixes needed in actual use.
-- Review upstream commits and community PRs before adopting them. Assess security, dependency, performance, and compatibility changes for their underlying effects, even when their feature names appear unrelated.
-- Introduce features when needed. Full Raycast API parity is an upstream aspiration, not a requirement to implement every API in this personal fork. Preserve compatibility for existing extensions when changing the runtime.
-- Specific daily features and extension names have not been enumerated. Keep that uncertainty explicit; an unmentioned feature is not permission to remove or break it. Ask for a concrete workflow when a proposed trade-off needs one.
-- Chinese IME input in launcher search is a confirmed priority. While composing, Enter confirms text without executing a command; the next Enter after composition executes normally. Preserve IME candidate navigation and cancellation as well.
-- HyperKey is a confirmed usage requirement. Preserve the owner's configured source key and tap behavior across updates, and ship the native monitor in the installer. Combination keys trigger shortcuts without inserting characters into the focused input; normal typing resumes after the combination key is released.
+## Taking inventory
 
-## Confirmed choices
+- Describe features as the owner would meet them: what they do, how they are
+  reached, and what depends on them. Do not list source modules as features.
+- Verify behavior from the code or the running app. Upstream descriptions and
+  PR titles are leads, not evidence.
+- Note the source: this fork, upstream main, or an upstream PR.
+- Record new findings as `undecided`. Never infer a decision from usage,
+  code quality, or silence.
+- For a possible removal, state what else would stop working and what stored
+  data it leaves behind.
 
-- Support Apple Silicon Macs only at this stage; Intel support is outside the current build scope.
-- Produce installation packages for the owner, using manually triggered GitHub builds and manual downloads. The owner has no Apple Developer signing identity and does not need automatic updates.
-- The owner does not use the Claude GitHub App. Keep its automatic PR-review and `@claude` comment workflows removed and disabled in this fork. Review changes through the owner's chosen tools.
-- Retain the `SuperCmd` name, `com.supercmd.app` identity, and existing user-data location. Preserve settings, extension preferences, credentials, and other existing data when making changes.
-- Application identity and data separation may be reconsidered later. That is a future possibility, not a current migration task.
+## Decisions
 
-External extension, Canvas, and other service dependencies remain part of the existing behavior until a specific need justifies replacing them. Upstream inactivity alone does not authorize disabling these features.
+Only the owner sets a decision. Every recorded feature has one:
 
-For compilation, checks, packaging, and artifact retrieval, use [cloud-build](../cloud-build/SKILL.md).
+- `undecided`: leave it as is if present; do not introduce it if absent.
+- `keep`: preserve its current behavior.
+- `change`: bring it to the recorded requirement.
+- `add`: introduce it according to the recorded requirement.
+- `remove`: take it out and do not bring it back from upstream.
+
+A feature with no record is `undecided`.
+
+For `change`, `add`, and `remove`, record the implementation state separately:
+`not started`, `in progress`, or `done`, with a link to the issue or PR where
+one exists. For `change` and `add`, write a requirement specific enough to
+check. Record a reason when the owner gives one.
+
+## References
+
+Keep feature requirements in `references/`, one file per feature area, and read
+only the relevant ones. Create a file when its area is first discussed, and
+list it here. An area listed here is not necessarily fully inventoried; each
+file states its coverage.
+
+- [AI and voice](references/ai.md): AI providers, memory, and voice features.
+
+### Entry format
+
+Entries may be written in Chinese. Keep the decision and implementation values
+in English. Omit fields that do not apply.
+
+```markdown
+## <功能名称>
+
+- 决定：undecided | keep | change | add | remove
+- 现状：<用户能看到的行为、入口和依赖>
+- 需求：<期望行为>
+- 原因：<所有者给出的原因>
+- 来源：<本 fork、上游 main 或上游 PR>
+- 落实：not started | in progress | done（<issue 或 PR>）
+```

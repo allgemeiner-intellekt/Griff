@@ -7,6 +7,12 @@ description: Compile, test, check, package, or retrieve GitHub build artifacts f
 
 Run compilation, tests, checks, and packaging on GitHub where possible to avoid consuming local resources. Editing, commits, and pushes use the normal development workflow.
 
+## Distribution scope
+
+Build for Apple Silicon only; Intel is outside the current scope. The owner has
+no Apple Developer signing identity, triggers builds manually, installs manual
+downloads, and does not need automatic updates.
+
 ## Entry points
 
 - Repository: `allgemeiner-intellekt/SuperCmd`; upstream: `SuperCmdLabs/SuperCmd`.
