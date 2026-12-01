@@ -53,6 +53,7 @@ export const MAX_ITEMS = 1000;
 export const MAX_TEXT_LENGTH = 100_000; // Don't store huge text items
 export const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB max per image
 const INTERNAL_CLIPBOARD_PROBE_REGEX = /^__supercmd_[a-z0-9_]+_probe__\d+_[a-z0-9]+$/i;
+const MAX_DATE = 8.64e15; // Latest time a Date can represent
 const STALE_TEMP_REGEX = /^history\.json\.\d+\.[0-9a-f-]{36}\.tmp$/;
 
 export interface ClipboardStoreStatus {
@@ -277,7 +278,8 @@ export function createClipboardHistoryStore(options: {
         if (item.type === 'image') return !isImageGone(item.content);
         return !isTextLike(item) || isRecordableText(item.content);
       });
-      // Ids must name one entry; later duplicates get a new one.
+      // Ids must name one entry; later duplicates get a new one. Timestamps no
+      // date can have are capped, so that newer ones stay distinguishable.
       const seen = new Set<string>();
       return {
         ok: true,
@@ -285,7 +287,7 @@ export function createClipboardHistoryStore(options: {
         items: dedupe(kept).map((item) => {
           const id = seen.has(item.id) ? randomUUID() : item.id;
           seen.add(id);
-          return { ...item, id, pinned: Boolean(item.pinned) };
+          return { ...item, id, timestamp: Math.min(item.timestamp, MAX_DATE), pinned: Boolean(item.pinned) };
         }),
         images: imagePaths(all),
       };
@@ -567,7 +569,7 @@ export function createClipboardHistoryStore(options: {
     return path.basename(target).toLowerCase();
   }
 
-  /** The only place that deletes images. */
+  /** The only place that deletes images. Only call when the file on disk is known to be ours. */
   function deletePendingImages(remaining: readonly ClipboardItem[]): void {
     if (pendingImageDeletes.size === 0) return;
     try {
@@ -622,18 +624,9 @@ export function createClipboardHistoryStore(options: {
     // Evicted entries may come from `all` without ever having been in `items`.
     adopt(next, [...items, ...all]);
     const saved = state === 'ready' && save(next) === 'durable';
-    deleteMemoryOnlyImages();
     emitChange();
     // With only pinned entries left to evict, the capture itself is dropped.
     return saved && (capturedId === undefined || next.some((item) => item.id === capturedId));
-  }
-
-  /**
-   * Before the first read nothing in memory was ever stored, so its images may
-   * go. In a conflict the file on disk may refer to any image.
-   */
-  function deleteMemoryOnlyImages(): void {
-    if (state === 'unreadable') deletePendingImages(items);
   }
 
   /** `false` unless the edit is durable. A failed write leaves everything as it was. */
@@ -759,7 +752,6 @@ export function createClipboardHistoryStore(options: {
       if (state === 'ready' && commitEdit(next)) return true;
       if (state === 'ready' || [...stored].some((other) => other.id === id)) return false;
       adopt(next, items);
-      deleteMemoryOnlyImages();
       emitChange();
       return true;
     },

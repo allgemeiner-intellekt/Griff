@@ -191,7 +191,7 @@ for (const [label, history] of Object.entries(invalid)) {
     assert.equal(store.getStatus().unsaved, true);
     assert.throws(() => store.listOrphanImages());
     assert.equal(store.delete(capturedImage.id), true);
-    assert.equal(fs.existsSync(capturedImage.content), false, 'a memory-only image goes with its entry');
+    assert.equal(fs.existsSync(capturedImage.content), true, 'the unread file may refer to any image');
     assert.equal(store.pruneOlderThan(Infinity), 0);
     assert.equal(store.clear(), false, 'the preserved file still holds its entries');
     assert.deepEqual(contents(store), ['captured'], 'a refused edit changes nothing');
@@ -282,6 +282,39 @@ test('duplicate ids all load, later ones with a new id that the next save keeps'
   assert.equal(store.delete(store.list()[1].id), true);
   assert.deepEqual(contents(h.open()), ['one', 'three']);
   assert.deepEqual(h.open().list(), store.list());
+});
+
+test('an image captured before the first read is kept until the file is known not to refer to it', (t) => {
+  const h = fixture(t, { history: [] });
+  h.state.fault = 'read';
+  const store = h.open();
+  store.addImage(png());
+  store.addImage(png());
+  const [second, first] = store.list();
+  h.write([image('theirs', first.content, 1)]);
+  assert.equal(store.delete(first.id), true);
+  assert.equal(store.delete(second.id), true);
+  assert.equal(fs.existsSync(first.content), true);
+  assert.deepEqual(contents(h.open()), []);
+  h.state.fault = null;
+  assert.deepEqual(add(store, 'recovered'), { saved: true });
+  assert.deepEqual(h.disk().map((i) => i.content), ['recovered', first.content]);
+  assert.equal(fs.existsSync(first.content), true);
+  assert.equal(fs.existsSync(second.content), false, 'an unclaimed one goes with the first durable save');
+});
+
+test('timestamps beyond any date are capped, so new entries still never tie', (t) => {
+  const h = fixture(t, { history: [text('a', 'a', 1e20), text('b', 'b', 1e20), text('c', 'c', 1)] });
+  const store = h.open();
+  add(store, 'x');
+  add(store, 'y');
+  assert.deepEqual(contents(store), ['y', 'x', 'a', 'b', 'c']);
+  const times = store.list().map((i) => i.timestamp);
+  assert.ok(times[0] > times[1] && times[1] > times[2]);
+  const restarted = h.open();
+  assert.deepEqual(contents(restarted), contents(store));
+  assert.equal(add(restarted, 'z').saved, true);
+  assert.deepEqual(contents(h.open()), ['z', 'y', 'x', 'a', 'b', 'c']);
 });
 
 test('equal timestamps keep list order; new entries never tie', (t) => {
