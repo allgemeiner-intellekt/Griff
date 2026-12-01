@@ -536,9 +536,9 @@ export function createClipboardHistoryStore(options: {
     return path.basename(target).toLowerCase();
   }
 
-  /** The only place that deletes images. Only call when the file on disk is known to be ours. */
+  /** The only place that deletes images, and only while the file on disk is still ours. */
   function deletePendingImages(remaining: readonly ClipboardItem[]): void {
-    if (pendingImageDeletes.size === 0 || !areRegular(remaining)) return;
+    if (pendingImageDeletes.size === 0 || changedOnDisk() || !areRegular(remaining)) return;
     const referenced = new Set(imagePaths(remaining).map(imageKey));
     for (const [candidate, identity] of [...pendingImageDeletes]) {
       // Still claimed by another entry: it goes when the last claim does.
@@ -550,8 +550,15 @@ export function createClipboardHistoryStore(options: {
   /** Whether the entries' files in the images directory are all regular, or gone. */
   function areRegular(list: readonly ClipboardItem[]): boolean {
     try {
-      return imagePaths(list).every((image) =>
-        path.dirname(path.resolve(image)) !== imagesDir || inspect(path.resolve(image))?.isFile() !== false);
+      const directory = inspect(imagesDir);
+      return imagePaths(list).every((image) => {
+        const parent = path.dirname(image);
+        // By identity: an entry may spell the directory through another ancestor.
+        if (!directory || inspect(parent) === null) return true;
+        const { dev, ino } = fs.statSync(parent);
+        if (dev !== directory.dev || ino !== directory.ino) return true;
+        return inspect(path.join(parent, path.basename(image)))?.isFile() !== false;
+      });
     } catch {
       return false;
     }

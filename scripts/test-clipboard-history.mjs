@@ -1139,6 +1139,47 @@ for (const [label, make] of Object.entries({
   });
 }
 
+test('an image is kept when another instance publishes a reference to it before cleanup', (t) => {
+  const h = fixture(t);
+  const x = h.imageFile('x.png');
+  h.write([image('i', x, 1)]);
+  const store = h.open();
+  store.load();
+  const theirs = JSON.stringify([text('b', 'from B', 2), image('i', x, 1)]);
+  const fsync = h.faultFs.fsyncSync;
+  h.state.beforeRename = () => {
+    h.faultFs.fsyncSync = (fd) => {
+      h.faultFs.fsyncSync = fsync;
+      h.write(theirs); // B's rename lands while A flushes its own.
+      return fsync(fd);
+    };
+  };
+  store.delete('i');
+  h.state.beforeRename = null;
+  assert.equal(h.raw().toString(), theirs);
+  assert.equal(fs.existsSync(x), true);
+  store.load();
+  assert.equal(store.getStatus().state, 'conflict');
+  assert.equal(fs.existsSync(x), true);
+  assert.deepEqual(contents(h.open()), ['from B', x]);
+});
+
+test('an entry that reaches images through another ancestor counts too', (t) => {
+  const h = fixture(t);
+  const volume = path.join(h.userData, 'volume');
+  fs.symlinkSync(h.userData, volume);
+  const directory = path.join(volume, 'clipboard-history');
+  const x = h.imageFile('x.png');
+  const alias = path.join(h.images, 'alias.png');
+  fs.symlinkSync(x, alias);
+  for (const spelled of [alias, path.join(directory, 'images', 'alias.png'), `${h.images}//alias.png`]) {
+    h.write([image('i', path.join(directory, 'images', 'x.png'), 2), image('alias', spelled, 1)]);
+    const store = createClipboardHistoryStore({ directory });
+    assert.equal(store.delete('i'), false, spelled);
+    assert.equal(fs.readFileSync(alias, 'utf8'), 'img');
+  }
+});
+
 test('an entry spelled differently counts too; an absent or outside file does not', (t) => {
   const cases = [
     [(h) => `${h.images}/./alias.png`, false],
