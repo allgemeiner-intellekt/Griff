@@ -157,12 +157,13 @@ function dedupe(items: readonly ClipboardItem[]): ClipboardItem[] {
     const current = out[index];
     const newest = recency(item) > recency(current) ? item : current;
     const identity = current.pinned ? current : item.pinned ? item : newest;
+    const { metadata: _previous, ...rest } = identity;
     out[index] = {
-      ...identity,
+      ...rest,
       content: newest.content,
-      preview: newest.preview,
+      preview: newest.preview ?? buildPreview(newest.content),
       timestamp: newest.timestamp,
-      metadata: newest.metadata,
+      ...(newest.metadata ? { metadata: newest.metadata } : {}),
     };
   }
   return out;
