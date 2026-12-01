@@ -5,7 +5,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as v8 from 'v8';
 import { startMemoryDiagnostics, type HeapFigures, type ProcessMemory } from './memory-diagnostics';
-import { parseMemoryDiagnosticsViews } from '../shared/memory-diagnostics-views';
 
 const HEAP_REPLY_TIMEOUT_MS = 2_000;
 
@@ -53,24 +52,8 @@ function readMainHeap(): HeapFigures {
 }
 
 export function startElectronMemoryDiagnostics({ getLauncherWindow, getNativeHelpers }: Options): () => void {
-  let views: { pid: number; value: unknown } | null = null;
   let requestId = 0;
-  let pending: { id: number; settle: (reply: LauncherReply | null) => void } | null = null;
-
-  const watched = new WeakSet<WebContents>();
-  const watchDocument = (contents: WebContents) => {
-    if (watched.has(contents)) return;
-    watched.add(contents);
-    contents.on('did-start-navigation', (details) => {
-      // The document that announced these may be replaced by one that never
-      // loads. If it stays after all, it still answers samples for itself.
-      if (details.isMainFrame && !details.isSameDocument) views = null;
-    });
-    contents.on('render-process-gone', () => {
-      views = null;
-      pending?.settle(null);
-    });
-  };
+  let pending: { id: number; contents: WebContents; settle: (reply: LauncherReply | null) => void } | null = null;
 
   const launcherContents = () => {
     const win = getLauncherWindow();
@@ -78,27 +61,14 @@ export function startElectronMemoryDiagnostics({ getLauncherWindow, getNativeHel
     const contents = win.webContents;
     return contents.isDestroyed() || contents.isCrashed() ? null : contents;
   };
-  const isFromLauncher = (event: IpcMainEvent) => {
-    const contents = launcherContents();
-    return contents !== null && event.sender === contents && event.senderFrame === contents.mainFrame;
-  };
-
-  const onViews = (event: IpcMainEvent, payload: unknown) => {
+  const onAnswer = (event: IpcMainEvent, id: unknown, heap: unknown, views: unknown) => {
     try {
-      if (!isFromLauncher(event)) return;
-      // The preload reports on every load, so this runs before any view is recorded.
-      watchDocument(event.sender);
-      const value = parseMemoryDiagnosticsViews(payload);
-      views = value ? { pid: event.sender.getOSProcessId(), value } : null;
+      if (!pending || id !== pending.id || event.sender !== pending.contents) return;
+      if (event.senderFrame !== pending.contents.mainFrame) return;
+      pending.settle({ heap, views });
     } catch {}
   };
-  const onHeap = (event: IpcMainEvent, id: unknown, heap: unknown, mounted: unknown) => {
-    try {
-      if (pending && id === pending.id && isFromLauncher(event)) pending.settle({ heap, views: mounted });
-    } catch {}
-  };
-  ipcMain.on('memory-diagnostics-views', onViews);
-  ipcMain.on('memory-diagnostics-heap', onHeap);
+  ipcMain.on('memory-diagnostics-answer', onAnswer);
 
   const stop = startMemoryDiagnostics({
     now: Date.now,
@@ -116,12 +86,9 @@ export function startElectronMemoryDiagnostics({ getLauncherWindow, getNativeHel
     readMainHeap,
     readLauncher: () => {
       const win = getLauncherWindow();
-      const contents = launcherContents();
-      const pid = contents?.getOSProcessId() || null;
       return {
-        pid,
+        pid: launcherContents()?.getOSProcessId() || null,
         visible: win && !win.isDestroyed() ? win.isVisible() : null,
-        views: views && views.pid === pid ? views.value : null,
       };
     },
     askLauncher: () => new Promise((resolve) => {
@@ -135,15 +102,14 @@ export function startElectronMemoryDiagnostics({ getLauncherWindow, getNativeHel
       };
       const timer = setTimeout(() => settle(null), HEAP_REPLY_TIMEOUT_MS);
       timer.unref();
-      pending = { id, settle };
-      try { contents.send('memory-diagnostics-heap-request', id); } catch { settle(null); }
+      pending = { id, contents, settle };
+      try { contents.send('memory-diagnostics-request', id); } catch { settle(null); }
     }),
   });
 
   return () => {
     stop();
-    ipcMain.off('memory-diagnostics-views', onViews);
-    ipcMain.off('memory-diagnostics-heap', onHeap);
+    ipcMain.off('memory-diagnostics-answer', onAnswer);
     pending?.settle(null);
   };
 }

@@ -28,7 +28,7 @@ function exposeToRenderer(name: string, value: any): void {
   }
 }
 
-// What this document last reported, to answer main's memory samples with.
+// What this document has mounted, to answer main's memory samples with.
 let mountedViews: string[] = [];
 
 const electronAPI = {
@@ -39,14 +39,13 @@ const electronAPI = {
   // ─── Lifecycle ──────────────────────────────────────────────────
   /** Signal main process that the renderer React app has mounted. */
   rendererReady: (): void => { ipcRenderer.send('renderer-ready'); },
-  /** Kinds of view currently mounted, for the local memory record. */
-  reportMemoryDiagnosticsViews: (views: string[]): void => {
-    // Extensions can call this too: never retain or forward anything large. Main
-    // checks the allowlist; a sandboxed preload cannot import it.
+  /** Kinds of view currently mounted. Kept here until main takes a memory sample. */
+  setMemoryDiagnosticsViews: (views: string[]): void => {
+    // Extensions can call this too: never retain anything large. Main checks the
+    // allowlist; a sandboxed preload cannot import it.
     const isShort = Array.isArray(views) && views.length <= 22
       && views.every((view) => typeof view === 'string' && view.length <= 32);
     mountedViews = isShort ? Array.from(views) : [];
-    ipcRenderer.send('memory-diagnostics-views', mountedViews);
   },
 
   // ─── Calculator (SoulverCore) ───────────────────────────────────
@@ -1042,9 +1041,7 @@ if (!_contextIsolated) {
   const proc = process as any;
   let v8: any = null;
   try { v8 = require('v8'); } catch {}
-  // This document has not mounted a view yet.
-  ipcRenderer.send('memory-diagnostics-views', []);
-  ipcRenderer.on('memory-diagnostics-heap-request', (_event, id: number) => {
+  ipcRenderer.on('memory-diagnostics-request', (_event, id: number) => {
     const figures: Record<string, number> = {};
     try {
       const heap = v8.getHeapStatistics();
@@ -1062,6 +1059,6 @@ if (!_contextIsolated) {
       figures.blinkAllocatedBytes = blink.allocated * 1024;
       figures.blinkTotalBytes = blink.total * 1024;
     } catch {}
-    ipcRenderer.send('memory-diagnostics-heap', id, figures, mountedViews);
+    ipcRenderer.send('memory-diagnostics-answer', id, figures, mountedViews);
   });
 }

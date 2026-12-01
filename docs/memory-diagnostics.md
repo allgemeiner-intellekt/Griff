@@ -30,11 +30,17 @@ heap, external memory (MiB; `null` when unavailable).
 | --- | --- |
 | `physFootprintBytes`, `peakPhysFootprintBytes` | Kernel `phys_footprint` from `proc_pid_rusage`, now and lifetime peak. Includes compressed and swapped pages. `null` if the native addon is unavailable |
 | `residentBytes` | Electron `workingSetSize`, which is RSS. Excludes compressed and swapped pages, so it can fall while real usage grows. Electron's `privateBytes` is Windows-only |
-| `mainHeap`, `launcherHeap` | V8 figures for that isolate in bytes; `blink*` covers Blink's own heap. Other isolates (workers) are not included. `null` if the renderer did not answer within 2 s |
-| `launcher.views` | Mounted views; `null` while unknown (loading, crashed, or the app unmounted). Extensions hosted in the background are not views and are not listed |
+| `mainHeap`, `launcherHeap` | V8 figures for that isolate in bytes; `blink*` covers Blink's own heap. Other isolates (workers) are not included |
+| `launcher.views` | Mounted views, from the launcher document's own answer. Extensions hosted in the background are not views and are not listed |
+| `launcher.missing` | Why the view or `launcherHeap` is `null`: `no-launcher` (no live renderer), `no-answer` (within 2 s), `process-changed` (died or replaced meanwhile), `invalid-answer`, `not-mounted` (loading, or the app unmounted) |
 | `launcher.viewMountedWhileHidden` | A view other than the root list is still mounted in the hidden launcher. Views in their own window (`detached-*`) do not count |
 | `pid` with `createdAt` | Identifies one process lifetime; a change means it was restarted |
 | `samplingForSec` | Elapsed time since sampling started, on the same clock as the cadence |
+
+A launcher that hangs cannot say what it has open; its process memory is still
+recorded. Look at the last earlier sample with `launcher.views` set and the same
+launcher `pid` and `createdAt`; it stays until rotation drops it, so copy both
+files before they age out.
 
 Only Electron's own processes are listed. Native helpers and processes started by
 extensions are not. Process names are not recorded.

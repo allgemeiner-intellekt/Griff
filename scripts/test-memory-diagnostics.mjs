@@ -39,8 +39,8 @@ function harness(over = {}) {
   let clock = 0;
   const h = {
     files, timers, fail: {}, processes: [proc()],
-    launcher: { pid: 10, visible: false, views: ['extension'] },
-    heap: async () => ({ usedHeapBytes: 1 }), replyViews: undefined,
+    launcher: { pid: 10, visible: false }, views: ['extension'],
+    heap: async () => ({ usedHeapBytes: 1 }),
     records: () => [PREVIOUS, FILE].flatMap((f) => (files.get(f) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l))),
     async advance(ms) {
       const end = clock + ms;
@@ -69,7 +69,7 @@ function harness(over = {}) {
     readMainHeap: () => ({ usedHeapBytes: 2 }),
     askLauncher: async () => {
       const heap = await h.heap();
-      return heap && { heap, views: h.replyViews === undefined ? h.launcher.views : h.replyViews };
+      return heap && { heap, views: h.views };
     },
     directory: '/d',
     fs: {
@@ -119,7 +119,7 @@ test('record holds the documented fields and nothing else', async () => {
   assert.deepEqual(h.records(), [{
     v: 1, at: new Date(1_700_000_030_000).toISOString(), reason: 'launch', appVersion: '1.0',
     appUptimeSec: 30, samplingForSec: 30,
-    launcher: { visible: false, views: ['extension'], viewMountedWhileHidden: true },
+    launcher: { visible: false, views: ['extension'], viewMountedWhileHidden: true, missing: null },
     processes: [
       { pid: 10, type: 'Tab', launcher: true, createdAt: 1, residentBytes: 5 * MiB, physFootprintBytes: 100 * MiB, peakPhysFootprintBytes: 120 * MiB },
       { pid: 11, type: 'Other', launcher: false, createdAt: 1, residentBytes: null, physFootprintBytes: null, peakPhysFootprintBytes: null },
@@ -138,9 +138,10 @@ test('view allowlist rejects anything else, whole payload', () => {
 
 test('an unknown view is recorded as unknown, never verbatim', async () => {
   const h = harness();
-  h.launcher = { pid: 10, visible: 'secret', views: ['secret'] };
+  h.launcher = { pid: 10, visible: 'secret' };
+  h.views = ['secret'];
   await h.advance(m.FIRST_SAMPLE_DELAY_MS);
-  assert.deepEqual(h.records()[0].launcher, { visible: null, views: null, viewMountedWhileHidden: null });
+  assert.deepEqual(h.records()[0].launcher, { visible: null, views: null, viewMountedWhileHidden: null, missing: 'invalid-answer' });
   assert.ok(!h.files.get(FILE).includes('secret'));
 });
 
@@ -150,43 +151,49 @@ test('view mounted while hidden', async () => {
     [false, ['root', 'detached-window-manager'], false], [false, null, null],
   ]) {
     const h = harness();
-    h.launcher = { pid: 10, visible, views };
+    h.launcher = { pid: 10, visible };
+    h.views = views;
     await h.advance(m.FIRST_SAMPLE_DELAY_MS);
     assert.equal(h.records()[0].launcher.viewMountedWhileHidden, expected);
   }
 });
 
-test('the document answer wins over the last announcement, which is the fallback', async () => {
-  for (const [replyViews, heap, expected] of [
-    [['clipboard'], { usedHeapBytes: 1 }, ['clipboard']], [[], { usedHeapBytes: 1 }, null],
-    [['secret'], { usedHeapBytes: 1 }, null], [['clipboard'], null, ['extension']],
+test('without a usable answer, view and heap are null with a reason and memory is kept', async () => {
+  const heap = { usedHeapBytes: 1 };
+  for (const [missing, setUp] of [
+    ['no-launcher', (h) => { h.launcher = { pid: null, visible: null }; }],
+    ['no-answer', (h) => { h.heap = async () => null; }],
+    ['no-answer', (h) => { h.heap = async () => { throw error('gone'); }; }],
+    ['process-changed', (h) => { h.heap = async () => { h.launcher = { pid: 77, visible: false }; return heap; }; }],
+    ['process-changed', (h) => { h.heap = async () => { h.launcher = { pid: null, visible: false }; return null; }; }],
   ]) {
     const h = harness();
-    h.replyViews = replyViews;
-    h.heap = async () => heap;
+    setUp(h);
     await h.advance(m.FIRST_SAMPLE_DELAY_MS);
-    assert.deepEqual(h.records()[0].launcher.views, expected);
+    const [record] = h.records();
+    assert.equal(record.launcher.missing, missing);
+    assert.equal(record.launcher.views, null);
+    assert.equal(record.launcherHeap, null);
+    assert.equal(record.processes[0].physFootprintBytes, 100 * MiB);
+    assert.equal(record.processes[0].launcher, missing !== 'no-launcher');
   }
 });
 
-test('a launcher that dies while being asked leaves no stale view', async () => {
+test('a document that has not mounted a view still reports its heap', async () => {
   const h = harness();
-  h.heap = async () => { h.launcher = { pid: null, visible: false, views: null }; return null; };
+  h.views = [];
   await h.advance(m.FIRST_SAMPLE_DELAY_MS);
-  const [record] = h.records();
-  assert.deepEqual(record.launcher, { visible: false, views: null, viewMountedWhileHidden: null });
-  assert.equal(record.processes[0].launcher, true);
+  assert.equal(h.records()[0].launcher.missing, 'not-mounted');
+  assert.equal(h.records()[0].launcher.views, null);
+  assert.deepEqual(h.records()[0].launcherHeap, { usedHeapBytes: 1 });
 });
 
-test('a replacement process does not lend its view to the old one', async () => {
-  for (const heap of [null, { usedHeapBytes: 1 }]) {
-    const h = harness();
-    h.heap = async () => { h.launcher = { pid: 77, visible: false, views: ['root'] }; return heap; };
-    await h.advance(m.FIRST_SAMPLE_DELAY_MS);
-    assert.equal(h.records()[0].launcher.views, null);
-    assert.equal(h.records()[0].launcherHeap, null);
-    assert.equal(h.records()[0].processes[0].launcher, true);
-  }
+test('the last sample with a view stays in the log when the launcher hangs', async () => {
+  const h = harness();
+  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+  h.heap = async () => null;
+  await h.advance(m.SAMPLE_INTERVAL_MS);
+  assert.deepEqual(h.records().map((r) => [r.launcher.views, r.launcher.missing]), [[['extension'], null], [null, 'no-answer']]);
 });
 
 test('the preload bounds hold every allowlisted view', () => {
@@ -300,7 +307,7 @@ test('a new process, or a pid reused by one, is not growth; neither is a first o
 test('rotation stays within the fixed cap and keeps the newest records', async () => {
   const h = harness();
   h.processes = Array.from({ length: 200 }, (_, pid) => proc({ pid }));
-  h.launcher = { pid: 10, visible: true, views: [...MEMORY_DIAGNOSTICS_VIEWS] };
+  h.views = [...MEMORY_DIAGNOSTICS_VIEWS];
   let rotated = 0;
   for (let i = 0; i < 1200; i++) {
     const before = h.files.get(FILE)?.length ?? 0;
@@ -351,13 +358,6 @@ test('a partial line from a failed append does not corrupt the next record', asy
   const lines = h.files.get(FILE).trim().split('\n');
   assert.equal(lines.length, 2);
   assert.equal(JSON.parse(lines[1]).reason, 'launch');
-});
-
-test('an unanswered or failing launcher heap request still records the rest', async () => {
-  const h = harness();
-  h.heap = async () => { throw error('gone'); };
-  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
-  assert.equal(h.records()[0].launcherHeap, null);
 });
 
 test('dispose cancels the timer and is idempotent', async () => {
@@ -450,21 +450,15 @@ test('live Electron: production adapter and preload', { skip: skipLive && 'Elect
     else assert.ok(entry.residentBytes > MiB);
   }
   const seen = Object.fromEntries(Object.entries(result.records).map(([step, r]) =>
-    [step, [r.launcher.views, r.launcher.viewMountedWhileHidden, r.launcherHeap !== null]]));
+    [step, [r.launcher.views, r.launcher.missing, r.launcherHeap !== null]]));
   assert.deepEqual(seen, {
-    loaded: [['extension'], true, true],
-    oversized: [null, null, true],
-    // Navigations that do not replace the document leave it answering.
-    hungNavigation: [['extension'], true, true],
-    noContent: [['extension'], true, true],
-    reloaded: [['clipboard'], true, true],
-    wedged: [['clipboard'], true, false],
-    // Both happen while the sample waits for an answer that never comes.
-    crashedDuringSample: [null, null, false],
-    navigatedDuringSample: [null, null, false],
+    loaded: [['extension'], null, true],
+    oversized: [null, 'not-mounted', true],
+    reloaded: [['clipboard'], null, true],
+    wedged: [null, 'no-answer', false],
+    crashedDuringSample: [null, 'process-changed', false],
+    afterCrash: [['clipboard'], null, true],
   });
-  // The crash settled the outstanding request instead of waiting for its timeout.
-  assert.ok(result.crashSettledMs < 1500, `${result.crashSettledMs}`);
   for (const heap of [record.mainHeap, record.launcherHeap]) {
     assert.ok(heap.usedHeapBytes > 0, JSON.stringify(heap));
     for (const field of ['totalHeapBytes', 'externalBytes', 'nativeContexts', 'detachedContexts']) {

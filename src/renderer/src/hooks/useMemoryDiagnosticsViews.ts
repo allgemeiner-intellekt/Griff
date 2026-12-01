@@ -1,8 +1,8 @@
 /**
  * useMemoryDiagnosticsViews.ts
  *
- * Tells main which kinds of view are mounted, for the local memory record. Sends
- * only allowlisted identifiers and only when they change.
+ * Keeps the preload's note of which kinds of view are mounted, for the local memory
+ * record. No IPC: main reads it with its next sample.
  */
 
 import { useEffect } from 'react';
@@ -20,8 +20,8 @@ export function useMemoryDiagnosticsViews(fullViews: ViewState[], detached: View
   const key = [main, ...detached.filter((entry) => entry.mounted).map((entry) => entry.view)].join(',');
 
   useEffect(() => {
-    window.electron.reportMemoryDiagnosticsViews(key.split(',') as MemoryDiagnosticsView[]);
+    window.electron.setMemoryDiagnosticsViews(key.split(',') as MemoryDiagnosticsView[]);
   }, [key]);
 
-  useEffect(() => () => window.electron.reportMemoryDiagnosticsViews([]), []);
+  useEffect(() => () => window.electron.setMemoryDiagnosticsViews([]), []);
 }

@@ -784,7 +784,7 @@ export interface AutoQuitAppEntry {
 export interface ElectronAPI {
   // Lifecycle
   rendererReady: () => void;
-  reportMemoryDiagnosticsViews: (views: import('../../shared/memory-diagnostics-views').MemoryDiagnosticsView[]) => void;
+  setMemoryDiagnosticsViews: (views: import('../../shared/memory-diagnostics-views').MemoryDiagnosticsView[]) => void;
   // Calculator (SoulverCore)
   calculatorEvaluate: (expression: string) => Promise<SoulverResponse>;
   // Launcher

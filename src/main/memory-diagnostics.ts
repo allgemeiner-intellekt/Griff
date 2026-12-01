@@ -43,8 +43,6 @@ export interface ProcessMemory {
 export interface LauncherState {
   pid: number | null;
   visible: boolean | null;
-  /** Last views the renderer announced, used when it does not answer a sample. */
-  views: unknown;
 }
 
 export interface MemoryDiagnosticsDeps {
@@ -95,6 +93,9 @@ function viewMountedWhileHidden(visible: boolean | null, views: MemoryDiagnostic
 function isMissing(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'ENOENT';
 }
+
+/** Why a sample has no view or no launcher heap. */
+type MissingReason = 'no-launcher' | 'no-answer' | 'process-changed' | 'invalid-answer' | 'not-mounted';
 
 /** Starts sampling. The returned function stops it and is safe to call repeatedly. */
 export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void {
@@ -157,23 +158,27 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
 
   async function sample(reason: 'launch' | 'interval' | 'growth', at: number, processes: ProcessMemory[]): Promise<void> {
     const timestamp = new Date(deps.now()).toISOString();
-    const readLauncher = () => attempt(() => deps.readLauncher(), { pid: null, visible: null, views: null });
+    const readLauncher = () => attempt(() => deps.readLauncher(), { pid: null, visible: null });
     // The process list was read just now, so identify the launcher before waiting.
     const launcherPid = readLauncher().pid;
     const mainHeap = parseHeapFigures(attempt(() => deps.readMainHeap(), null));
-    const answer = await deps.askLauncher().catch(() => null);
+    const answer = launcherPid === null ? null : await deps.askLauncher().catch(() => null);
     if (disposed) return;
 
-    // Read after the wait: a crash or navigation meanwhile clears the fallback.
     const launcher = readLauncher();
-    // The document itself knows best what it has mounted. An empty list means
-    // nothing has mounted yet, which is unknown rather than the root view.
-    // Views and heap must belong to the process whose memory was read.
-    const sameProcess = launcher.pid === launcherPid;
-    const reply = sameProcess ? answer : null;
-    const launcherHeap = parseHeapFigures(reply?.heap);
-    const reported = parseMemoryDiagnosticsViews(reply ? reply.views : sameProcess ? launcher.views : null);
-    const views = reported && reported.length > 0 ? reported : null;
+    let missing: MissingReason | null = null;
+    let launcherHeap: HeapFigures | null = null;
+    let views: MemoryDiagnosticsView[] | null = null;
+    if (launcherPid === null) missing = 'no-launcher';
+    else if (launcher.pid !== launcherPid) missing = 'process-changed';
+    else if (!answer) missing = 'no-answer';
+    else {
+      launcherHeap = parseHeapFigures(answer.heap);
+      views = parseMemoryDiagnosticsViews(answer.views);
+      if (!launcherHeap || !views) missing = 'invalid-answer';
+      else if (views.length === 0) missing = 'not-mounted';
+      if (views?.length === 0) views = null;
+    }
     const visible = typeof launcher.visible === 'boolean' ? launcher.visible : null;
     await append(`${JSON.stringify({
       v: 1,
@@ -182,7 +187,7 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
       appVersion: deps.appVersion,
       appUptimeSec: Math.round(deps.uptimeSec()),
       samplingForSec: Math.round((at - startedAt) / 1000),
-      launcher: { visible, views, viewMountedWhileHidden: viewMountedWhileHidden(visible, views) },
+      launcher: { visible, views, viewMountedWhileHidden: viewMountedWhileHidden(visible, views), missing },
       processes: processes.map((entry) => ({
         pid: entry.pid,
         type: PROCESS_TYPES.includes(entry.type) ? entry.type : 'Other',
