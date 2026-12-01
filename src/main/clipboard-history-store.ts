@@ -10,7 +10,10 @@
  *   cannot be read or understood is never written over; captures then live in
  *   memory and `getStatus()` reports `unreadable`.
  * - Captures survive a failed save in memory and go out with the next one.
- *   Edits (delete, pin, move, prune, clear) apply only once they are durable.
+ *   Edits (delete, pin, move, prune, clear) apply only once they are written,
+ *   and report success only once they are durable.
+ * - The file on disk is the truth: if something else replaced it since we last
+ *   read or wrote it, it is read again before the next write.
  * - An image file is deleted only after a durable history stopped referencing
  *   it, and only if it is directly inside the images directory.
  */
@@ -54,7 +57,7 @@ export interface ClipboardStoreStatus {
   /** `unreadable`: the file on disk is preserved and this session is memory-only. */
   state: 'ready' | 'unreadable';
   reason?: 'read-failed' | 'invalid-format';
-  /** Memory holds captures that are not on disk. */
+  /** Memory holds changes that are not known to be durable. */
   unsaved: boolean;
 }
 
@@ -65,7 +68,7 @@ export interface OrphanImage {
 }
 
 export interface ClipboardHistoryStore {
-  /** Load, or retry an unreadable file / unsaved captures. Never drops memory. */
+  /** Load, or retry an unreadable file / unsaved changes. Never drops unsaved captures. */
   load(): void;
   list(): readonly ClipboardItem[];
   getById(id: string): ClipboardItem | null;
@@ -86,6 +89,8 @@ export interface ClipboardHistoryStore {
   /** Returns how many unpinned entries older than `cutoff` (ms) were removed. */
   pruneOlderThan(cutoff: number): number;
   clear(): boolean;
+  // In the `unreadable` state every edit is refused, except deleting a capture
+  // that exists only in memory.
 
   /** Read-only. Throws when orphans cannot be determined reliably. */
   listOrphanImages(): OrphanImage[];
@@ -190,6 +195,11 @@ export function createClipboardHistoryStore(options: {
   let staleTempsRemoved = false;
   // Image paths referenced by the history file as last read or written.
   let durableImages: string[] = [];
+  let durableIds = new Set<string>();
+  // Captured or touched since the last durable save.
+  const unsavedIds = new Set<string>();
+  // The file as last read or written; null when it was missing or unknown.
+  let diskIdentity: string | null = null;
   // Images of removed entries, waiting for a durable history without them.
   const pendingImageDeletes = new Set<string>();
   const listeners = new Set<() => void>();
@@ -207,15 +217,17 @@ export function createClipboardHistoryStore(options: {
   // ─── Reading ────────────────────────────────────────────────────
 
   function readHistoryFile():
-    | { ok: true; items: ClipboardItem[]; images: string[] }
+    | { ok: true; missing: boolean; items: ClipboardItem[]; images: string[] }
     | { ok: false; reason: 'read-failed' | 'invalid-format' } {
     let bytes: Buffer;
+    diskIdentity = null;
     try {
+      // Identify before reading, so a change in between is noticed later.
+      const identity = readIdentity();
+      if (identity === null) return { ok: true, missing: true, items: [], images: [] };
       bytes = fs.readFileSync(historyPath);
+      diskIdentity = identity;
     } catch (e) {
-      // A dangling symlink also reads as ENOENT, but its target is merely
-      // unavailable (e.g. an unmounted volume), not a missing history.
-      if (errorCode(e) === 'ENOENT' && isAbsent(historyPath)) return { ok: true, items: [], images: [] };
       console.error(`[Clipboard] History unreadable (${errorCode(e) || 'unknown error'}); refusing writes.`);
       return { ok: false, reason: 'read-failed' };
     }
@@ -223,7 +235,8 @@ export function createClipboardHistoryStore(options: {
       // Decode strictly: replacement characters would be written back later.
       const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
       const valid = Array.isArray(parsed) && parsed.every((item) =>
-        item && typeof item === 'object' && typeof item.type === 'string' && typeof item.content === 'string');
+        item && typeof item === 'object' && typeof item.id === 'string' && item.id
+        && typeof item.type === 'string' && typeof item.content === 'string' && Number.isFinite(item.timestamp));
       if (!valid) throw new Error('Invalid history format');
       const all = parsed as ClipboardItem[];
       const kept = all.filter((item) => {
@@ -232,6 +245,7 @@ export function createClipboardHistoryStore(options: {
       });
       return {
         ok: true,
+        missing: false,
         items: dedupe(kept).map((item) => ({ ...item, pinned: Boolean(item.pinned) })),
         images: imagePaths(all),
       };
@@ -239,6 +253,30 @@ export function createClipboardHistoryStore(options: {
       // Parse errors can quote clipboard contents, so do not log the exception.
       console.error('[Clipboard] History malformed; refusing writes.');
       return { ok: false, reason: 'invalid-format' };
+    }
+  }
+
+  /** Identity of the current file, or null if it is genuinely missing. Throws otherwise. */
+  function readIdentity(): string | null {
+    try {
+      const { dev, ino, size, mtimeMs, ctimeMs } = fs.statSync(historyPath);
+      return [dev, ino, size, mtimeMs, ctimeMs].join(':');
+    } catch (e) {
+      // A dangling symlink also reads as ENOENT, but its target is merely
+      // unavailable (e.g. an unmounted volume), not a missing history.
+      if (errorCode(e) === 'ENOENT' && isAbsent(historyPath)) return null;
+      throw e;
+    }
+  }
+
+  function changedOnDisk(): boolean {
+    try {
+      const identity = readIdentity();
+      // A file that vanished leaves nothing to lose; memory is written back.
+      if (identity === null) return state === 'unreadable';
+      return identity !== diskIdentity;
+    } catch {
+      return true;
     }
   }
 
@@ -261,32 +299,44 @@ export function createClipboardHistoryStore(options: {
     }
   }
 
-  function load(): void {
-    if (state !== 'ready') {
-      const result = readHistoryFile();
-      if (!result.ok) {
-        const changed = state !== 'unreadable' || reason !== result.reason;
-        state = 'unreadable';
-        reason = result.reason;
-        if (changed) emitChange();
-        return;
-      }
-      const captured = items;
-      state = 'ready';
-      reason = undefined;
-      durableImages = result.images;
-      if (captured.length === 0) {
-        items = withPinnedOrder(result.items);
-        console.log(`Loaded ${items.length} clipboard items from disk`);
-        emitChange();
-        return;
-      }
-      // The file became readable again: fold this session's captures into it.
-      commitCapture(withPinnedOrder(dedupe([...captured, ...result.items])));
+  /** Make the file's contents current, carrying over captures it does not have. */
+  function readFromDisk(): void {
+    const result = readHistoryFile();
+    if (!result.ok) {
+      const changed = state !== 'unreadable' || reason !== result.reason;
+      state = 'unreadable';
+      reason = result.reason;
+      if (changed) emitChange();
       return;
     }
-    if (unsaved) {
-      save(items);
+    state = 'ready';
+    reason = undefined;
+    durableImages = result.images;
+    durableIds = new Set(result.items.map((item) => item.id));
+    const carried = items.filter((item) => result.missing || unsavedIds.has(item.id));
+    const captured = new Map(carried.map((item) => [item.id, item]));
+    const onDisk = result.items.map((item) => {
+      const newer = captured.get(item.id);
+      captured.delete(item.id);
+      return newer && recency(newer) > recency(item)
+        ? { ...newer, pinned: item.pinned, pinnedOrder: item.pinnedOrder }
+        : item;
+    });
+    items = withPinnedOrder(dedupe([...captured.values(), ...onDisk]));
+    if (carried.length > 0) {
+      commitCapture(items);
+      return;
+    }
+    unsaved = false;
+    console.log(`Loaded ${items.length} clipboard items from disk`);
+    emitChange();
+  }
+
+  function load(): void {
+    if (state !== 'ready' || changedOnDisk()) {
+      readFromDisk();
+    } else if (unsaved) {
+      unsaved = save(items) !== 'durable';
       emitChange();
     }
   }
@@ -295,9 +345,9 @@ export function createClipboardHistoryStore(options: {
     if (state === 'new') load();
   }
 
-  /** Mutations retry a failed read (it may have been transient) before acting. */
+  /** Mutations first catch up with the disk: a failed read may have been transient. */
   function ensureWritable(): void {
-    if (state === 'new' || (state === 'unreadable' && reason === 'read-failed')) load();
+    if (state === 'new' || (state === 'unreadable' && reason === 'read-failed') || changedOnDisk()) readFromDisk();
   }
 
   // ─── Durable replacement ────────────────────────────────────────
@@ -308,12 +358,23 @@ export function createClipboardHistoryStore(options: {
       fd = fs.openSync(dir, 'r');
       fs.fsyncSync(fd);
       return true;
-    } catch {
-      return false;
+    } catch (e) {
+      // Some volumes cannot flush a directory at all; there is nothing to wait for.
+      return fd !== undefined && ['EINVAL', 'ENOTSUP', 'EOPNOTSUPP'].includes(errorCode(e) ?? '');
     } finally {
       if (fd !== undefined) {
         try { fs.closeSync(fd); } catch { /* best-effort cleanup */ }
       }
+    }
+  }
+
+  /** Create `dir` if needed and flush the directories that gained an entry. */
+  function ensureDirectory(dir: string): void {
+    const created = fs.mkdirSync(dir, { recursive: true });
+    if (!created) return;
+    for (let parent = path.dirname(dir); ; parent = path.dirname(parent)) {
+      fsyncDirectory(parent);
+      if (parent === path.dirname(created) || parent === path.dirname(parent)) return;
     }
   }
 
@@ -355,12 +416,15 @@ export function createClipboardHistoryStore(options: {
     } catch { /* best-effort cleanup */ }
   }
 
-  /** Replace history.json with `next`. Only call when the state is `ready`. */
-  function save(next: readonly ClipboardItem[]): boolean {
+  /**
+   * Replace history.json with `next`. Only call when the state is `ready`.
+   * `written` means the new file is in place but a power loss may undo that.
+   */
+  function save(next: readonly ClipboardItem[]): 'durable' | 'written' | 'failed' {
     let tempPath: string | undefined;
     let targetDir: string;
     try {
-      fs.mkdirSync(options.directory, { recursive: true });
+      ensureDirectory(options.directory);
       const target = resolveHistoryTarget();
       targetDir = path.dirname(target);
       const candidate = path.join(targetDir, `history.json.${process.pid}.${randomUUID()}.tmp`);
@@ -370,19 +434,27 @@ export function createClipboardHistoryStore(options: {
       tempPath = undefined;
     } catch (e) {
       console.error(`[Clipboard] Failed to save history (${errorCode(e) || 'unknown error'}).`);
-      return false;
+      return 'failed';
     } finally {
       if (tempPath !== undefined) {
         try { fs.unlinkSync(tempPath); } catch { /* best-effort cleanup */ }
       }
     }
-    unsaved = false;
-    durableImages = imagePaths(next);
-    // Until the rename itself is flushed, a power loss may bring back the old
-    // history, so its images must stay.
-    if (fsyncDirectory(targetDir)) deletePendingImages(next);
+    try { diskIdentity = readIdentity(); } catch { diskIdentity = null; }
     removeStaleTemps(targetDir);
-    return true;
+    // Until the rename itself is flushed, a power loss may bring back the old
+    // history, so its images must stay and the change is not durable.
+    if (!fsyncDirectory(targetDir)) {
+      // Either version may be the one that survives.
+      durableImages = [...durableImages, ...imagePaths(next)];
+      for (const item of next) durableIds.add(item.id);
+      return 'written';
+    }
+    durableImages = imagePaths(next);
+    durableIds = new Set(next.map((item) => item.id));
+    unsavedIds.clear();
+    deletePendingImages(next);
+    return 'durable';
   }
 
   // ─── Image lifetime ─────────────────────────────────────────────
@@ -393,6 +465,8 @@ export function createClipboardHistoryStore(options: {
 
   /** Canonical path if `target` is directly inside the images directory, else null. */
   function managedImagePath(target: string): string | null {
+    // Collapsing `..` would name a different file if a symlink precedes it.
+    if (!path.isAbsolute(target) || target.split(path.sep).includes('..')) return null;
     const resolved = path.resolve(target);
     try {
       const realImagesDir = fs.realpathSync(imagesDir);
@@ -404,30 +478,51 @@ export function createClipboardHistoryStore(options: {
   }
 
   /**
-   * Compare managed files by name: they share one directory, and an entry may
-   * spell its path differently. Case-folded for case-insensitive volumes.
+   * Names claimed by these entries. Managed files share one directory, so a
+   * name identifies them however an entry spells its path; a symlink also
+   * claims its target. Case-folded for case-insensitive volumes. Throws when a
+   * path cannot be resolved, as it might then claim anything.
    */
   function imageKeys(paths: readonly string[]): Set<string> {
-    return new Set(paths.map(imageKey));
+    const keys = new Set<string>();
+    for (const target of paths) {
+      keys.add(imageKey(target));
+      try {
+        keys.add(imageKey(fs.realpathSync(target)));
+      } catch (e) {
+        if (errorCode(e) !== 'ENOENT' && errorCode(e) !== 'ENOTDIR') throw e;
+      }
+    }
+    return keys;
   }
 
   function imageKey(target: string): string {
     return path.basename(target).toLowerCase();
   }
 
-  function deletePendingImages(remaining: readonly ClipboardItem[]): void {
+  /** The only place that deletes images. `keep` are the paths still referenced. */
+  function deletePendingImages(remaining: readonly ClipboardItem[], keep: readonly string[] = []): void {
     if (pendingImageDeletes.size === 0) return;
-    const referenced = imageKeys(imagePaths(remaining));
-    for (const candidate of [...pendingImageDeletes]) {
-      const managed = managedImagePath(candidate);
-      if (managed && !referenced.has(imageKey(managed))) {
-        try {
-          fs.unlinkSync(managed);
-        } catch (e) {
-          if (errorCode(e) !== 'ENOENT') continue; // Retry after the next save.
-        }
+    try {
+      const referenced = imageKeys([...imagePaths(remaining), ...keep]);
+      for (const candidate of [...pendingImageDeletes]) {
+        const managed = managedImagePath(candidate);
+        if (managed && !referenced.has(imageKey(managed)) && !removeImageFile(managed)) continue;
+        pendingImageDeletes.delete(candidate);
       }
-      pendingImageDeletes.delete(candidate);
+    } catch (e) {
+      console.error(`[Clipboard] Deferred image cleanup (${errorCode(e) || 'unknown error'}).`);
+    }
+  }
+
+  /** False when the file could not be removed and should be retried later. */
+  function removeImageFile(target: string): boolean {
+    try {
+      // The store writes only regular files; anything else is not ours.
+      if (fs.lstatSync(target).isFile()) fs.unlinkSync(target);
+      return true;
+    } catch (e) {
+      return errorCode(e) === 'ENOENT';
     }
   }
 
@@ -443,45 +538,41 @@ export function createClipboardHistoryStore(options: {
   }
 
   /** Captures stay in memory even when they cannot be saved. */
-  function commitCapture(candidate: readonly ClipboardItem[]): boolean {
+  function commitCapture(candidate: readonly ClipboardItem[], capturedId?: string): boolean {
+    if (capturedId !== undefined) unsavedIds.add(capturedId);
     const all = sorted(candidate);
     const next = all.slice(0, MAX_ITEMS);
     // Evicted entries may come from `all` without ever having been in `items`.
     adopt(next, [...items, ...all]);
-    let saved = false;
-    if (state === 'ready') {
-      saved = save(next);
-      unsaved = !saved;
-    } else {
-      unsaved = next.length > 0;
-      // No history file has ever referenced a memory-only capture.
-      deletePendingImages(next);
-    }
+    unsaved = true;
+    if (state === 'ready') unsaved = save(next) !== 'durable';
+    else deleteMemoryOnlyImages();
     emitChange();
-    return saved;
+    return !unsaved;
   }
 
-  /** Edits apply only when durable. `false` leaves everything as it was. */
+  /** No history file references a capture from the unreadable state. */
+  function deleteMemoryOnlyImages(): void {
+    deletePendingImages(items, durableImages);
+  }
+
+  /** `false` unless the edit is durable. A failed write leaves everything as it was. */
   function commitEdit(next: ClipboardItem[]): boolean {
     if (state !== 'ready') return false;
     const previous = items;
     const previousPending = new Set(pendingImageDeletes);
     adopt(next, previous);
-    const saved = save(next);
-    if (!saved) {
+    const outcome = save(next);
+    if (outcome === 'failed') {
       items = previous;
       pendingImageDeletes.clear();
       for (const image of previousPending) pendingImageDeletes.add(image);
+    } else {
+      // Once the file is replaced, memory follows it; `load` retries the flush.
+      unsaved = outcome !== 'durable';
     }
     emitChange();
-    return saved;
-  }
-
-  /** Removal also works for memory-only captures, which have nothing on disk. */
-  function commitRemoval(next: ClipboardItem[]): boolean {
-    if (state === 'ready') return commitEdit(next);
-    commitCapture(next);
-    return true;
+    return outcome === 'durable';
   }
 
   function find(id: string): ClipboardItem | undefined {
@@ -538,7 +629,7 @@ export function createClipboardHistoryStore(options: {
         timestamp: now(),
       };
       if (metadata) item.metadata = { ...existing?.metadata, ...metadata };
-      return { saved: commitCapture([item, ...items.filter((other) => other !== existing)]) };
+      return { saved: commitCapture([item, ...items.filter((other) => other !== existing)], item.id) };
     },
 
     addImage({ data, format, metadata }) {
@@ -548,9 +639,13 @@ export function createClipboardHistoryStore(options: {
       const id = randomUUID();
       const imagePath = path.join(imagesDir, `${id}.${format}`);
       try {
-        fs.mkdirSync(imagesDir, { recursive: true });
+        ensureDirectory(imagesDir);
         writeNewFile(imagePath, data);
-        fsyncDirectory(imagesDir);
+        // A history must never become durable before the image it refers to.
+        if (!fsyncDirectory(imagesDir)) {
+          fs.unlinkSync(imagePath);
+          throw new Error('images directory could not be flushed');
+        }
       } catch (e) {
         console.error(`[Clipboard] Failed to write image (${errorCode(e) || 'unknown error'}).`);
         return null;
@@ -562,21 +657,29 @@ export function createClipboardHistoryStore(options: {
         timestamp: now(),
         metadata: { ...metadata, size: data.length, format },
       };
-      return { saved: commitCapture([item, ...items]) };
+      return { saved: commitCapture([item, ...items], id) };
     },
 
     touch(id) {
       ensureWritable();
       const item = find(id);
       if (!item) return false;
-      return commitCapture(items.map((other) => (other === item ? { ...item, timestamp: now() } : other)));
+      return commitCapture(items.map((other) => (other === item ? { ...item, timestamp: now() } : other)), id);
     },
 
     delete(id) {
       ensureWritable();
       const item = find(id);
       if (!item) return false;
-      return commitRemoval(items.filter((other) => other !== item));
+      const next = items.filter((other) => other !== item);
+      if (state === 'ready') return commitEdit(next);
+      if (durableIds.has(id)) return false;
+      adopt(next, items);
+      unsavedIds.delete(id);
+      unsaved = unsavedIds.size > 0;
+      deleteMemoryOnlyImages();
+      emitChange();
+      return true;
     },
 
     togglePin(id) {
@@ -611,14 +714,12 @@ export function createClipboardHistoryStore(options: {
       const kept = items.filter((item) =>
         item.pinned || typeof item.timestamp !== 'number' || item.timestamp >= cutoff);
       const removed = items.length - kept.length;
-      return removed > 0 && commitRemoval(kept) ? removed : 0;
+      return removed > 0 && commitEdit(kept) ? removed : 0;
     },
 
     clear() {
       ensureWritable();
-      const removed = commitRemoval([]);
-      // An unreadable file still holds its entries, so that was not a clear.
-      return removed && state === 'ready';
+      return commitEdit([]);
     },
 
     listOrphanImages() {

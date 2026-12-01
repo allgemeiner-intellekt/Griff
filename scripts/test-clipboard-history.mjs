@@ -53,6 +53,7 @@ function fixture(t, { history } = {}) {
   const fail = (code = 'EIO') => { throw Object.assign(new Error('Injected clipboard I/O failure'), { code }); };
   const historyTemps = new Set();
   const dirFds = new Set();
+  const imageDirFds = new Set();
   const isTemp = (target) => /history\.json\..*\.tmp$/.test(String(target));
   const faultFs = {
     ...fs,
@@ -69,6 +70,7 @@ function fixture(t, { history } = {}) {
       const fd = fs.openSync(target, ...args);
       if (isTemp(target)) historyTemps.add(fd);
       if (target === dir) dirFds.add(fd);
+      if (target === images) imageDirFds.add(fd);
       return fd;
     },
     writeFileSync(target, data, ...args) {
@@ -88,6 +90,7 @@ function fixture(t, { history } = {}) {
     fsyncSync(fd) {
       if (historyTemps.has(fd) && state.fault === 'fsync') fail();
       if (dirFds.has(fd) && state.fault === 'dir-fsync') fail();
+      if (imageDirFds.has(fd) && state.fault === 'images-dir-fsync') fail();
       return fs.fsyncSync(fd);
     },
     closeSync(fd) {
@@ -95,6 +98,7 @@ function fixture(t, { history } = {}) {
       fs.closeSync(fd);
       historyTemps.delete(fd);
       dirFds.delete(fd);
+      imageDirFds.delete(fd);
       if (injected) fail();
     },
     renameSync(source, target) {
@@ -159,6 +163,8 @@ const invalid = {
   'a non-array': '{"items":[]}',
   'a null entry': '[null]',
   'an entry without string content': '[{"id":"a","type":"text","content":7,"timestamp":1}]',
+  'an entry without an id': '[{"type":"text","content":"x","timestamp":1}]',
+  'a non-finite timestamp': '[{"id":"a","type":"text","content":"x","timestamp":1e309}]',
   'invalid UTF-8': Buffer.concat([Buffer.from('[{"id":"a","type":"text","timestamp":1,"content":"'), Buffer.from([0xff]), Buffer.from('"}]')]),
 };
 for (const [label, history] of Object.entries(invalid)) {
@@ -177,8 +183,11 @@ for (const [label, history] of Object.entries(invalid)) {
     assert.throws(() => store.listOrphanImages());
     assert.equal(store.delete(capturedImage.id), true);
     assert.equal(fs.existsSync(capturedImage.content), false, 'a memory-only image goes with its entry');
-    assert.equal(store.pruneOlderThan(Infinity), 1);
+    assert.equal(store.pruneOlderThan(Infinity), 0);
     assert.equal(store.clear(), false, 'the preserved file still holds its entries');
+    assert.deepEqual(contents(store), ['captured'], 'a refused edit changes nothing');
+    assert.equal(store.delete(capturedText.id), true);
+    assert.equal(store.getStatus().unsaved, false);
     store.load();
     assert.deepEqual(h.raw(), before);
     assert.equal(h.state.writes, 0);
@@ -196,8 +205,6 @@ test('a read failure never becomes an empty history, and a retry keeps both side
   assert.equal(add(store, 'captured').saved, false);
   assert.equal(add(store, ' same\n').saved, false);
   assert.equal(store.clear(), false);
-  assert.equal(add(store, 'captured').saved, false);
-  assert.equal(add(store, ' same\n').saved, false);
   assert.deepEqual(h.raw(), before);
 
   h.state.fault = null;
@@ -440,10 +447,15 @@ test('images wait for the rename itself to be flushed, and a failed unlink is re
   h.write([image('i', imagePath, 1), text('t', 'x', 2)]);
   const store = h.open();
   h.state.fault = 'dir-fsync';
-  assert.equal(store.delete('i'), true);
+  assert.equal(store.delete('i'), false, 'a replacement that may be undone is not a success');
+  assert.equal(store.getStatus().unsaved, true);
+  assert.deepEqual(h.disk(), store.list(), 'memory follows the replaced file');
   assert.equal(fs.existsSync(imagePath), true);
+  assert.deepEqual(store.listOrphanImages(), []);
+  assert.deepEqual(add(store, 'again'), { saved: false });
   h.state.fault = 'image-unlink';
-  assert.equal(add(store, 'again').saved, true);
+  store.load();
+  assert.equal(store.getStatus().unsaved, false, 'load retries the flush');
   assert.equal(fs.existsSync(imagePath), true);
   h.state.fault = null;
   assert.equal(add(store, 'more').saved, true);
@@ -457,18 +469,24 @@ const removals = {
 };
 for (const [label, remove] of Object.entries(removals)) {
   test(`${label} removes the entry's image but nothing outside the images directory`, (t) => {
-    for (const where of ['inside', 'outside', 'traversal', 'nested', 'symlinked directory']) {
+    for (const where of ['inside', 'outside', 'traversal', 'nested', 'symlinked directory', 'through a link and back']) {
       const h = fixture(t);
       const outside = path.join(h.userData, 'precious.png');
       fs.writeFileSync(outside, 'precious');
       fs.mkdirSync(path.join(h.images, 'sub'));
       fs.writeFileSync(path.join(h.images, 'sub', 'n.png'), 'nested');
+      const orphan = h.imageFile('orphan.png');
+      fs.mkdirSync(path.join(h.userData, 'a', 'b'), { recursive: true });
+      fs.writeFileSync(path.join(h.userData, 'a', 'orphan.png'), 'other');
+      fs.symlinkSync(path.join(h.userData, 'a', 'b'), path.join(h.images, 'deep'));
       fs.symlinkSync(h.userData, path.join(h.images, 'link'));
       const target = {
         inside: h.imageFile('in.png'),
         outside,
         traversal: `${h.images}/../../precious.png`,
         nested: path.join(h.images, 'sub', 'n.png'),
+        // The kernel opens a/orphan.png; collapsing the path names images/orphan.png.
+        'through a link and back': `${h.images}/deep/../orphan.png`,
         'symlinked directory': path.join(h.images, 'link', 'precious.png'),
       }[where];
       h.write([image('i', target, 1), text('p', 'pinned', 1, { pinned: true, pinnedOrder: 0 }), text('t', 'x', 5)]);
@@ -476,6 +494,7 @@ for (const [label, remove] of Object.entries(removals)) {
       assert.equal(remove(store), true);
       assert.equal(h.disk().some((item) => item.id === 'i'), false);
       assert.equal(fs.existsSync(target), where !== 'inside', where);
+      assert.equal(fs.existsSync(orphan), true, where);
       assert.equal(fs.readFileSync(outside, 'utf8'), 'precious');
     }
   });
@@ -490,6 +509,92 @@ test('an image shared by another entry is kept', (t) => {
   assert.equal(fs.existsSync(shared), true);
   assert.equal(store.delete('b'), true);
   assert.equal(fs.existsSync(shared), false);
+});
+
+test('an image is kept while a surviving entry reaches it through a symlink', (t) => {
+  const h = fixture(t);
+  const original = h.imageFile('original.png');
+  const alias = path.join(h.images, 'alias.png');
+  fs.symlinkSync(original, alias);
+  h.write([image('a', original, 1), image('b', alias, 2)]);
+  const store = h.open();
+  assert.equal(store.delete('a'), true);
+  assert.equal(fs.readFileSync(alias, 'utf8'), 'img');
+});
+
+test('an image that may not survive a power loss is not recorded', (t) => {
+  const h = fixture(t);
+  const store = h.open();
+  h.state.fault = 'images-dir-fsync';
+  assert.equal(store.addImage(png()), null);
+  assert.deepEqual(fs.readdirSync(h.images), []);
+  assert.equal(fs.existsSync(h.file), false);
+});
+
+test('a history replaced while running is read, not overwritten', (t) => {
+  const h = fixture(t);
+  const store = h.open();
+  store.load();
+  const imagePath = h.imageFile('restored.png');
+  h.write([text('a', 'restored', 1), image('i', imagePath, 2)]);
+  assert.deepEqual(add(store, 'captured'), { saved: true });
+  assert.deepEqual(h.disk().map((i) => i.content), ['captured', imagePath, 'restored']);
+  h.write([text('a', 'again', 1), image('i', imagePath, 2)]);
+  assert.equal(store.togglePin('a').content, 'again');
+  assert.equal(store.delete('i'), true);
+  assert.equal(fs.existsSync(imagePath), false);
+});
+
+test('a replacement arriving while captures are unsaved keeps both', (t) => {
+  const h = fixture(t, { history: [text('a', 'old', 1)] });
+  const store = h.open();
+  store.load();
+  h.state.fault = 'rename';
+  add(store, 'captured');
+  add(store, 'old\n');
+  h.state.fault = null;
+  h.write([text('a', 'old', 1, { pinned: true, pinnedOrder: 0 }), text('b', 'restored', 2)]);
+  store.load();
+  assert.deepEqual(contents(store), ['old\n', 'captured', 'restored']);
+  assert.equal(store.list()[0].pinned, true);
+  assert.deepEqual(h.disk(), store.list());
+});
+
+test('a history corrupted while running is preserved, and so are its images', (t) => {
+  const h = fixture(t);
+  const imagePath = h.imageFile('a.png');
+  const history = [image('i', imagePath, 2), text('a', 'old', 1)];
+  h.write(history);
+  const store = h.open();
+  store.load();
+  h.write('[broken');
+  assert.deepEqual(add(store, 'captured'), { saved: false });
+  assert.equal(store.getStatus().state, 'unreadable');
+  assert.equal(store.delete('i'), false, 'the preserved file may still hold it');
+  assert.equal(store.clear(), false);
+  assert.equal(store.pruneOlderThan(Infinity), 0);
+  assert.equal(fs.existsSync(imagePath), true);
+  assert.equal(h.raw().toString(), '[broken');
+  for (let i = 0; i < MAX_ITEMS; i++) add(store, `flood ${i}`);
+  assert.equal(fs.existsSync(imagePath), true, 'eviction from memory spares durable images');
+  h.write(history);
+  assert.deepEqual(add(store, 'recovered'), { saved: true }, 'a repaired file is picked up');
+  assert.equal(h.disk().length, MAX_ITEMS);
+  assert.equal(h.disk()[0].content, 'recovered');
+});
+
+test('a history deleted while running is written back from memory', (t) => {
+  const h = fixture(t, { history: [text('a', 'old', 1)] });
+  const store = h.open();
+  store.load();
+  fs.unlinkSync(h.file);
+  assert.equal(add(store, 'new').saved, true);
+  assert.deepEqual(h.disk().map((i) => i.content), ['new', 'old']);
+  h.write('[broken');
+  assert.equal(add(store, 'held').saved, false);
+  fs.unlinkSync(h.file);
+  assert.equal(add(store, 'last').saved, true);
+  assert.deepEqual(h.disk().map((i) => i.content), ['last', 'held', 'new', 'old']);
 });
 
 test('a failed image write records nothing and leaves no partial file', (t) => {
