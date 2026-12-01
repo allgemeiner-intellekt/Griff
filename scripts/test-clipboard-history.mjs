@@ -95,7 +95,7 @@ function fixture(t, { history } = {}) {
     },
     fsyncSync(fd) {
       if (historyTemps.has(fd) && state.fault === 'fsync') fail();
-      if (dirFds.has(fd) && /^(stat\+)?dir-fsync$/.test(state.fault)) fail();
+      if (dirFds.has(fd) && /^(stat\+)?dir-fsync$/.test(state.fault)) fail('ENOTSUP');
       if (parentFds.has(fd) && state.fault === 'parent-fsync') fail();
       if (imageDirFds.has(fd) && state.fault === 'images-dir-fsync') fail();
       return fs.fsyncSync(fd);
@@ -172,6 +172,8 @@ const invalid = {
   'a null entry': '[null]',
   'an entry without string content': '[{"id":"a","type":"text","content":7,"timestamp":1}]',
   'an entry without an id': '[{"type":"text","content":"x","timestamp":1}]',
+  'an unknown type': '[{"id":"a","type":"imgae","content":"x","timestamp":1}]',
+  'an unrepresentable number': '[{"id":"a","type":"image","content":"x","timestamp":1,"metadata":{"width":1e309}}]',
   'a non-string preview': '[{"id":"a","type":"text","content":"x","timestamp":1,"preview":{}}]',
   'a non-string filename': '[{"id":"a","type":"file","content":"x","timestamp":1,"metadata":{"filename":{}}}]',
   'a non-finite timestamp': '[{"id":"a","type":"text","content":"x","timestamp":1e309}]',
@@ -522,6 +524,32 @@ test('an image shared by another entry is kept', (t) => {
   assert.equal(fs.existsSync(shared), false);
 });
 
+test('a linked images directory does not extend to its target path', (t) => {
+  const h = fixture(t);
+  fs.rmdirSync(h.images);
+  const pictures = path.join(h.userData, 'Pictures');
+  fs.mkdirSync(pictures);
+  fs.symlinkSync(pictures, h.images);
+  const personal = path.join(pictures, 'personal.png');
+  fs.writeFileSync(personal, 'photo');
+  h.write([image('i', personal, 1)]);
+  assert.equal(h.open().delete('i'), true);
+  assert.equal(fs.readFileSync(personal, 'utf8'), 'photo');
+});
+
+test('an unreadable restore protects images whose cleanup was still pending', (t) => {
+  const h = fixture(t);
+  const imagePath = h.imageFile('a.png');
+  h.write([image('i', imagePath, 1)]);
+  const store = h.open();
+  h.state.fault = 'image-unlink';
+  assert.equal(store.delete('i'), true);
+  h.state.fault = null;
+  h.write(`[{"id":"i","type":"image","content":"${imagePath}"`);
+  assert.equal(add(store, 'x').saved, false);
+  assert.equal(fs.existsSync(imagePath), true);
+});
+
 test('an image is kept while a surviving entry reaches it through a symlink', (t) => {
   const h = fixture(t);
   const original = h.imageFile('original.png');
@@ -806,6 +834,11 @@ test('the monitor captures and pastes text verbatim; a failed clear throws', (t)
   pasteboard = ` ${h.userData}\n`;
   t.mock.timers.tick(1000);
   assert.deepEqual([h.disk()[0].type, h.disk()[0].content], ['file', ` ${h.userData}\n`]);
+  const spaced = path.join(h.userData, 'document ');
+  fs.writeFileSync(spaced, '');
+  pasteboard = spaced;
+  t.mock.timers.tick(1000);
+  assert.deepEqual([h.disk()[0].type, h.disk()[0].content], ['file', spaced]);
   pasteboard = h.userData;
   t.mock.timers.tick(1000);
   assert.deepEqual([h.disk()[0].type, h.disk()[0].content], ['file', h.userData]);

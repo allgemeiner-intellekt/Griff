@@ -181,8 +181,8 @@ function isValidItem(item: any): item is ClipboardItem {
     value === undefined || value === null || typeof value === type;
   if (!item || typeof item !== 'object') return false;
   if (typeof item.id !== 'string' || !item.id) return false;
-  if (typeof item.type !== 'string' || typeof item.content !== 'string') return false;
-  if (!Number.isFinite(item.timestamp)) return false;
+  if (!['text', 'image', 'url', 'file'].includes(item.type) || typeof item.content !== 'string') return false;
+  if (typeof item.timestamp !== 'number') return false;
   if (!optional(item.preview, 'string') || !optional(item.source, 'string')) return false;
   if (!optional(item.pinned, 'boolean') || !optional(item.pinnedOrder, 'number')) return false;
   if (!optional(item.metadata, 'object')) return false;
@@ -213,6 +213,8 @@ export function createClipboardHistoryStore(options: {
   let staleTempsRemoved = false;
   // Image paths referenced by the history file as last read or written.
   let durableImages: string[] = [];
+  // Every image any history file referenced this session.
+  const everStoredImages = new Set<string>();
   let durableIds = new Set<string>();
   // Captured or touched since the last durable save.
   const unsavedIds = new Set<string>();
@@ -255,7 +257,11 @@ export function createClipboardHistoryStore(options: {
     }
     try {
       // Decode strictly: replacement characters would be written back later.
-      const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes), (_key, value) => {
+        // JSON such as 1e309 would be written back as null.
+        if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('Number out of range');
+        return value;
+      });
       if (!Array.isArray(parsed) || !parsed.every(isValidItem)) throw new Error('Invalid history format');
       const all: ClipboardItem[] = parsed;
       const kept = all.filter((item) => {
@@ -333,6 +339,7 @@ export function createClipboardHistoryStore(options: {
     state = 'ready';
     reason = undefined;
     durableImages = result.images;
+    for (const image of result.images) everStoredImages.add(image);
     durableIds = new Set(result.items.map((item) => item.id));
     const carried = items.filter((item) => result.missing || unsavedIds.has(item.id));
     const captured = new Map(carried.map((item) => [item.id, item]));
@@ -384,9 +391,8 @@ export function createClipboardHistoryStore(options: {
       fd = fs.openSync(dir, 'r');
       fs.fsyncSync(fd);
       return true;
-    } catch (e) {
-      // Some volumes cannot flush a directory at all; there is nothing to wait for.
-      return fd !== undefined && ['EINVAL', 'ENOTSUP', 'EOPNOTSUPP'].includes(errorCode(e) ?? '');
+    } catch {
+      return false;
     } finally {
       if (fd !== undefined) {
         try { fs.closeSync(fd); } catch { /* best-effort cleanup */ }
@@ -478,6 +484,7 @@ export function createClipboardHistoryStore(options: {
     removeStaleTemps(targetDir);
     // Until the rename itself is flushed, a power loss may bring back the old
     // history, so its images must stay and the change is not durable.
+    for (const image of imagePaths(next)) everStoredImages.add(image);
     needsFlush = !flushDirectories(targetDir);
     if (needsFlush) {
       // Either version may be the one that survives.
@@ -498,19 +505,12 @@ export function createClipboardHistoryStore(options: {
     return list.filter((item) => item.type === 'image').map((item) => item.content);
   }
 
-  /** Canonical path if `target` is directly inside the images directory, else null. */
+  /** `target` if it is directly inside the images directory, else null. */
   function managedImagePath(target: string): string | null {
-    // Normalizing a path can name a different file (`..` after a symlink, a
-    // trailing slash), so accept only the form the store itself writes.
-    const resolved = path.resolve(target);
-    if (resolved !== target) return null;
-    try {
-      const realImagesDir = fs.realpathSync(imagesDir);
-      if (fs.realpathSync(path.dirname(resolved)) !== realImagesDir) return null;
-      return path.join(realImagesDir, path.basename(resolved));
-    } catch {
-      return null;
-    }
+    // Compare literally, in the one form the store writes. Normalizing could
+    // name a different file (`..` after a symlink, a trailing slash), and
+    // resolving links could claim a directory the entry never mentioned.
+    return target === path.join(imagesDir, path.basename(target)) ? target : null;
   }
 
   /**
@@ -598,9 +598,9 @@ export function createClipboardHistoryStore(options: {
     return !unsaved;
   }
 
-  /** No history file references a capture from the unreadable state. */
+  /** While unreadable, only images no history file ever referenced may go. */
   function deleteMemoryOnlyImages(): void {
-    deletePendingImages(items, durableImages);
+    deletePendingImages(items, [...everStoredImages]);
   }
 
   /** `false` unless the edit is durable. A failed write leaves everything as it was. */

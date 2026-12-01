@@ -366,7 +366,7 @@ function readClipboardFilePath(knownImgHash?: string): string | null {
   // around the path makes it ordinary text, which must be kept verbatim.
   try {
     const text = clipboard.readText();
-    if (text && decodeFileUrlCandidate(text) === text && fs.existsSync(text)) return text;
+    if (text.startsWith('/') && fs.existsSync(text)) return text;
   } catch {}
   // Always try osascript as a fallback — it reliably catches file URLs on
   // all macOS versions regardless of how Electron exposes pasteboard UTIs.
