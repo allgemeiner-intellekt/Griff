@@ -362,10 +362,11 @@ function readClipboardFilePath(knownImgHash?: string): string | null {
       }
     } catch {}
   }
-  // If the plain-text slot happens to be a valid existing path, use it.
+  // If the plain-text slot is exactly a valid existing path, use it. Anything
+  // around the path makes it ordinary text, which must be kept verbatim.
   try {
-    const asText = decodeFileUrlCandidate(clipboard.readText());
-    if (asText && fs.existsSync(asText)) return asText;
+    const text = clipboard.readText();
+    if (text && decodeFileUrlCandidate(text) === text && fs.existsSync(text)) return text;
   } catch {}
   // Always try osascript as a fallback — it reliably catches file URLs on
   // all macOS versions regardless of how Electron exposes pasteboard UTIs.

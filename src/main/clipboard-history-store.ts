@@ -10,7 +10,7 @@
  *   cannot be read or understood is never written over; captures then live in
  *   memory and `getStatus()` reports `unreadable`.
  * - Captures survive a failed save in memory and go out with the next one.
- *   Edits (delete, pin, move, prune, clear) apply only once they are written,
+ *   Edits (delete, pin, move, touch, prune, clear) apply only once they are written,
  *   and report success only once they are durable.
  * - The file on disk is the truth: if something else replaced it since we last
  *   read or wrote it, it is read again before the next write.
@@ -80,6 +80,7 @@ export interface ClipboardHistoryStore {
   /** Both return null when nothing was recorded; `saved` is false for a capture held only in memory. */
   addText(input: { type: 'text' | 'url' | 'file'; content: string; metadata?: ClipboardItem['metadata'] }): { saved: boolean } | null;
   addImage(input: { data: Buffer; format: string; metadata?: ClipboardItem['metadata'] }): { saved: boolean } | null;
+  /** Bump recency after use. An edit: nothing changes when it cannot be saved. */
   touch(id: string): boolean;
 
   delete(id: string): boolean;
@@ -174,6 +175,23 @@ function dedupe(items: readonly ClipboardItem[]): ClipboardItem[] {
   return out;
 }
 
+/** Accepts entries this module and the history view can handle; unknown fields are kept. */
+function isValidItem(item: any): item is ClipboardItem {
+  const optional = (value: unknown, type: string) =>
+    value === undefined || value === null || typeof value === type;
+  if (!item || typeof item !== 'object') return false;
+  if (typeof item.id !== 'string' || !item.id) return false;
+  if (typeof item.type !== 'string' || typeof item.content !== 'string') return false;
+  if (!Number.isFinite(item.timestamp)) return false;
+  if (!optional(item.preview, 'string') || !optional(item.source, 'string')) return false;
+  if (!optional(item.pinned, 'boolean') || !optional(item.pinnedOrder, 'number')) return false;
+  if (!optional(item.metadata, 'object')) return false;
+  const metadata = item.metadata ?? {};
+  return !Array.isArray(metadata)
+    && ['width', 'height', 'size'].every((key) => optional(metadata[key], 'number'))
+    && ['format', 'filename', 'sourcePath'].every((key) => optional(metadata[key], 'string'));
+}
+
 function errorCode(e: unknown): string | undefined {
   return (e as NodeJS.ErrnoException | null)?.code;
 }
@@ -200,8 +218,13 @@ export function createClipboardHistoryStore(options: {
   const unsavedIds = new Set<string>();
   // The file as last read or written; null when it was missing or unknown.
   let diskIdentity: string | null = null;
-  // Images of removed entries, waiting for a durable history without them.
-  const pendingImageDeletes = new Set<string>();
+  // The current file may be a replacement whose rename was never flushed.
+  let needsFlush = false;
+  // Directories that gained a subdirectory which has not been flushed yet.
+  const unflushedParents = new Set<string>();
+  // Images of removed entries, waiting for a durable history without them. The
+  // identity keeps a file that later takes the same path from being deleted.
+  const pendingImageDeletes = new Map<string, string | null>();
   const listeners = new Set<() => void>();
 
   function emitChange(): void {
@@ -217,28 +240,24 @@ export function createClipboardHistoryStore(options: {
   // ─── Reading ────────────────────────────────────────────────────
 
   function readHistoryFile():
-    | { ok: true; missing: boolean; items: ClipboardItem[]; images: string[] }
-    | { ok: false; reason: 'read-failed' | 'invalid-format' } {
+    | { ok: true; missing: boolean; identity: string | null; items: ClipboardItem[]; images: string[] }
+    | { ok: false; identity: string | null; reason: 'read-failed' | 'invalid-format' } {
     let bytes: Buffer;
-    diskIdentity = null;
+    let identity: string | null;
     try {
       // Identify before reading, so a change in between is noticed later.
-      const identity = readIdentity();
-      if (identity === null) return { ok: true, missing: true, items: [], images: [] };
+      identity = readIdentity();
+      if (identity === null) return { ok: true, missing: true, identity, items: [], images: [] };
       bytes = fs.readFileSync(historyPath);
-      diskIdentity = identity;
     } catch (e) {
       console.error(`[Clipboard] History unreadable (${errorCode(e) || 'unknown error'}); refusing writes.`);
-      return { ok: false, reason: 'read-failed' };
+      return { ok: false, identity: null, reason: 'read-failed' };
     }
     try {
       // Decode strictly: replacement characters would be written back later.
       const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-      const valid = Array.isArray(parsed) && parsed.every((item) =>
-        item && typeof item === 'object' && typeof item.id === 'string' && item.id
-        && typeof item.type === 'string' && typeof item.content === 'string' && Number.isFinite(item.timestamp));
-      if (!valid) throw new Error('Invalid history format');
-      const all = parsed as ClipboardItem[];
+      if (!Array.isArray(parsed) || !parsed.every(isValidItem)) throw new Error('Invalid history format');
+      const all: ClipboardItem[] = parsed;
       const kept = all.filter((item) => {
         if (item.type === 'image') return !isImageGone(item.content);
         return !isTextLike(item) || isRecordableText(item.content);
@@ -246,13 +265,14 @@ export function createClipboardHistoryStore(options: {
       return {
         ok: true,
         missing: false,
+        identity,
         items: dedupe(kept).map((item) => ({ ...item, pinned: Boolean(item.pinned) })),
         images: imagePaths(all),
       };
     } catch {
       // Parse errors can quote clipboard contents, so do not log the exception.
       console.error('[Clipboard] History malformed; refusing writes.');
-      return { ok: false, reason: 'invalid-format' };
+      return { ok: false, identity, reason: 'invalid-format' };
     }
   }
 
@@ -302,6 +322,7 @@ export function createClipboardHistoryStore(options: {
   /** Make the file's contents current, carrying over captures it does not have. */
   function readFromDisk(): void {
     const result = readHistoryFile();
+    diskIdentity = result.identity;
     if (!result.ok) {
       const changed = state !== 'unreadable' || reason !== result.reason;
       state = 'unreadable';
@@ -323,7 +344,12 @@ export function createClipboardHistoryStore(options: {
         : item;
     });
     items = withPinnedOrder(dedupe([...captured.values(), ...onDisk]));
-    if (carried.length > 0) {
+    // Merging may have folded a capture into an entry with another id.
+    const carriedKeys = new Set(carried.filter(isTextLike).map((item) => comparisonKey(item.type, item.content)));
+    for (const item of items) {
+      if (isTextLike(item) && carriedKeys.has(comparisonKey(item.type, item.content))) unsavedIds.add(item.id);
+    }
+    if (carried.length > 0 || needsFlush) {
       commitCapture(items);
       return;
     }
@@ -368,14 +394,22 @@ export function createClipboardHistoryStore(options: {
     }
   }
 
-  /** Create `dir` if needed and flush the directories that gained an entry. */
+  /** Create `dir` if needed and remember which directories must be flushed for it. */
   function ensureDirectory(dir: string): void {
     const created = fs.mkdirSync(dir, { recursive: true });
     if (!created) return;
     for (let parent = path.dirname(dir); ; parent = path.dirname(parent)) {
-      fsyncDirectory(parent);
+      unflushedParents.add(parent);
       if (parent === path.dirname(created) || parent === path.dirname(parent)) return;
     }
+  }
+
+  /** Flush `dir`, and any directory above it that this store created. */
+  function flushDirectories(dir: string): boolean {
+    for (const parent of unflushedParents) {
+      if (fsyncDirectory(parent)) unflushedParents.delete(parent);
+    }
+    return fsyncDirectory(dir) && unflushedParents.size === 0;
   }
 
   /** Write a new private file and flush it. Removes its own partial file on failure. */
@@ -444,7 +478,8 @@ export function createClipboardHistoryStore(options: {
     removeStaleTemps(targetDir);
     // Until the rename itself is flushed, a power loss may bring back the old
     // history, so its images must stay and the change is not durable.
-    if (!fsyncDirectory(targetDir)) {
+    needsFlush = !flushDirectories(targetDir);
+    if (needsFlush) {
       // Either version may be the one that survives.
       durableImages = [...durableImages, ...imagePaths(next)];
       for (const item of next) durableIds.add(item.id);
@@ -465,9 +500,10 @@ export function createClipboardHistoryStore(options: {
 
   /** Canonical path if `target` is directly inside the images directory, else null. */
   function managedImagePath(target: string): string | null {
-    // Collapsing `..` would name a different file if a symlink precedes it.
-    if (!path.isAbsolute(target) || target.split(path.sep).includes('..')) return null;
+    // Normalizing a path can name a different file (`..` after a symlink, a
+    // trailing slash), so accept only the form the store itself writes.
     const resolved = path.resolve(target);
+    if (resolved !== target) return null;
     try {
       const realImagesDir = fs.realpathSync(imagesDir);
       if (fs.realpathSync(path.dirname(resolved)) !== realImagesDir) return null;
@@ -505,9 +541,11 @@ export function createClipboardHistoryStore(options: {
     if (pendingImageDeletes.size === 0) return;
     try {
       const referenced = imageKeys([...imagePaths(remaining), ...keep]);
-      for (const candidate of [...pendingImageDeletes]) {
+      for (const [candidate, identity] of [...pendingImageDeletes]) {
         const managed = managedImagePath(candidate);
-        if (managed && !referenced.has(imageKey(managed)) && !removeImageFile(managed)) continue;
+        // Still claimed by another entry: it goes when the last claim does.
+        if (managed && referenced.has(imageKey(managed))) continue;
+        if (managed && !removeImageFile(managed, identity)) continue;
         pendingImageDeletes.delete(candidate);
       }
     } catch (e) {
@@ -515,11 +553,17 @@ export function createClipboardHistoryStore(options: {
     }
   }
 
+  /** Identifies a regular file; null for anything the store would not have written. */
+  function imageIdentity(target: string): string | null {
+    const stat = fs.lstatSync(target);
+    if (!stat.isFile()) return null;
+    return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.birthtimeMs].join(':');
+  }
+
   /** False when the file could not be removed and should be retried later. */
-  function removeImageFile(target: string): boolean {
+  function removeImageFile(target: string, expected: string | null): boolean {
     try {
-      // The store writes only regular files; anything else is not ours.
-      if (fs.lstatSync(target).isFile()) fs.unlinkSync(target);
+      if (expected !== null && imageIdentity(target) === expected) fs.unlinkSync(target);
       return true;
     } catch (e) {
       return errorCode(e) === 'ENOENT';
@@ -532,7 +576,10 @@ export function createClipboardHistoryStore(options: {
   function adopt(next: ClipboardItem[], previous: readonly ClipboardItem[]): void {
     const keptImages = new Set(imagePaths(next));
     for (const image of imagePaths(previous)) {
-      if (!keptImages.has(image)) pendingImageDeletes.add(image);
+      if (keptImages.has(image)) continue;
+      let identity: string | null = null;
+      try { identity = imageIdentity(image); } catch { /* unidentified files are kept */ }
+      pendingImageDeletes.set(image, identity);
     }
     items = next;
   }
@@ -560,13 +607,13 @@ export function createClipboardHistoryStore(options: {
   function commitEdit(next: ClipboardItem[]): boolean {
     if (state !== 'ready') return false;
     const previous = items;
-    const previousPending = new Set(pendingImageDeletes);
+    const previousPending = new Map(pendingImageDeletes);
     adopt(next, previous);
     const outcome = save(next);
     if (outcome === 'failed') {
       items = previous;
       pendingImageDeletes.clear();
-      for (const image of previousPending) pendingImageDeletes.add(image);
+      for (const [image, identity] of previousPending) pendingImageDeletes.set(image, identity);
     } else {
       // Once the file is replaced, memory follows it; `load` retries the flush.
       unsaved = outcome !== 'durable';
@@ -642,7 +689,7 @@ export function createClipboardHistoryStore(options: {
         ensureDirectory(imagesDir);
         writeNewFile(imagePath, data);
         // A history must never become durable before the image it refers to.
-        if (!fsyncDirectory(imagesDir)) {
+        if (!flushDirectories(imagesDir)) {
           fs.unlinkSync(imagePath);
           throw new Error('images directory could not be flushed');
         }
@@ -664,7 +711,7 @@ export function createClipboardHistoryStore(options: {
       ensureWritable();
       const item = find(id);
       if (!item) return false;
-      return commitCapture(items.map((other) => (other === item ? { ...item, timestamp: now() } : other)), id);
+      return commitEdit(sorted(items.map((other) => (other === item ? { ...item, timestamp: now() } : other))));
     },
 
     delete(id) {
@@ -723,8 +770,10 @@ export function createClipboardHistoryStore(options: {
     },
 
     listOrphanImages() {
+      // Classify against the file as it is now, without adopting or writing it.
+      const current = readHistoryFile();
       ensureLoaded();
-      if (state !== 'ready') throw new Error('Clipboard history is unreadable; orphan images cannot be determined.');
+      if (!current.ok || state !== 'ready') throw new Error('Clipboard history is unreadable; orphan images cannot be determined.');
       let names: string[];
       try {
         names = fs.readdirSync(imagesDir);
@@ -733,7 +782,7 @@ export function createClipboardHistoryStore(options: {
         throw e;
       }
       const realImagesDir = fs.realpathSync(imagesDir);
-      const referenced = imageKeys([...durableImages, ...imagePaths(items), ...pendingImageDeletes]);
+      const referenced = imageKeys([...current.images, ...durableImages, ...imagePaths(items), ...pendingImageDeletes.keys()]);
       const orphans: OrphanImage[] = [];
       for (const name of names) {
         const file = path.join(realImagesDir, name);
