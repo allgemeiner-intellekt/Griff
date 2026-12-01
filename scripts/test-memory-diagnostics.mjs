@@ -244,6 +244,38 @@ test('a failed write does not use up the growth trigger or the launch sample', a
   assert.deepEqual(h.records().map((r) => r.reason), ['launch', 'growth']);
 });
 
+test('an unavailable footprint reading does not lose the growth baseline', async () => {
+  const grown = proc({ physFootprintBytes: 100 * MiB + m.GROWTH_THRESHOLD_BYTES });
+  const outage = proc({ physFootprintBytes: null });
+  const h = harness();
+  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+  h.processes = [outage];
+  await h.advance(m.CHECK_INTERVAL_MS);
+  h.processes = [grown];
+  await h.advance(m.CHECK_INTERVAL_MS);
+  assert.deepEqual(h.records().map((r) => r.reason), ['launch', 'growth']);
+
+  // The same when the outage falls on a sample that resets the baseline.
+  const i = harness();
+  await i.advance(m.FIRST_SAMPLE_DELAY_MS + m.SAMPLE_INTERVAL_MS - m.CHECK_INTERVAL_MS);
+  i.processes = [outage];
+  await i.advance(m.CHECK_INTERVAL_MS);
+  i.processes = [grown];
+  await i.advance(m.CHECK_INTERVAL_MS);
+  assert.deepEqual(i.records().map((r) => r.reason), ['launch', 'interval', 'growth']);
+});
+
+test('RSS growth counts only without a footprint', async () => {
+  for (const [physFootprintBytes, expected] of [[null, 2], [100 * MiB, 1]]) {
+    const h = harness();
+    h.processes = [proc({ physFootprintBytes })];
+    await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+    h.processes = [proc({ physFootprintBytes, residentBytes: 5 * MiB + m.GROWTH_THRESHOLD_BYTES })];
+    await h.advance(m.CHECK_INTERVAL_MS);
+    assert.equal(h.records().length, expected);
+  }
+});
+
 test('sustained growth keeps to the rate limit', async () => {
   const h = harness();
   let size = 0;
@@ -254,13 +286,13 @@ test('sustained growth keeps to the rate limit', async () => {
   for (let i = 1; i < growth.length; i++) assert.ok(growth[i] - growth[i - 1] >= m.GROWTH_MIN_GAP_MS);
 });
 
-test('a new process, or a pid reused by one, is not growth; losing the footprint source is not either', async () => {
+test('a new process, or a pid reused by one, is not growth; neither is a first or a falling reading', async () => {
   const h = harness();
   h.processes = [proc({ residentBytes: 1 })];
   await h.advance(m.FIRST_SAMPLE_DELAY_MS);
   h.processes = [proc({ createdAt: 2, physFootprintBytes: 2048 * MiB }), proc({ pid: 99, physFootprintBytes: 2048 * MiB })];
   await h.advance(m.CHECK_INTERVAL_MS);
-  h.processes = [proc({ createdAt: 2, physFootprintBytes: null, residentBytes: 4096 * MiB })];
+  h.processes = [proc({ createdAt: 2, physFootprintBytes: 10 * MiB }), proc({ pid: 99, physFootprintBytes: null, residentBytes: 1 })];
   await h.advance(m.CHECK_INTERVAL_MS);
   assert.equal(h.records().length, 1);
 });

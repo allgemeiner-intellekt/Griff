@@ -107,27 +107,28 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
   let lastGrowthAt: number | null = null;
   // A previous run or a failed append may have left a partial last line.
   let needsSeparator = true;
-  // Growth is measured per process since its last sample, or since first seen.
+  // Growth is measured per process and metric since its last sample, or since first seen.
   // Only live processes are kept, so this stays as small as the process list.
   let baseline = new Map<string, number>();
 
-  /** Two sources are never compared with each other: the key names the source. */
-  function growthReadings(processes: ProcessMemory[]): Array<[string, number]> {
-    const readings: Array<[string, number]> = [];
-    for (const { pid, createdAt, physFootprintBytes, residentBytes } of processes) {
-      if (physFootprintBytes !== null) readings.push([`${pid}:${createdAt}:footprint`, physFootprintBytes]);
-      else if (residentBytes !== null) readings.push([`${pid}:${createdAt}:resident`, residentBytes]);
-    }
-    return readings;
-  }
-
-  function grewPastThreshold(processes: ProcessMemory[]): boolean {
+  /**
+   * Compares each process with its baseline; with `reset`, makes these readings
+   * the baseline. A missing reading keeps the baseline while the process lives.
+   */
+  function trackGrowth(processes: ProcessMemory[], reset: boolean): boolean {
     const next = new Map<string, number>();
     let grew = false;
-    for (const [key, value] of growthReadings(processes)) {
-      const base = baseline.get(key) ?? value;
-      next.set(key, base);
-      if (value - base >= GROWTH_THRESHOLD_BYTES) grew = true;
+    for (const process of processes) {
+      for (const metric of ['physFootprintBytes', 'residentBytes'] as const) {
+        const key = `${process.pid}:${process.createdAt}:${metric}`;
+        const value = process[metric];
+        const base = (reset ? value : null) ?? baseline.get(key) ?? value;
+        if (base === null) continue;
+        next.set(key, base);
+        // RSS also rises when pages are decompressed, so it counts only on its own.
+        const counts = metric === 'physFootprintBytes' || process.physFootprintBytes === null;
+        if (counts && value !== null && value - base >= GROWTH_THRESHOLD_BYTES) grew = true;
+      }
     }
     baseline = next;
     return grew;
@@ -145,7 +146,7 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
     if (disposed) return;
     const at = deps.monotonicMs();
     const processes = deps.readProcesses().slice(0, MAX_PROCESSES);
-    const grew = grewPastThreshold(processes);
+    const grew = trackGrowth(processes, false);
     if (lastSampleAt === null) await sample('launch', at, processes);
     else if (at - lastSampleAt >= SAMPLE_INTERVAL_MS) await sample('interval', at, processes);
     else if (grew && (lastGrowthAt === null || at - lastGrowthAt >= GROWTH_MIN_GAP_MS)) {
@@ -197,7 +198,7 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
     // Only a written sample counts. After a failure the next check, a minute
     // later, tries again against the same baseline.
     lastSampleAt = at;
-    baseline = new Map(growthReadings(processes));
+    trackGrowth(processes, true);
   }
 
   async function append(line: string): Promise<void> {
