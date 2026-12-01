@@ -9,7 +9,8 @@ and allowlisted identifiers (`src/shared/memory-diagnostics-views.ts`).
 
 A sample is taken 30 s after launch, then every 10 minutes. Main checks growth
 once a minute and adds a sample when a process grew by 256 MiB since its last
-sample, at most one such sample per 5 minutes. No heap snapshots are taken: they
+sample, at most one such sample per 5 minutes. A failed write is retried at the
+next check. No heap snapshots are taken: they
 contain clipboard text.
 
 ```sh

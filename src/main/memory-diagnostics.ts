@@ -111,8 +111,6 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
   // Only live processes are kept, so this stays as small as the process list.
   let baseline = new Map<string, number>();
 
-  const readProcesses = () => attempt(() => deps.readProcesses(), [] as ProcessMemory[]).slice(0, MAX_PROCESSES);
-
   /** Two sources are never compared with each other: the key names the source. */
   function growthReadings(processes: ProcessMemory[]): Array<[string, number]> {
     const readings: Array<[string, number]> = [];
@@ -146,35 +144,34 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
   async function check(): Promise<void> {
     if (disposed) return;
     const at = deps.monotonicMs();
-    const processes = readProcesses();
+    const processes = deps.readProcesses().slice(0, MAX_PROCESSES);
     const grew = grewPastThreshold(processes);
     if (lastSampleAt === null) await sample('launch', at, processes);
     else if (at - lastSampleAt >= SAMPLE_INTERVAL_MS) await sample('interval', at, processes);
     else if (grew && (lastGrowthAt === null || at - lastGrowthAt >= GROWTH_MIN_GAP_MS)) {
-      lastGrowthAt = at;
       await sample('growth', at, processes);
+      lastGrowthAt = at;
     }
   }
 
   async function sample(reason: 'launch' | 'interval' | 'growth', at: number, processes: ProcessMemory[]): Promise<void> {
-    lastSampleAt = at;
-    baseline = new Map(growthReadings(processes));
     const timestamp = new Date(deps.now()).toISOString();
     const readLauncher = () => attempt(() => deps.readLauncher(), { pid: null, visible: null, views: null });
     // The process list was read just now, so identify the launcher before waiting.
     const launcherPid = readLauncher().pid;
     const mainHeap = parseHeapFigures(attempt(() => deps.readMainHeap(), null));
-    const reply = await deps.askLauncher().catch(() => null);
-    const launcherHeap = parseHeapFigures(reply?.heap);
+    const answer = await deps.askLauncher().catch(() => null);
     if (disposed) return;
 
     // Read after the wait: a crash or navigation meanwhile clears the fallback.
     const launcher = readLauncher();
     // The document itself knows best what it has mounted. An empty list means
     // nothing has mounted yet, which is unknown rather than the root view.
-    // The fallback must still belong to the process whose memory was read.
-    const fallback = launcher.pid === launcherPid ? launcher.views : null;
-    const reported = parseMemoryDiagnosticsViews(reply ? reply.views : fallback);
+    // Views and heap must belong to the process whose memory was read.
+    const sameProcess = launcher.pid === launcherPid;
+    const reply = sameProcess ? answer : null;
+    const launcherHeap = parseHeapFigures(reply?.heap);
+    const reported = parseMemoryDiagnosticsViews(reply ? reply.views : sameProcess ? launcher.views : null);
     const views = reported && reported.length > 0 ? reported : null;
     const visible = typeof launcher.visible === 'boolean' ? launcher.visible : null;
     await append(`${JSON.stringify({
@@ -197,6 +194,10 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
       mainHeap,
       launcherHeap,
     })}\n`);
+    // Only a written sample counts. After a failure the next check, a minute
+    // later, tries again against the same baseline.
+    lastSampleAt = at;
+    baseline = new Map(growthReadings(processes));
   }
 
   async function append(line: string): Promise<void> {

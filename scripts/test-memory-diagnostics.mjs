@@ -179,11 +179,14 @@ test('a launcher that dies while being asked leaves no stale view', async () => 
 });
 
 test('a replacement process does not lend its view to the old one', async () => {
-  const h = harness();
-  h.heap = async () => { h.launcher = { pid: 77, visible: false, views: ['root'] }; return null; };
-  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
-  assert.equal(h.records()[0].launcher.views, null);
-  assert.equal(h.records()[0].processes[0].launcher, true);
+  for (const heap of [null, { usedHeapBytes: 1 }]) {
+    const h = harness();
+    h.heap = async () => { h.launcher = { pid: 77, visible: false, views: ['root'] }; return heap; };
+    await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+    assert.equal(h.records()[0].launcher.views, null);
+    assert.equal(h.records()[0].launcherHeap, null);
+    assert.equal(h.records()[0].processes[0].launcher, true);
+  }
 });
 
 test('the preload bounds hold every allowlisted view', () => {
@@ -224,6 +227,21 @@ test('growth adds a rate-limited sample', async () => {
   assert.equal(h.records().length, 2);
   await h.advance(m.CHECK_INTERVAL_MS);
   assert.deepEqual(h.records().map((r) => r.reason), ['launch', 'growth', 'growth']);
+});
+
+test('a failed write does not use up the growth trigger or the launch sample', async () => {
+  const h = harness();
+  h.fail.append = true;
+  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+  h.fail.append = false;
+  await h.advance(m.CHECK_INTERVAL_MS);
+  assert.deepEqual(h.records().map((r) => r.reason), ['launch']);
+  h.processes = [proc({ physFootprintBytes: 100 * MiB + m.GROWTH_THRESHOLD_BYTES })];
+  h.fail.append = true;
+  await h.advance(m.CHECK_INTERVAL_MS);
+  h.fail.append = false;
+  await h.advance(m.CHECK_INTERVAL_MS);
+  assert.deepEqual(h.records().map((r) => r.reason), ['launch', 'growth']);
 });
 
 test('sustained growth keeps to the rate limit', async () => {
@@ -285,9 +303,9 @@ for (const step of ['mkdir', 'stat', 'append', 'metrics']) {
     h.fail[step] = true;
     await h.advance(m.FIRST_SAMPLE_DELAY_MS + m.SAMPLE_INTERVAL_MS);
     h.fail[step] = false;
-    const before = h.records().length;
-    await h.advance(m.SAMPLE_INTERVAL_MS);
-    assert.equal(h.records().length, before + 1);
+    assert.equal(h.records().length, 0);
+    await h.advance(m.CHECK_INTERVAL_MS);
+    assert.equal(h.records().length, 1);
     assert.equal(h.timers.length, 1);
   });
 }
@@ -300,7 +318,7 @@ test('a partial line from a failed append does not corrupt the next record', asy
   await h.advance(m.SAMPLE_INTERVAL_MS);
   const lines = h.files.get(FILE).trim().split('\n');
   assert.equal(lines.length, 2);
-  assert.equal(JSON.parse(lines[1]).reason, 'interval');
+  assert.equal(JSON.parse(lines[1]).reason, 'launch');
 });
 
 test('an unanswered or failing launcher heap request still records the rest', async () => {
