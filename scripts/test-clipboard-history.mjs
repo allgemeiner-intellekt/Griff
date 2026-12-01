@@ -62,10 +62,6 @@ function fixture(t, { history } = {}) {
       if (target === file && state.fault === 'read') fail();
       return fs.readFileSync(target, ...args);
     },
-    statSync(target, ...args) {
-      if (target === file && state.fault === 'stat+dir-fsync') fail();
-      return fs.statSync(target, ...args);
-    },
     lstatSync(target, ...args) {
       if (state.fault === 'lstat' && String(target).startsWith(images + path.sep)) fail('EACCES');
       if (state.fault === 'images-lstat' && target === images) fail('EACCES');
@@ -96,7 +92,7 @@ function fixture(t, { history } = {}) {
     },
     fsyncSync(fd) {
       if (historyTemps.has(fd) && state.fault === 'fsync') fail();
-      if (dirFds.has(fd) && /^(stat\+)?dir-fsync$/.test(state.fault)) fail('ENOTSUP');
+      if (dirFds.has(fd) && state.fault === 'dir-fsync') fail('ENOTSUP');
       if (parentFds.has(fd) && state.fault === 'parent-fsync') fail();
       if (imageDirFds.has(fd) && state.fault === 'images-dir-fsync') fail();
       return fs.fsyncSync(fd);
@@ -774,9 +770,10 @@ test('rereading an unflushed replacement still retries the flush', (t) => {
   const h = fixture(t, { history: [text('a', 'x', 1), text('b', 'y', 2)] });
   const store = h.open();
   store.load();
-  h.state.beforeRename = () => { h.state.fault = 'stat+dir-fsync'; };
+  h.state.beforeRename = () => { h.state.fault = 'dir-fsync'; };
   assert.equal(store.delete('a'), false);
   h.state.beforeRename = null;
+  h.write(JSON.stringify(h.disk()));
   h.state.fault = 'dir-fsync';
   store.load();
   assert.equal(store.getStatus().unsaved, true, 'reading it back proves nothing about durability');
@@ -784,6 +781,43 @@ test('rereading an unflushed replacement still retries the flush', (t) => {
   store.load();
   assert.equal(store.getStatus().unsaved, false);
   assert.deepEqual(h.disk().map((i) => i.id), ['b']);
+});
+
+test('a history that becomes unreadable with unchanged metadata is not written over', (t) => {
+  const h = fixture(t);
+  const imagePath = h.imageFile('a.png');
+  h.write([image('i', imagePath, 1)]);
+  const before = h.raw();
+  const store = h.open();
+  store.load();
+  h.state.fault = 'read';
+  assert.equal(store.clear(), false);
+  assert.equal(store.delete('i'), false);
+  assert.equal(add(store, 'held').saved, false);
+  assert.equal(store.getStatus().state, 'unreadable');
+  assert.equal(h.state.writes, 0);
+  assert.deepEqual(h.raw(), before);
+  assert.equal(fs.existsSync(imagePath), true);
+  h.state.fault = null;
+  assert.equal(add(store, 'next').saved, true);
+  assert.deepEqual(h.disk().map((i) => i.content), ['next', 'held', imagePath]);
+});
+
+test('a leftover temp file is removed before the space it holds is needed', (t) => {
+  const h = fixture(t, { history: [text('a', 'old', 1)] });
+  const leftover = path.join(h.dir, `history.json.1.${crypto.randomUUID()}.tmp`);
+  fs.writeFileSync(leftover, '[]');
+  h.state.fault = 'write';
+  assert.equal(add(h.open(), 'x').saved, false);
+  assert.equal(fs.existsSync(leftover), false);
+});
+
+test('evicted memory-only captures do not leave the status unsaved', (t) => {
+  const h = fixture(t, { history: '[broken' });
+  const store = h.open();
+  for (let i = 0; i <= MAX_ITEMS; i++) add(store, `item ${i}`);
+  for (const { id } of [...store.list()]) assert.equal(store.delete(id), true);
+  assert.equal(store.getStatus().unsaved, false);
 });
 
 test('a history deleted while running is written back from memory', (t) => {

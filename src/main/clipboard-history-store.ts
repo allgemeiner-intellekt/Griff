@@ -18,7 +18,7 @@
  *   it, and only if it is directly inside the images directory.
  */
 
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import * as nodeFs from 'fs';
 import * as path from 'path';
 
@@ -223,7 +223,7 @@ export function createClipboardHistoryStore(options: {
   let durableIds = new Set<string>();
   // Captured or touched since the last durable save.
   const unsavedIds = new Set<string>();
-  // The file as last read or written; null when it was missing or unknown.
+  // Hash of the file as last read or written; null when missing or unread.
   let diskIdentity: string | null = null;
   // The current file may be a replacement whose rename was never flushed.
   let needsFlush = false;
@@ -250,16 +250,15 @@ export function createClipboardHistoryStore(options: {
     | { ok: true; missing: boolean; identity: string | null; items: ClipboardItem[]; images: string[] }
     | { ok: false; identity: string | null; reason: 'read-failed' | 'invalid-format' } {
     let bytes: Buffer;
-    let identity: string | null;
     try {
-      // Identify before reading, so a change in between is noticed later.
-      identity = readIdentity();
-      if (identity === null) return { ok: true, missing: true, identity, items: [], images: [] };
-      bytes = fs.readFileSync(historyPath);
+      const contents = readContents();
+      if (contents === null) return { ok: true, missing: true, identity: null, items: [], images: [] };
+      bytes = contents;
     } catch (e) {
       console.error(`[Clipboard] History unreadable (${errorCode(e) || 'unknown error'}); refusing writes.`);
       return { ok: false, identity: null, reason: 'read-failed' };
     }
+    const identity = hash(bytes);
     try {
       // Decode strictly: replacement characters would be written back later.
       const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes), (_key, value) => {
@@ -287,11 +286,10 @@ export function createClipboardHistoryStore(options: {
     }
   }
 
-  /** Identity of the current file, or null if it is genuinely missing. Throws otherwise. */
-  function readIdentity(): string | null {
+  /** Contents of the current file, or null if it is genuinely missing. Throws otherwise. */
+  function readContents(): Buffer | null {
     try {
-      const { dev, ino, size, mtimeMs, ctimeMs } = fs.statSync(historyPath);
-      return [dev, ino, size, mtimeMs, ctimeMs].join(':');
+      return fs.readFileSync(historyPath);
     } catch (e) {
       // A dangling symlink also reads as ENOENT, but its target is merely
       // unavailable (e.g. an unmounted volume), not a missing history.
@@ -300,12 +298,17 @@ export function createClipboardHistoryStore(options: {
     }
   }
 
+  function hash(contents: string | Buffer): string {
+    return createHash('sha256').update(contents).digest('hex');
+  }
+
+  /** Reads the file: metadata cannot tell that its contents became unreadable. */
   function changedOnDisk(): boolean {
     try {
-      const identity = readIdentity();
+      const contents = readContents();
       // A file that vanished leaves nothing to lose; memory is written back.
-      if (identity === null) return state === 'unreadable';
-      return identity !== diskIdentity;
+      if (contents === null) return state === 'unreadable';
+      return hash(contents) !== diskIdentity;
     } catch {
       return true;
     }
@@ -480,14 +483,17 @@ export function createClipboardHistoryStore(options: {
    */
   function save(next: readonly ClipboardItem[]): 'durable' | 'written' | 'failed' {
     let tempPath: string | undefined;
-    let target: string;
+    let contents: string;
     let targetDir: string;
     try {
       ensureDirectory(options.directory);
-      target = resolveHistoryTarget();
+      const target = resolveHistoryTarget();
       targetDir = path.dirname(target);
       const candidate = path.join(targetDir, `history.json.${process.pid}.${randomUUID()}.tmp`);
-      writeNewFile(candidate, JSON.stringify(next, null, 2));
+      // First, so a leftover cannot hold the space this write needs.
+      removeStaleTemps(targetDir, target);
+      contents = JSON.stringify(next, null, 2);
+      writeNewFile(candidate, contents);
       tempPath = candidate;
       fs.renameSync(candidate, target);
       tempPath = undefined;
@@ -499,8 +505,7 @@ export function createClipboardHistoryStore(options: {
         try { fs.unlinkSync(tempPath); } catch { /* best-effort cleanup */ }
       }
     }
-    try { diskIdentity = readIdentity(); } catch { diskIdentity = null; }
-    removeStaleTemps(targetDir, target);
+    diskIdentity = hash(contents);
     // Until the rename itself is flushed, a power loss may bring back the old
     // history, so its images must stay and the change is not durable.
     for (const image of imagePaths(next)) everStoredImages.add(image);
@@ -617,6 +622,8 @@ export function createClipboardHistoryStore(options: {
     const next = all.slice(0, MAX_ITEMS);
     // Evicted entries may come from `all` without ever having been in `items`.
     adopt(next, [...items, ...all]);
+    const kept = new Set(next.map((item) => item.id));
+    for (const id of [...unsavedIds]) if (!kept.has(id)) unsavedIds.delete(id);
     unsaved = true;
     if (state === 'ready') unsaved = save(next) !== 'durable';
     else deleteMemoryOnlyImages();
