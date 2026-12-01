@@ -810,6 +810,11 @@ test('a leftover temp file is removed before the space it holds is needed', (t) 
   h.state.fault = 'write';
   assert.equal(add(h.open(), 'x').saved, false);
   assert.equal(fs.existsSync(leftover), false);
+
+  fs.writeFileSync(leftover, '[]');
+  h.state.fault = 'image-write';
+  assert.equal(h.open().addImage(png()), null);
+  assert.equal(fs.existsSync(leftover), false, 'before an image write too');
 });
 
 test('evicted memory-only captures do not leave the status unsaved', (t) => {
@@ -818,6 +823,17 @@ test('evicted memory-only captures do not leave the status unsaved', (t) => {
   for (let i = 0; i <= MAX_ITEMS; i++) add(store, `item ${i}`);
   for (const { id } of [...store.list()]) assert.equal(store.delete(id), true);
   assert.equal(store.getStatus().unsaved, false);
+});
+
+test('a capture dropped behind pins does not leave an unreadable store unsaved', (t) => {
+  const h = fixture(t, {
+    history: Array.from({ length: MAX_ITEMS }, (_, i) => text(`p${i}`, `pin ${i}`, 1, { pinned: true, pinnedOrder: i })),
+  });
+  const store = h.open();
+  store.load();
+  h.state.fault = 'read';
+  assert.deepEqual(add(store, 'x'), { saved: false });
+  assert.deepEqual(store.getStatus(), { state: 'unreadable', reason: 'read-failed', unsaved: false });
 });
 
 test('a history deleted while running is written back from memory', (t) => {

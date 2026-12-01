@@ -626,14 +626,15 @@ export function createClipboardHistoryStore(options: {
     for (const id of [...unsavedIds]) if (!kept.has(id)) unsavedIds.delete(id);
     unsaved = true;
     if (state === 'ready') unsaved = save(next) !== 'durable';
-    else deleteMemoryOnlyImages();
+    else settleMemoryOnly();
     emitChange();
     // With only pinned entries left to evict, the capture itself is dropped.
     return !unsaved && (capturedId === undefined || next.some((item) => item.id === capturedId));
   }
 
   /** While unreadable, only images no history file ever referenced may go. */
-  function deleteMemoryOnlyImages(): void {
+  function settleMemoryOnly(): void {
+    unsaved = unsavedIds.size > 0 || needsFlush;
     deletePendingImages(items, [...everStoredImages]);
   }
 
@@ -726,6 +727,11 @@ export function createClipboardHistoryStore(options: {
       const imagePath = path.join(imagesDir, `${id}.${format}`);
       try {
         ensureDirectory(imagesDir);
+        // A crash leftover must not hold the space the image needs either.
+        if (state === 'ready') {
+          const target = resolveHistoryTarget();
+          removeStaleTemps(path.dirname(target), target);
+        }
         writeNewFile(imagePath, data);
         // A history must never become durable before the image it refers to.
         if (!flushDirectories(imagesDir)) {
@@ -762,8 +768,7 @@ export function createClipboardHistoryStore(options: {
       if (durableIds.has(id)) return false;
       adopt(next, items);
       unsavedIds.delete(id);
-      unsaved = unsavedIds.size > 0;
-      deleteMemoryOnlyImages();
+      settleMemoryOnly();
       emitChange();
       return true;
     },
