@@ -19,9 +19,17 @@ const bundle = (entry, out) => {
 const { startElectronMemoryDiagnostics } = require(bundle('src/main/memory-diagnostics-electron.ts', 'adapter.cjs'));
 const preload = bundle('src/main/preload.ts', 'preload.cjs');
 
-// The launch delay and check interval are shortened; the rest runs as shipped.
+// The first sample is released by the harness and the check interval is shortened;
+// the rest runs as shipped.
 const realSetTimeout = global.setTimeout;
-global.setTimeout = (callback, ms, ...args) => realSetTimeout(callback, ms === 30000 ? 1500 : ms === 60000 ? 300 : ms, ...args);
+let releaseFirstSample = null;
+global.setTimeout = (callback, ms, ...args) => {
+  if (ms === 30000) {
+    releaseFirstSample = callback;
+    return realSetTimeout(() => {}, 0);
+  }
+  return realSetTimeout(callback, ms === 60000 ? 300 : ms, ...args);
+};
 // Lets the harness make the steady interval elapse at once.
 let monotonicOffset = 0;
 const realNow = performance.now.bind(performance);
@@ -41,9 +49,19 @@ const file = path.join(app.getPath('userData'), 'diagnostics', 'memory.jsonl');
 const readLines = () => {
   try { return fs.readFileSync(file, 'utf8').split('\n').slice(0, -1).filter(Boolean); } catch { return []; }
 };
+// Resolves once main has handled a message; the adapter's listener runs first.
+const ipcMessage = (channel, matches = () => true) => new Promise((resolve) => {
+  const listener = (_event, ...args) => {
+    if (!matches(...args)) return;
+    ipcMain.off(channel, listener);
+    resolve();
+  };
+  ipcMain.on(channel, listener);
+});
 let count = 0;
 async function nextSample() {
   if (count > 0) monotonicOffset += 20 * 60000;
+  else releaseFirstSample();
   for (let waited = 0; waited < 8000; waited += 20) {
     const lines = readLines();
     if (lines.length > count) return JSON.parse(lines[count++]);
@@ -71,40 +89,55 @@ async function run() {
     webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false, backgroundThrottling: false, preload },
   });
   const contents = win.webContents;
-  const navigate = async (name) => {
-    const navigating = new Promise((resolve) => contents.once('did-start-navigation', resolve));
-    win.loadURL(url(name)).catch(() => {});
-    await navigating;
-    await sleep(200);
+  const loadPage = async (view) => {
+    const reported = ipcMessage('memory-diagnostics-views', (views) => views[0] === view);
+    await Promise.all([reported, win.loadURL(url('page'))]);
+  };
+  const startHungNavigation = () => new Promise((resolve) => {
+    contents.once('did-start-navigation', resolve);
+    win.loadURL(url('hang')).catch(() => {});
+  });
+  const wedge = async () => {
+    const wedging = ipcMessage('wedging');
+    contents.executeJavaScript(
+      "setTimeout(() => { require('electron').ipcRenderer.send('wedging'); for (;;); }, 0); 1").catch(() => {});
+    await wedging;
+  };
+  const send = contents.send.bind(contents);
+  const onceAsked = (action) => {
+    contents.send = (channel, ...args) => {
+      send(channel, ...args);
+      if (channel !== 'memory-diagnostics-heap-request') return;
+      contents.send = send;
+      setImmediate(action);
+    };
   };
   const records = {};
 
-  await win.loadURL(url('page'));
+  await loadPage('extension');
   records.loaded = await nextSample();
-  await navigate('hang');
+  await startHungNavigation();
   records.hungNavigation = await nextSample();
   contents.stop();
-  await navigate('204');
+  // Rejects once the attempt has ended without replacing the document.
+  const noContent = await win.loadURL(url('204')).then(() => 'loaded', () => 'rejected');
+  if (noContent !== 'rejected') throw new Error('204 replaced the document');
   records.noContent = await nextSample();
-  await win.loadURL(url('page'));
+  await loadPage('clipboard');
   records.reloaded = await nextSample();
-  contents.executeJavaScript('setTimeout(() => { for (;;); }, 0); 1').catch(() => {});
-  await sleep(300);
+  await wedge();
   records.wedged = await nextSample();
-  await navigate('hang');
-  records.wedgedNavigation = await nextSample();
 
-  // Crash while a request is outstanding: the renderer is still wedged.
-  const send = contents.send.bind(contents);
   let crashedAt = 0;
-  contents.send = (channel, ...args) => {
-    send(channel, ...args);
-    if (channel === 'memory-diagnostics-heap-request') {
-      realSetTimeout(() => { crashedAt = Date.now(); contents.forcefullyCrashRenderer(); }, 100);
-    }
-  };
-  records.crashed = await nextSample();
+  onceAsked(() => { crashedAt = Date.now(); contents.forcefullyCrashRenderer(); });
+  records.crashedDuringSample = await nextSample();
   const crashSettledMs = Date.now() - crashedAt;
+  await sleep(500);
+
+  await loadPage('clipboard');
+  await wedge();
+  onceAsked(() => { void startHungNavigation(); });
+  records.navigatedDuringSample = await nextSample();
 
   const mode = fs.statSync(file).mode & 0o777;
   const listening = ipcMain.listenerCount('memory-diagnostics-heap');

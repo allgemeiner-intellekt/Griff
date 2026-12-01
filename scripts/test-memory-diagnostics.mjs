@@ -169,6 +169,15 @@ test('the document answer wins over the last announcement, which is the fallback
   }
 });
 
+test('a launcher that dies while being asked leaves no stale view', async () => {
+  const h = harness();
+  h.heap = async () => { h.launcher = { pid: null, visible: false, views: null }; return null; };
+  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+  const [record] = h.records();
+  assert.deepEqual(record.launcher, { visible: false, views: null, viewMountedWhileHidden: null });
+  assert.equal(record.processes[0].launcher, true);
+});
+
 test('samples do not overlap: the next check waits for a slow sample', async () => {
   const h = harness();
   let release;
@@ -386,9 +395,9 @@ test('live Electron: production adapter and preload', { skip: skipLive && 'Elect
     noContent: [['extension'], true, true],
     reloaded: [['clipboard'], true, true],
     wedged: [['clipboard'], true, false],
-    // Nobody can answer and the announcing document may be on its way out.
-    wedgedNavigation: [null, null, false],
-    crashed: [null, null, false],
+    // Both happen while the sample waits for an answer that never comes.
+    crashedDuringSample: [null, null, false],
+    navigatedDuringSample: [null, null, false],
   });
   // The crash settled the outstanding request instead of waiting for its timeout.
   assert.ok(result.crashSettledMs < 1500, `${result.crashSettledMs}`);

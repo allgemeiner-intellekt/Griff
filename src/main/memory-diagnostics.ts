@@ -160,12 +160,16 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
     lastSampleAt = at;
     baseline = new Map(growthReadings(processes));
     const timestamp = new Date(deps.now()).toISOString();
-    const launcher = attempt(() => deps.readLauncher(), { pid: null, visible: null, views: null });
+    const readLauncher = () => attempt(() => deps.readLauncher(), { pid: null, visible: null, views: null });
+    // The process list was read just now, so identify the launcher before waiting.
+    const launcherPid = readLauncher().pid;
     const mainHeap = parseHeapFigures(attempt(() => deps.readMainHeap(), null));
     const reply = await deps.askLauncher().catch(() => null);
     const launcherHeap = parseHeapFigures(reply?.heap);
     if (disposed) return;
 
+    // Read after the wait: a crash or navigation meanwhile clears the fallback.
+    const launcher = readLauncher();
     // The document itself knows best what it has mounted. An empty list means
     // nothing has mounted yet, which is unknown rather than the root view.
     const reported = parseMemoryDiagnosticsViews(reply ? reply.views : launcher.views);
@@ -182,7 +186,7 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
       processes: processes.map((entry) => ({
         pid: entry.pid,
         type: PROCESS_TYPES.includes(entry.type) ? entry.type : 'Other',
-        launcher: launcher.pid !== null && entry.pid === launcher.pid,
+        launcher: launcherPid !== null && entry.pid === launcherPid,
         createdAt: entry.createdAt,
         residentBytes: sizeOrNull(entry.residentBytes),
         physFootprintBytes: sizeOrNull(entry.physFootprintBytes),
