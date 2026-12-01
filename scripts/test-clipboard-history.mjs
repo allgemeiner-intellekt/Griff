@@ -532,8 +532,10 @@ test('a linked images directory does not extend to its target path', (t) => {
   fs.symlinkSync(pictures, h.images);
   const personal = path.join(pictures, 'personal.png');
   fs.writeFileSync(personal, 'photo');
-  h.write([image('i', personal, 1)]);
-  assert.equal(h.open().delete('i'), true);
+  h.write([image('i', personal, 1), image('j', path.join(h.images, 'personal.png'), 2)]);
+  const store = h.open();
+  assert.equal(store.delete('i'), true);
+  assert.equal(store.delete('j'), true);
   assert.equal(fs.readFileSync(personal, 'utf8'), 'photo');
 });
 
@@ -652,6 +654,25 @@ test('a capture folded into a disk entry survives a failed recovery', (t) => {
   h.write([...restored, text('b', 'more', 2)]);
   store.load();
   assert.deepEqual(h.disk().map((i) => [i.id, i.content]), [['p', 'same\n'], ['b', 'more']]);
+});
+
+test('a capture outlives recovery even if the clock moved back', (t) => {
+  const h = fixture(t, { history: [text('a', 'hello', 90_000), text('b', 'other', 80_000)] });
+  const store = h.open();
+  store.load();
+  h.state.fault = 'rename';
+  add(store, 'hello\n');
+  h.state.fault = null;
+  h.write([text('a', 'hello', 90_000), text('c', 'restored', 1)]);
+  store.load();
+  assert.deepEqual(h.disk().map((i) => i.content), ['hello\n', 'restored']);
+
+  const fresh = fixture(t, { history: '[broken' });
+  const second = fresh.open();
+  add(second, 'hello\n');
+  fresh.write([text('a', 'hello', 90_000)]);
+  second.load();
+  assert.deepEqual(fresh.disk().map((i) => i.content), ['hello\n']);
 });
 
 test('using an entry never brings it back over a restored history', (t) => {
@@ -831,9 +852,16 @@ test('the monitor captures and pastes text verbatim; a failed clear throws', (t)
   pasteboard = listing;
   t.mock.timers.tick(1000);
   assert.equal(h.disk()[0].content, listing);
+  pasteboard = h.userData;
+  t.mock.timers.tick(1000);
   pasteboard = ` ${h.userData}\n`;
   t.mock.timers.tick(1000);
   assert.deepEqual([h.disk()[0].type, h.disk()[0].content], ['file', ` ${h.userData}\n`]);
+  pasteboard = ` ${h.userData}\n`;
+  t.mock.timers.tick(1000);
+  pasteboard = h.userData;
+  t.mock.timers.tick(1000);
+  assert.equal(h.disk()[0].content, h.userData, 'the newest original wins');
   const spaced = path.join(h.userData, 'document ');
   fs.writeFileSync(spaced, '');
   pasteboard = spaced;

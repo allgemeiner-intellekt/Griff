@@ -343,12 +343,20 @@ export function createClipboardHistoryStore(options: {
     durableIds = new Set(result.items.map((item) => item.id));
     const carried = items.filter((item) => result.missing || unsavedIds.has(item.id));
     const captured = new Map(carried.map((item) => [item.id, item]));
+    // A capture is newer than what it matches on disk, even if the clock moved back.
+    const latest = new Map<string, number>();
+    for (const item of result.items) {
+      const key = comparisonKey(item.type, item.content);
+      latest.set(key, Math.max(latest.get(key) ?? 0, item.timestamp));
+    }
+    for (const [id, item] of captured) {
+      const timestamp = Math.max(item.timestamp, latest.get(comparisonKey(item.type, item.content)) ?? 0);
+      captured.set(id, { ...item, timestamp });
+    }
     const onDisk = result.items.map((item) => {
-      const newer = captured.get(item.id);
+      const capture = captured.get(item.id);
       captured.delete(item.id);
-      return newer && recency(newer) > recency(item)
-        ? { ...newer, pinned: item.pinned, pinnedOrder: item.pinnedOrder }
-        : item;
+      return capture ? { ...capture, pinned: item.pinned, pinnedOrder: item.pinnedOrder } : item;
     });
     items = withPinnedOrder(dedupe([...captured.values(), ...onDisk]));
     // Merging may have folded a capture into an entry with another id.
@@ -510,7 +518,13 @@ export function createClipboardHistoryStore(options: {
     // Compare literally, in the one form the store writes. Normalizing could
     // name a different file (`..` after a symlink, a trailing slash), and
     // resolving links could claim a directory the entry never mentioned.
-    return target === path.join(imagesDir, path.basename(target)) ? target : null;
+    if (target !== path.join(imagesDir, path.basename(target))) return null;
+    try {
+      // A linked images directory holds files that may be someone else's.
+      return fs.lstatSync(imagesDir).isDirectory() ? target : null;
+    } catch {
+      return null;
+    }
   }
 
   /**

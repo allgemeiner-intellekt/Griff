@@ -574,6 +574,8 @@ function pollClipboard(): void {
         return;
       }
       lastClipboardText = text;
+      // Copying the earlier file again after this is a new copy.
+      lastClipboardFilePath = '';
       addTextItem(text);
     }
   } catch (e) {
@@ -793,6 +795,7 @@ export function copyItemToClipboard(id: string): boolean {
     } else {
       clipboard.writeText(item.content);
       lastClipboardText = item.content;
+      lastClipboardFilePath = item.type === 'file' ? item.content : '';
     }
 
     // Bump recency for sorting; pinned items still stay grouped above non-pinned.
