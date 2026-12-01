@@ -1,6 +1,7 @@
 #import <napi.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include "process_memory.h"
 
 // Activate an app by bundle ID or name, poll until frontmost (up to 500ms).
 // Returns true if the app was successfully activated.
@@ -155,6 +156,20 @@ Napi::Value GetPasteboardChangeCount(const Napi::CallbackInfo& info) {
   return Napi::Number::New(env, (double)count);
 }
 
+// Memory of one process by pid, or null if it cannot be read.
+Napi::Value GetProcessMemory(const Napi::CallbackInfo& info) {
+  Napi::Env env = info.Env();
+  ProcessMemory memory;
+  if (info.Length() < 1 || !info[0].IsNumber()
+      || !ReadProcessMemory(info[0].As<Napi::Number>().Int32Value(), &memory)) {
+    return env.Null();
+  }
+  Napi::Object result = Napi::Object::New(env);
+  result.Set("physFootprintBytes", Napi::Number::New(env, (double)memory.physFootprintBytes));
+  result.Set("peakPhysFootprintBytes", Napi::Number::New(env, (double)memory.peakPhysFootprintBytes));
+  return result;
+}
+
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("activateApp", Napi::Function::New(env, ActivateApp));
   exports.Set("postPaste", Napi::Function::New(env, PostPaste));
@@ -162,6 +177,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("getPasteboardChangeCount", Napi::Function::New(env, GetPasteboardChangeCount));
   exports.Set("setWindowAnimationBehaviorNone",
               Napi::Function::New(env, SetWindowAnimationBehaviorNone));
+  exports.Set("getProcessMemory", Napi::Function::New(env, GetProcessMemory));
   return exports;
 }
 

@@ -1,0 +1,215 @@
+// Local record of process memory, for explaining growth after the fact. See
+// docs/memory-diagnostics.md. This module has no Electron references; clock,
+// timers, metrics and filesystem are injected (memory-diagnostics-electron.ts).
+//
+// Records hold numbers and allowlisted identifiers only. Nothing here may carry
+// user content, and nothing leaves the machine.
+
+import { parseMemoryDiagnosticsViews, type MemoryDiagnosticsView } from '../shared/memory-diagnostics-views';
+
+export const FIRST_SAMPLE_DELAY_MS = 30_000;
+export const CHECK_INTERVAL_MS = 60_000;
+export const SAMPLE_INTERVAL_MS = 10 * 60_000;
+export const GROWTH_THRESHOLD_BYTES = 256 * 1024 * 1024;
+export const GROWTH_MIN_GAP_MS = 5 * 60_000;
+/** Two files of at most half this size each. */
+export const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+export const MAX_PROCESSES = 32;
+
+const PROCESS_TYPES = ['Browser', 'Tab', 'GPU', 'Utility', 'Zygote', 'Sandbox helper'];
+export const HEAP_FIELDS = [
+  'usedHeapBytes', 'totalHeapBytes', 'heapLimitBytes', 'mallocedBytes', 'externalBytes',
+  'nativeContexts', 'detachedContexts', 'blinkAllocatedBytes', 'blinkTotalBytes', 'arrayBufferBytes',
+] as const;
+
+export type HeapFigures = Partial<Record<(typeof HEAP_FIELDS)[number], number>>;
+
+export interface ProcessMemory {
+  pid: number;
+  type: string;
+  createdAt: number | null;
+  /** RSS. On macOS this excludes compressed and swapped pages. */
+  residentBytes: number | null;
+  /** macOS phys_footprint, including compressed pages. */
+  physFootprintBytes: number | null;
+  /** The highest footprint over the process lifetime. */
+  peakPhysFootprintBytes: number | null;
+}
+
+export interface LauncherState {
+  pid: number | null;
+  visible: boolean | null;
+  /** null when unknown, e.g. while the renderer loads or after it died. */
+  views: unknown;
+}
+
+export interface MemoryDiagnosticsDeps {
+  now: () => number;
+  monotonicMs: () => number;
+  /** Returns a cancel function. The timer must not keep the process alive. */
+  setTimer: (callback: () => void, ms: number) => () => void;
+  appVersion: string;
+  uptimeSec: () => number;
+  readProcesses: () => ProcessMemory[];
+  readLauncher: () => LauncherState;
+  readMainHeap: () => unknown;
+  /** Must settle by itself even when the renderer never answers. */
+  readLauncherHeap: () => Promise<unknown>;
+  directory: string;
+  fs: {
+    mkdir: (path: string, options: { recursive: true }) => Promise<unknown>;
+    stat: (path: string) => Promise<{ size: number }>;
+    rename: (from: string, to: string) => Promise<void>;
+    appendFile: (path: string, data: string, options: { mode: number }) => Promise<void>;
+  };
+}
+
+/** Keeps known numeric fields only; anything else that crossed IPC is dropped. */
+export function parseHeapFigures(value: unknown): HeapFigures | null {
+  if (!value || typeof value !== 'object') return null;
+  const figures: HeapFigures = {};
+  for (const field of HEAP_FIELDS) {
+    const figure = sizeOrNull((value as Record<string, unknown>)[field]);
+    if (figure !== null) figures[field] = figure;
+  }
+  return Object.keys(figures).length > 0 ? figures : null;
+}
+
+function sizeOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function attempt<T>(read: () => T, fallback: T): T {
+  try { return read(); } catch { return fallback; }
+}
+
+function viewMountedWhileHidden(visible: boolean | null, views: MemoryDiagnosticsView[] | null): boolean | null {
+  if (visible === null || views === null) return null;
+  return !visible && views.some((view) => view !== 'root' && !view.startsWith('detached-'));
+}
+
+function isMissing(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === 'ENOENT';
+}
+
+/** Starts sampling. The returned function stops it and is safe to call repeatedly. */
+export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void {
+  const file = `${deps.directory}/memory.jsonl`;
+  const previousFile = `${deps.directory}/memory.1.jsonl`;
+  const startedAt = deps.monotonicMs();
+  let disposed = false;
+  let cancelTimer: () => void = () => {};
+  let lastSampleAt: number | null = null;
+  let lastGrowthAt: number | null = null;
+  // A previous run or a failed append may have left a partial last line.
+  let needsSeparator = true;
+  // Growth is measured per process since its last sample, or since first seen.
+  // Only live processes are kept, so this stays as small as the process list.
+  let baseline = new Map<string, number>();
+
+  const readProcesses = () => attempt(() => deps.readProcesses(), [] as ProcessMemory[]).slice(0, MAX_PROCESSES);
+
+  /** Two sources are never compared with each other: the key names the source. */
+  function growthReadings(processes: ProcessMemory[]): Array<[string, number]> {
+    const readings: Array<[string, number]> = [];
+    for (const { pid, createdAt, physFootprintBytes, residentBytes } of processes) {
+      if (physFootprintBytes !== null) readings.push([`${pid}:${createdAt}:footprint`, physFootprintBytes]);
+      else if (residentBytes !== null) readings.push([`${pid}:${createdAt}:resident`, residentBytes]);
+    }
+    return readings;
+  }
+
+  function grewPastThreshold(processes: ProcessMemory[]): boolean {
+    const next = new Map<string, number>();
+    let grew = false;
+    for (const [key, value] of growthReadings(processes)) {
+      const base = baseline.get(key) ?? value;
+      next.set(key, base);
+      if (value - base >= GROWTH_THRESHOLD_BYTES) grew = true;
+    }
+    baseline = next;
+    return grew;
+  }
+
+  function schedule(ms: number): void {
+    if (disposed) return;
+    cancelTimer = deps.setTimer(() => {
+      // The next check is scheduled after this one settles, so samples never overlap.
+      void check().catch(() => {}).then(() => schedule(CHECK_INTERVAL_MS));
+    }, ms);
+  }
+
+  async function check(): Promise<void> {
+    if (disposed) return;
+    const at = deps.monotonicMs();
+    const processes = readProcesses();
+    const grew = grewPastThreshold(processes);
+    if (lastSampleAt === null) await sample('launch', at, processes);
+    else if (at - lastSampleAt >= SAMPLE_INTERVAL_MS) await sample('interval', at, processes);
+    else if (grew && (lastGrowthAt === null || at - lastGrowthAt >= GROWTH_MIN_GAP_MS)) {
+      lastGrowthAt = at;
+      await sample('growth', at, processes);
+    }
+  }
+
+  async function sample(reason: 'launch' | 'interval' | 'growth', at: number, processes: ProcessMemory[]): Promise<void> {
+    lastSampleAt = at;
+    baseline = new Map(growthReadings(processes));
+    const timestamp = new Date(deps.now()).toISOString();
+    const launcher = attempt(() => deps.readLauncher(), { pid: null, visible: null, views: null });
+    const mainHeap = parseHeapFigures(attempt(() => deps.readMainHeap(), null));
+    const launcherHeap = parseHeapFigures(await deps.readLauncherHeap().catch(() => null));
+    if (disposed) return;
+
+    const views = parseMemoryDiagnosticsViews(launcher.views);
+    const visible = typeof launcher.visible === 'boolean' ? launcher.visible : null;
+    await append(`${JSON.stringify({
+      v: 1,
+      at: timestamp,
+      reason,
+      appVersion: deps.appVersion,
+      appUptimeSec: Math.round(deps.uptimeSec()),
+      samplingForSec: Math.round((at - startedAt) / 1000),
+      launcher: { visible, views, viewMountedWhileHidden: viewMountedWhileHidden(visible, views) },
+      processes: processes.map((entry) => ({
+        pid: entry.pid,
+        type: PROCESS_TYPES.includes(entry.type) ? entry.type : 'Other',
+        launcher: launcher.pid !== null && entry.pid === launcher.pid,
+        createdAt: entry.createdAt,
+        residentBytes: sizeOrNull(entry.residentBytes),
+        physFootprintBytes: sizeOrNull(entry.physFootprintBytes),
+        peakPhysFootprintBytes: sizeOrNull(entry.peakPhysFootprintBytes),
+      })),
+      mainHeap,
+      launcherHeap,
+    })}\n`);
+  }
+
+  async function append(line: string): Promise<void> {
+    await deps.fs.mkdir(deps.directory, { recursive: true });
+    let size = 0;
+    try {
+      size = (await deps.fs.stat(file)).size;
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+    const prefix = needsSeparator && size > 0 ? '\n' : '';
+    const data = prefix + line;
+    if (disposed) return;
+    if (size > 0 && size + Buffer.byteLength(data) > MAX_TOTAL_BYTES / 2) {
+      // If this fails the sample is dropped rather than exceeding the cap.
+      await deps.fs.rename(file, previousFile);
+    }
+    if (disposed) return;
+    needsSeparator = true;
+    await deps.fs.appendFile(file, data, { mode: 0o600 });
+    needsSeparator = false;
+  }
+
+  schedule(FIRST_SAMPLE_DELAY_MS);
+
+  return () => {
+    disposed = true;
+    cancelTimer();
+  };
+}

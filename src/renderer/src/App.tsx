@@ -28,6 +28,7 @@ import FileSearchExtension from './FileSearchExtension';
 import MenuItemSearch from './MenuItemSearchExtension';
 import { useDetachedPortalWindow } from './useDetachedPortalWindow';
 import { useAppViewManager } from './hooks/useAppViewManager';
+import { useMemoryDiagnosticsViews } from './hooks/useMemoryDiagnosticsViews';
 import { useAiChat } from './hooks/useAiChat';
 import { useCursorPrompt } from './hooks/useCursorPrompt';
 import { useMenuBarExtensions } from './hooks/useMenuBarExtensions';
@@ -2338,6 +2339,32 @@ const App: React.FC = () => {
     updateInlineExtensionArgumentValue,
     updateInlineQuickLinkDynamicValue,
   });
+
+  // Same order as the early returns below.
+  useMemoryDiagnosticsViews([
+    { view: 'script-setup', mounted: Boolean(scriptCommandSetup) },
+    { view: 'script-output', mounted: Boolean(scriptCommandOutput) },
+    { view: 'extension-preferences', mounted: Boolean(extensionPreferenceSetup) },
+    { view: 'extension', mounted: Boolean(extensionView) },
+    { view: 'clipboard', mounted: Boolean(showClipboardManager) },
+    { view: 'camera', mounted: Boolean(showCamera) },
+    { view: 'schedule', mounted: Boolean(showSchedule) },
+    { view: 'cursor-prompt', mounted: showCursorPrompt && !cursorPromptPortalTarget },
+    { view: 'web-search', mounted: webSearchQuery !== null },
+    { view: 'browser-results', mounted: browserResultsViewQuery !== null },
+    { view: 'notes-search', mounted: Boolean(showNotesSearch) },
+    { view: 'canvas-search', mounted: Boolean(showCanvasSearch) },
+    { view: 'snippets', mounted: Boolean(showSnippetManager) },
+    { view: 'quick-links', mounted: Boolean(showQuickLinkManager) },
+    { view: 'file-search', mounted: Boolean(showFileSearch) },
+    { view: 'menu-item-search', mounted: Boolean(showMenuItemSearch) },
+    { view: 'ai-chat', mounted: Boolean(aiMode) },
+    { view: 'app-uninstall', mounted: Boolean(showAppUninstall) },
+    { view: 'onboarding', mounted: Boolean(showOnboarding) },
+  ], [
+    { view: 'detached-cursor-prompt', mounted: Boolean(showCursorPrompt && cursorPromptPortalTarget) },
+    { view: 'detached-window-manager', mounted: Boolean(showWindowManager && windowManagerPortalTarget) },
+  ]);
 
   // ─── Script Command Setup ───────────────────────────────────────
   if (scriptCommandSetup) {
