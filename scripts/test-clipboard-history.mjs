@@ -55,7 +55,8 @@ function fixture(t, { history } = {}) {
   const dirFds = new Set();
   const imageDirFds = new Set();
   const parentFds = new Set();
-  const isTemp = (target) => /history\.json\..*\.tmp$/.test(String(target));
+  const temp = `${file}.tmp`;
+  const isTemp = (target) => target === temp;
   const faultFs = {
     ...fs,
     readFileSync(target, ...args) {
@@ -64,7 +65,9 @@ function fixture(t, { history } = {}) {
     },
     lstatSync(target, ...args) {
       if (state.fault === 'lstat' && String(target).startsWith(images + path.sep)) fail('EACCES');
-      if (state.fault === 'images-lstat' && target === images) fail('EACCES');
+      if (state.fault === 'lstat-dir' && target === dir) fail('EACCES');
+      if (state.fault === 'lstat-images' && target === images) fail('EACCES');
+      if (state.fault === 'lstat-history' && target === file) fail('EACCES');
       return fs.lstatSync(target, ...args);
     },
     openSync(target, ...args) {
@@ -119,7 +122,7 @@ function fixture(t, { history } = {}) {
   };
   const open = () => createClipboardHistoryStore({ directory: dir, fs: faultFs, now: () => ++state.clock });
   return {
-    userData, dir, images, file, state, open, write, faultFs,
+    userData, dir, images, file, temp, state, open, write, faultFs,
     disk: () => JSON.parse(fs.readFileSync(file, 'utf8')),
     raw: () => fs.readFileSync(file),
     imageFile(name, data = 'img') {
@@ -148,6 +151,25 @@ const fullWithOldImage = (imagePath) => [
 
 const saveFaults = ['open', 'write', 'fsync', 'close', 'rename'];
 
+const sessionHistory = (h) => [
+  text('p', 'pinned', 9, { pinned: true, pinnedOrder: 0 }),
+  image('i', h.imageFile('stored.png'), 8),
+  text('a', 'old', 7),
+];
+/** Each returns whether the store claimed success. */
+const mutations = {
+  'capture text': (store) => add(store, 'captured').saved,
+  'capture a match': (store) => add(store, 'old\n').saved,
+  'capture image': (store) => Boolean(store.addImage(png())?.saved),
+  delete: (store) => store.delete('i'),
+  'delete text': (store) => store.delete('a'),
+  pin: (store) => store.togglePin('a') !== null,
+  unpin: (store) => store.togglePin('p') !== null,
+  touch: (store) => store.touch('a'),
+  prune: (store) => store.pruneOlderThan(Infinity) !== 0,
+  clear: (store) => store.clear(),
+};
+
 // ─── Loading ────────────────────────────────────────────────────────
 
 test('a missing history file is an empty, writable history', (t) => {
@@ -173,6 +195,10 @@ const invalid = {
   'an unrepresentable number': '[{"id":"a","type":"image","content":"x","timestamp":1,"metadata":{"width":1e309}}]',
   'a non-string preview': '[{"id":"a","type":"text","content":"x","timestamp":1,"preview":{}}]',
   'a non-string filename': '[{"id":"a","type":"file","content":"x","timestamp":1,"metadata":{"filename":{}}}]',
+  'a missing timestamp': '[{"id":"a","type":"text","content":"x"}]',
+  'a textual timestamp': '[{"id":"a","type":"text","content":"x","timestamp":"1"}]',
+  'a negative timestamp': '[{"id":"a","type":"text","content":"x","timestamp":-1}]',
+  'a timestamp past the year 9999': '[{"id":"a","type":"text","content":"x","timestamp":253402300800000}]',
   'a non-finite timestamp': '[{"id":"a","type":"text","content":"x","timestamp":1e309}]',
   'invalid UTF-8': Buffer.concat([Buffer.from('[{"id":"a","type":"text","timestamp":1,"content":"'), Buffer.from([0xff]), Buffer.from('"}]')]),
 };
@@ -303,18 +329,48 @@ test('an image captured before the first read is kept until the file is known no
   assert.equal(fs.existsSync(second.content), false, 'an unclaimed one goes with the first durable save');
 });
 
-test('timestamps beyond any date are capped, so new entries still never tie', (t) => {
-  const h = fixture(t, { history: [text('a', 'a', 1e20), text('b', 'b', 1e20), text('c', 'c', 1)] });
+const MAX_TIMESTAMP = 253_402_300_799_999;
+
+test('timestamps 0 and the last of the year 9999 load; past it captures are refused', (t) => {
+  const h = fixture(t, { history: [text('b', 'b', MAX_TIMESTAMP - 1), text('a', 'a', 0)] });
   const store = h.open();
-  add(store, 'x');
-  add(store, 'y');
-  assert.deepEqual(contents(store), ['y', 'x', 'a', 'b', 'c']);
-  const times = store.list().map((i) => i.timestamp);
-  assert.ok(times[0] > times[1] && times[1] > times[2]);
-  const restarted = h.open();
-  assert.deepEqual(contents(restarted), contents(store));
-  assert.equal(add(restarted, 'z').saved, true);
-  assert.deepEqual(contents(h.open()), ['z', 'y', 'x', 'a', 'b', 'c']);
+  assert.deepEqual(contents(store), ['b', 'a']);
+  assert.equal(add(store, 'last').saved, true);
+  assert.equal(h.disk()[0].timestamp, MAX_TIMESTAMP);
+  const before = h.raw();
+  for (const full of [store, h.open()]) {
+    assert.equal(add(full, 'refused'), null);
+    assert.equal(add(full, 'last'), null);
+    assert.equal(full.addImage(png()), null);
+    assert.equal(full.touch('a'), false);
+    assert.deepEqual(contents(full), ['last', 'b', 'a']);
+  }
+  assert.deepEqual(h.raw(), before);
+  assert.deepEqual(fs.readdirSync(h.images), []);
+  assert.equal(store.delete(store.list()[0].id), true);
+  assert.equal(add(store, 'room again').saved, true);
+  assert.equal(h.open().getStatus().state, 'ready');
+});
+
+test('a clock past the limit refuses captures instead of writing an invalid history', (t) => {
+  const h = fixture(t, { history: [text('a', 'a', 1)] });
+  h.state.clock = MAX_TIMESTAMP;
+  assert.equal(add(h.open(), 'x'), null);
+  assert.equal(h.open().getStatus().state, 'ready');
+});
+
+test('a startup retry with no timestamp left keeps the captures and the file', (t) => {
+  const h = fixture(t, { history: [text('a', 'a', MAX_TIMESTAMP - 1)] });
+  const before = h.raw();
+  h.state.fault = 'read';
+  const store = h.open();
+  add(store, 'one');
+  add(store, 'two');
+  h.state.fault = null;
+  store.load();
+  assert.equal(store.getStatus().state, 'unreadable');
+  assert.deepEqual(contents(store), ['two', 'one']);
+  assert.deepEqual(h.raw(), before);
 });
 
 test('equal timestamps keep list order; new entries never tie', (t) => {
@@ -341,22 +397,6 @@ test('a transient read failure recovers on the next capture', (t) => {
   h.state.fault = null;
   assert.deepEqual(add(store, 'captured'), { saved: true });
   assert.deepEqual(h.disk().map((item) => item.content), ['captured', 'on disk']);
-});
-
-test('a dangling history symlink is unavailable, not missing; a live one is kept', (t) => {
-  const h = fixture(t);
-  const real = path.join(h.userData, 'elsewhere.json');
-  fs.symlinkSync(real, h.file);
-  const broken = h.open();
-  assert.equal(broken.getStatus().state, 'unreadable');
-  assert.equal(add(broken, 'x').saved, false);
-  assert.equal(fs.lstatSync(h.file).isSymbolicLink(), true);
-
-  fs.writeFileSync(real, JSON.stringify([text('a', 'old', 1)]));
-  const store = h.open();
-  assert.equal(add(store, 'new').saved, true);
-  assert.equal(fs.lstatSync(h.file).isSymbolicLink(), true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(real, 'utf8')).map((i) => i.content), ['new', 'old']);
 });
 
 test('image entries survive a failed existence check and leave only when absent', (t) => {
@@ -528,32 +568,149 @@ test('a crash between write and rename leaves the old history; the next save cle
   assert.deepEqual(h.open().list().map((i) => i.content), ['new', 'old', imagePath]);
 });
 
+test('a leftover that is not a regular file fails the save and stays', (t) => {
+  for (const make of [
+    (h) => fs.mkdirSync(h.temp),
+    (h) => fs.symlinkSync(h.file, h.temp),
+    (h) => fs.symlinkSync(path.join(h.userData, 'nowhere'), h.temp),
+  ]) {
+    const h = fixture(t, { history: [text('a', 'old', 1)] });
+    make(h);
+    const before = h.raw();
+    const store = h.open();
+    assert.deepEqual(add(store, 'x'), { saved: false });
+    assert.deepEqual(store.addImage(png()), { saved: false });
+    assert.equal(store.delete('a'), false);
+    assert.equal(store.getStatus().state, 'ready');
+    assert.deepEqual(h.raw(), before);
+    assert.equal(fs.lstatSync(h.temp).isFile(), false);
+    fs.rmSync(h.temp, { recursive: true });
+    store.load();
+    assert.equal(store.getStatus().unsaved, false);
+    assert.equal(h.disk().length, 3);
+  }
+});
+
+test("another instance's temp file is not published", (t) => {
+  const h = fixture(t, { history: [text('a', 'old', 1)] });
+  const before = h.raw();
+  const store = h.open();
+  store.load();
+  const close = h.faultFs.closeSync;
+  h.faultFs.closeSync = (fd) => {
+    close(fd);
+    if (!fs.existsSync(h.temp)) return;
+    fs.writeFileSync(path.join(h.userData, 'theirs'), '[{"partial');
+    fs.renameSync(path.join(h.userData, 'theirs'), h.temp);
+  };
+  assert.deepEqual(add(store, 'x'), { saved: false });
+  h.faultFs.closeSync = close;
+  assert.deepEqual(h.raw(), before);
+  store.load();
+  assert.deepEqual(h.disk().map((i) => i.content), ['x', 'old']);
+});
+
+// ─── Unsupported layouts ────────────────────────────────────────────
+
+const replaceWithLink = (target, elsewhere) => {
+  fs.renameSync(target, elsewhere);
+  fs.symlinkSync(elsewhere, target);
+};
+const replaceWith = (target, make) => {
+  fs.renameSync(target, `${target}.moved`);
+  make(target);
+};
+const dangling = (target) => fs.symlinkSync(`${target}.nowhere`, target);
+const layouts = {
+  'a linked history': (h) => replaceWithLink(h.file, path.join(h.userData, 'elsewhere.json')),
+  'a history linked into images': (h) => replaceWithLink(h.file, path.join(h.images, 'data.json')),
+  'a dangling history': (h) => replaceWith(h.file, dangling),
+  'a history directory': (h) => replaceWith(h.file, fs.mkdirSync),
+  'linked images': (h) => replaceWithLink(h.images, path.join(h.userData, 'Pictures')),
+  'dangling images': (h) => replaceWith(h.images, dangling),
+  'images as a file': (h) => replaceWith(h.images, (target) => fs.writeFileSync(target, 'file')),
+  'a linked directory': (h) => replaceWithLink(h.dir, path.join(h.userData, 'elsewhere')),
+  'a dangling directory': (h) => replaceWith(h.dir, dangling),
+  'a file as the directory': (h) => replaceWith(h.dir, (target) => fs.writeFileSync(target, 'file')),
+  'an undeterminable directory': (h) => { h.state.fault = 'lstat-dir'; },
+  'undeterminable images': (h) => { h.state.fault = 'lstat-images'; },
+  'an undeterminable history': (h) => { h.state.fault = 'lstat-history'; },
+};
+/** Everything under `root`, without following links. */
+const snapshot = (root) => fs.readdirSync(root, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).map((entry) => {
+  const target = path.join(root, entry.name);
+  if (entry.isDirectory()) return [entry.name, snapshot(target)];
+  return [entry.name, entry.isSymbolicLink() ? fs.readlinkSync(target) : fs.readFileSync(target, 'hex')];
+});
+for (const [label, change] of Object.entries(layouts)) {
+  test(`${label} is refused untouched at startup`, (t) => {
+    const h = fixture(t);
+    h.write(sessionHistory(h));
+    change(h);
+    const before = snapshot(h.userData);
+    const store = h.open();
+    assert.deepEqual(store.getStatus(), { state: 'unreadable', reason: 'read-failed', unsaved: false });
+    for (const [name, mutate] of Object.entries(mutations)) assert.equal(mutate(store), false, name);
+    assert.deepEqual(contents(store), ['old\n', 'captured']);
+    assert.throws(() => store.listOrphanImages());
+    store.load();
+    assert.equal(store.delete(store.list()[0].id), true);
+    assert.deepEqual(snapshot(h.userData), before);
+  });
+
+  test(`${label} during a session is a conflict and left untouched`, (t) => {
+    for (const first of [...Object.keys(mutations), 'load']) {
+      const h = fixture(t);
+      h.write(sessionHistory(h));
+      const store = h.open();
+      store.load();
+      change(h);
+      const before = snapshot(h.userData);
+      if (first === 'load') store.load();
+      else assert.equal(mutations[first](store), false, first);
+      assert.equal(store.getStatus().state, 'conflict', first);
+      for (const [name, mutate] of Object.entries(mutations)) assert.equal(mutate(store), false, `${first}, ${name}`);
+      assert.throws(() => store.listOrphanImages());
+      store.load();
+      assert.deepEqual(snapshot(h.userData), before, first);
+    }
+  });
+}
+
+test('a directory above that is a link works while it resolves and is not absence when it does not', (t) => {
+  const h = fixture(t, { history: [text('a', 'old', 1)] });
+  const link = path.join(h.userData, 'volume');
+  fs.mkdirSync(path.join(h.userData, 'disk'));
+  fs.renameSync(h.dir, path.join(h.userData, 'disk', 'clipboard-history'));
+  const open = () => createClipboardHistoryStore({ directory: path.join(link, 'clipboard-history'), now: () => ++h.state.clock });
+  const diskFile = path.join(h.userData, 'disk', 'clipboard-history', 'history.json');
+  const read = () => JSON.parse(fs.readFileSync(diskFile, 'utf8')).map((i) => i.content);
+
+  fs.symlinkSync(path.join(h.userData, 'unmounted'), link);
+  const store = open();
+  assert.equal(store.getStatus().reason, 'read-failed');
+  assert.deepEqual(add(store, 'captured'), { saved: false });
+  fs.unlinkSync(link);
+  fs.symlinkSync(path.join(h.userData, 'disk'), link);
+  store.load();
+  assert.deepEqual(read(), ['captured', 'old']);
+
+  fs.unlinkSync(link);
+  fs.symlinkSync(path.join(h.userData, 'unmounted'), link);
+  assert.deepEqual(add(store, 'held'), { saved: false });
+  assert.equal(store.getStatus().state, 'conflict', 'the history did not vanish');
+  assert.deepEqual(read(), ['captured', 'old']);
+  assert.equal(fs.existsSync(path.join(h.userData, 'unmounted')), false);
+});
+
 // ─── Outside changes during a session ───────────────────────────────
 
-const sessionHistory = (h) => [
-  text('p', 'pinned', 9, { pinned: true, pinnedOrder: 0 }),
-  image('i', h.imageFile('stored.png'), 8),
-  text('a', 'old', 7),
-];
 const outsiders = {
   edit: (h) => h.write([text('a', 'replaced by someone else', 50), image('n', h.imageFile('theirs.png'), 49)]),
   'same entries rewritten': (h) => h.write(JSON.stringify(h.disk(), null, 1)),
   truncation: (h) => h.write(h.raw().subarray(0, 40)),
   'emptied file': (h) => h.write(''),
   'invalid JSON': (h) => h.write('[broken'),
-};
-/** Each returns whether the store claimed success. */
-const mutations = {
-  'capture text': (store) => add(store, 'captured').saved,
-  'capture a match': (store) => add(store, 'old\n').saved,
-  'capture image': (store) => store.addImage(png()).saved,
-  delete: (store) => store.delete('i'),
-  'delete text': (store) => store.delete('a'),
-  pin: (store) => store.togglePin('a') !== null,
-  unpin: (store) => store.togglePin('p') !== null,
-  touch: (store) => store.touch('a'),
-  prune: (store) => store.pruneOlderThan(Infinity) !== 0,
-  clear: (store) => store.clear(),
 };
 for (const [outsider, interfere] of Object.entries(outsiders)) {
   test(`outside ${outsider} is neither adopted nor overwritten, and a restart loads it`, (t) => {
@@ -622,18 +779,6 @@ test('a file that appears where there was none is a conflict', (t) => {
   assert.equal(store.getStatus().state, 'conflict', 'noticed without a mutation');
   assert.equal(add(store, 'captured').saved, false);
   assert.deepEqual(h.raw(), theirs);
-});
-
-test('a history file replaced by a dangling link keeps captures in memory', (t) => {
-  const h = fixture(t, { history: [text('a', 'old', 1)] });
-  const store = h.open();
-  store.load();
-  fs.unlinkSync(h.file);
-  fs.symlinkSync(path.join(h.userData, 'unmounted.json'), h.file);
-  assert.deepEqual(store.addImage(png()), { saved: false });
-  assert.equal(store.getStatus().state, 'conflict');
-  assert.equal(store.list().length, 2);
-  assert.equal(fs.lstatSync(h.file).isSymbolicLink(), true);
 });
 
 for (const [name, mutate] of Object.entries(mutations)) {
@@ -809,34 +954,6 @@ test('an image shared by another entry is kept', (t) => {
   assert.equal(fs.existsSync(shared), false);
 });
 
-test('a linked images directory does not extend to its target path', (t) => {
-  const h = fixture(t);
-  fs.rmdirSync(h.images);
-  const pictures = path.join(h.userData, 'Pictures');
-  fs.mkdirSync(pictures);
-  fs.symlinkSync(pictures, h.images);
-  const personal = path.join(pictures, 'personal.png');
-  fs.writeFileSync(personal, 'photo');
-  h.write([image('i', personal, 1), image('j', path.join(h.images, 'personal.png'), 2)]);
-  const store = h.open();
-  assert.equal(store.delete('i'), true);
-  assert.equal(store.delete('j'), true);
-  assert.equal(fs.readFileSync(personal, 'utf8'), 'photo');
-});
-
-test('an image is kept while a surviving entry reaches it through a symlink', (t) => {
-  const h = fixture(t);
-  const original = h.imageFile('original.png');
-  const alias = path.join(h.images, 'alias.png');
-  fs.symlinkSync(original, alias);
-  h.write([image('a', original, 1), image('b', alias, 2)]);
-  const store = h.open();
-  assert.equal(store.delete('a'), true);
-  assert.equal(fs.readFileSync(alias, 'utf8'), 'img');
-  assert.equal(store.delete('b'), true);
-  assert.equal(fs.existsSync(original), false, 'it goes with the last reference');
-});
-
 test('a file that takes over a pending image path is not deleted', (t) => {
   const h = fixture(t);
   const imagePath = h.imageFile('a.png');
@@ -877,26 +994,48 @@ test('using an older entry moves it first even if the clock moved back', (t) => 
   assert.deepEqual(contents(h.open()), ['b', 'a']);
 });
 
-test('image cleanup waits while the images directory cannot be examined', (t) => {
+for (const [label, remove] of Object.entries(removals)) {
+  test(`${label} is refused as a whole while an image cannot be examined`, (t) => {
+    const h = fixture(t);
+    const imagePath = h.imageFile('a.png');
+    h.write([text('p', 'pin', 1, { pinned: true, pinnedOrder: 0 }), image('i', imagePath, 1), text('t', 'x', 1)]);
+    const before = h.raw();
+    const store = h.open();
+    store.load();
+    h.state.fault = 'lstat';
+    assert.equal(remove(store), false);
+    assert.equal(store.getStatus().state, 'ready');
+    assert.equal(store.list().length, 3);
+    assert.deepEqual(h.raw(), before);
+    h.state.fault = null;
+    if (label === 'prune') assert.equal(store.pruneOlderThan(2), 2);
+    else assert.equal(remove(store), true);
+    assert.equal(fs.existsSync(imagePath), false);
+  });
+}
+
+test('an image whose file is already gone does not block its removal', (t) => {
   const h = fixture(t);
   const imagePath = h.imageFile('a.png');
   h.write([image('i', imagePath, 1)]);
   const store = h.open();
-  h.state.fault = 'images-lstat';
-  assert.equal(store.delete('i'), true);
-  assert.equal(fs.existsSync(imagePath), true);
-  h.state.fault = null;
   store.load();
-  assert.equal(fs.existsSync(imagePath), false);
+  fs.unlinkSync(imagePath);
+  assert.equal(store.delete('i'), true);
 });
 
-test('a linked history named like a leftover temp file is not swept', (t) => {
+test('eviction leaves an image that cannot be examined', (t) => {
   const h = fixture(t);
-  const real = path.join(h.dir, `history.json.1.${crypto.randomUUID()}.tmp`);
-  fs.writeFileSync(real, JSON.stringify([text('a', 'old', 1)]));
-  fs.symlinkSync(real, h.file);
-  assert.equal(add(h.open(), 'new').saved, true);
-  assert.deepEqual(h.disk().map((i) => i.content), ['new', 'old']);
+  const imagePath = h.imageFile('old.png');
+  h.write(fullWithOldImage(imagePath));
+  const store = h.open();
+  store.load();
+  h.state.fault = 'lstat';
+  assert.equal(add(store, 'newest').saved, true);
+  h.state.fault = null;
+  store.load();
+  assert.equal(fs.existsSync(imagePath), true);
+  assert.deepEqual(store.listOrphanImages().map((o) => o.path), [imagePath]);
 });
 
 test('load retries a failed image cleanup, as shutdown does', (t) => {
@@ -918,16 +1057,16 @@ test('a first save is durable only once its new directories are', (t) => {
   h.state.fault = 'parent-fsync';
   assert.deepEqual(add(store, 'first'), { saved: false });
   assert.deepEqual(add(store, 'second'), { saved: false });
-  assert.equal(store.addImage(png()), null);
+  assert.deepEqual(store.addImage(png()), { saved: false });
   h.state.fault = null;
   store.load();
   assert.equal(store.getStatus().unsaved, false);
-  assert.deepEqual(h.disk().map((i) => i.content), ['second', 'first']);
+  assert.deepEqual(h.disk().map((i) => i.type === 'image' || i.content), [true, 'second', 'first']);
 });
 
 test('a leftover temp file is removed before the space it holds is needed', (t) => {
   const h = fixture(t, { history: [text('a', 'old', 1)] });
-  const leftover = path.join(h.dir, `history.json.1.${crypto.randomUUID()}.tmp`);
+  const leftover = h.temp;
   fs.writeFileSync(leftover, '[]');
   h.state.fault = 'write';
   assert.equal(add(h.open(), 'x').saved, false);
