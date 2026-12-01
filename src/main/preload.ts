@@ -41,8 +41,12 @@ const electronAPI = {
   rendererReady: (): void => { ipcRenderer.send('renderer-ready'); },
   /** Kinds of view currently mounted, for the local memory record. */
   reportMemoryDiagnosticsViews: (views: string[]): void => {
-    mountedViews = views;
-    ipcRenderer.send('memory-diagnostics-views', views);
+    // Extensions can call this too: never retain or forward anything large. Main
+    // checks the allowlist; a sandboxed preload cannot import it.
+    const isShort = Array.isArray(views) && views.length <= 22
+      && views.every((view) => typeof view === 'string' && view.length <= 32);
+    mountedViews = isShort ? Array.from(views) : [];
+    ipcRenderer.send('memory-diagnostics-views', mountedViews);
   },
 
   // ─── Calculator (SoulverCore) ───────────────────────────────────

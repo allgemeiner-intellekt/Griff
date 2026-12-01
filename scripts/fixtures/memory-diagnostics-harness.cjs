@@ -116,6 +116,15 @@ async function run() {
 
   await loadPage('extension');
   records.loaded = await nextSample();
+  const retained = ipcMessage('memory-diagnostics-heap', (_id, _heap, views) => views.length === 0);
+  const rejected = ipcMessage('memory-diagnostics-views', (views) => views.length === 0);
+  await contents.executeJavaScript("window.electron.reportMemoryDiagnosticsViews(['x'.repeat(1e6)])");
+  await rejected;
+  records.oversized = await nextSample();
+  await retained;
+  const restored = ipcMessage('memory-diagnostics-views', (views) => views[0] === 'extension');
+  await contents.executeJavaScript('window.electron.reportMemoryDiagnosticsViews(["extension"])');
+  await restored;
   await startHungNavigation();
   records.hungNavigation = await nextSample();
   contents.stop();

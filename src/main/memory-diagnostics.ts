@@ -172,7 +172,9 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
     const launcher = readLauncher();
     // The document itself knows best what it has mounted. An empty list means
     // nothing has mounted yet, which is unknown rather than the root view.
-    const reported = parseMemoryDiagnosticsViews(reply ? reply.views : launcher.views);
+    // The fallback must still belong to the process whose memory was read.
+    const fallback = launcher.pid === launcherPid ? launcher.views : null;
+    const reported = parseMemoryDiagnosticsViews(reply ? reply.views : fallback);
     const views = reported && reported.length > 0 ? reported : null;
     const visible = typeof launcher.visible === 'boolean' ? launcher.visible : null;
     await append(`${JSON.stringify({

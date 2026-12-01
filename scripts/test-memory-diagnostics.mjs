@@ -178,6 +178,19 @@ test('a launcher that dies while being asked leaves no stale view', async () => 
   assert.equal(record.processes[0].launcher, true);
 });
 
+test('a replacement process does not lend its view to the old one', async () => {
+  const h = harness();
+  h.heap = async () => { h.launcher = { pid: 77, visible: false, views: ['root'] }; return null; };
+  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+  assert.equal(h.records()[0].launcher.views, null);
+  assert.equal(h.records()[0].processes[0].launcher, true);
+});
+
+test('the preload bounds hold every allowlisted view', () => {
+  assert.ok(MEMORY_DIAGNOSTICS_VIEWS.length <= 22);
+  assert.ok(MEMORY_DIAGNOSTICS_VIEWS.every((view) => view.length <= 32));
+});
+
 test('samples do not overlap: the next check waits for a slow sample', async () => {
   const h = harness();
   let release;
@@ -390,6 +403,7 @@ test('live Electron: production adapter and preload', { skip: skipLive && 'Elect
     [step, [r.launcher.views, r.launcher.viewMountedWhileHidden, r.launcherHeap !== null]]));
   assert.deepEqual(seen, {
     loaded: [['extension'], true, true],
+    oversized: [null, null, true],
     // Navigations that do not replace the document leave it answering.
     hungNavigation: [['extension'], true, true],
     noContent: [['extension'], true, true],
