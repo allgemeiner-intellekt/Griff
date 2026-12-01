@@ -1,6 +1,6 @@
 // Electron and macOS adapter for memory-diagnostics.ts.
 
-import { app, ipcMain, type BrowserWindow, type IpcMainEvent } from 'electron';
+import { app, ipcMain, type BrowserWindow, type IpcMainEvent, type WebContents } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as v8 from 'v8';
@@ -27,8 +27,9 @@ function readProcesses(addon: ProcessMemoryAddon | null): ProcessMemory[] {
       type: metric.type,
       createdAt: Number.isFinite(metric.creationTime) ? Math.round(metric.creationTime) : null,
       // KiB. Electron reports 0 when it could not read the process. The optional
-      // privateBytes field is Windows-only.
-      residentBytes: metric.memory.workingSetSize > 0 ? metric.memory.workingSetSize * 1024 : null,
+      // privateBytes field is Windows-only,
+      // and Linux has no memory field at all, whatever the type says.
+      residentBytes: metric.memory?.workingSetSize > 0 ? metric.memory.workingSetSize * 1024 : null,
       physFootprintBytes: footprint?.physFootprintBytes ?? null,
       peakPhysFootprintBytes: footprint?.peakPhysFootprintBytes ?? null,
     };
@@ -54,6 +55,22 @@ export function startElectronMemoryDiagnostics({ getLauncherWindow, getNativeHel
   let requestId = 0;
   let pending: { id: number; settle: (value: unknown) => void } | null = null;
 
+  // The old document's view and any heap reply it owes stop being valid as soon
+  // as it is replaced or dies, not when the next preload reports.
+  const forgetDocument = () => {
+    views = null;
+    pending?.settle(null);
+  };
+  const watched = new WeakSet<WebContents>();
+  const watchDocument = (contents: WebContents) => {
+    if (watched.has(contents)) return;
+    watched.add(contents);
+    contents.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) forgetDocument();
+    });
+    contents.on('render-process-gone', forgetDocument);
+  };
+
   const launcherContents = () => {
     const win = getLauncherWindow();
     if (!win || win.isDestroyed()) return null;
@@ -68,6 +85,8 @@ export function startElectronMemoryDiagnostics({ getLauncherWindow, getNativeHel
   const onViews = (event: IpcMainEvent, payload: unknown) => {
     try {
       if (!isFromLauncher(event)) return;
+      // The preload reports on every load, so this runs before any view is recorded.
+      watchDocument(event.sender);
       const value = parseMemoryDiagnosticsViews(payload);
       // The preload reports an empty list on each load, and React on unmount.
       views = value && value.length > 0 ? { pid: event.sender.getOSProcessId(), value } : null;

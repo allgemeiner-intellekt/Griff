@@ -19,9 +19,13 @@ const bundle = (entry, out) => {
 const { startElectronMemoryDiagnostics } = require(bundle('src/main/memory-diagnostics-electron.ts', 'adapter.cjs'));
 const preload = bundle('src/main/preload.ts', 'preload.cjs');
 
-// Only the 30 s launch delay is shortened; everything else runs as shipped.
+// The launch delay and check interval are shortened; the rest runs as shipped.
 const realSetTimeout = global.setTimeout;
-global.setTimeout = (callback, ms, ...args) => realSetTimeout(callback, ms === 30000 ? 1500 : ms, ...args);
+global.setTimeout = (callback, ms, ...args) => realSetTimeout(callback, ms === 30000 ? 1500 : ms === 60000 ? 300 : ms, ...args);
+// Lets the harness make the steady interval elapse at once.
+let monotonicOffset = 0;
+const realNow = performance.now.bind(performance);
+performance.now = () => realNow() + monotonicOffset;
 
 app.setPath('userData', path.join(temp, 'user data'));
 app.disableHardwareAcceleration();
@@ -46,12 +50,24 @@ app.whenReady().then(() => {
   const poll = () => {
     let text = '';
     try { text = fs.readFileSync(file, 'utf8'); } catch {}
-    if (text.endsWith('\n')) {
+    const lines = text.split('\n').filter(Boolean);
+    if (text.endsWith('\n') && lines.length === 1 && monotonicOffset === 0) {
+      // Navigate to a server that never responds: the old document is being
+      // replaced and no new preload can report.
+      const hung = require('http').createServer(() => {});
+      hung.listen(0, '127.0.0.1', () => {
+        win.webContents.once('did-start-navigation', () => { monotonicOffset = 20 * 60000; });
+        win.loadURL(`http://127.0.0.1:${hung.address().port}/`).catch(() => {});
+      });
+      monotonicOffset = 1;
+    }
+    if (text.endsWith('\n') && lines.length >= 2) {
       const mode = fs.statSync(file).mode & 0o777;
       const listening = ipcMain.listenerCount('memory-diagnostics-heap');
       stop();
+      const { views, viewMountedWhileHidden } = JSON.parse(lines[1]).launcher;
       finish({
-        ok: true, record: JSON.parse(text), mode, listening,
+        ok: true, record: JSON.parse(lines[0]), afterReload: { views, viewMountedWhileHidden }, mode, listening,
         listeningAfterStop: ipcMain.listenerCount('memory-diagnostics-heap') + ipcMain.listenerCount('memory-diagnostics-views'),
       });
     } else if (Date.now() - started > 15000) finish({ ok: false, error: 'timeout' });

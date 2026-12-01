@@ -220,10 +220,12 @@ test('rotation stays within the fixed cap and keeps the newest records', async (
     if ((h.files.get(FILE)?.length ?? 0) < before) rotated++;
     const total = [...h.files.values()].reduce((sum, text) => sum + Buffer.byteLength(text), 0);
     assert.ok(total <= m.MAX_TOTAL_BYTES);
+    assert.ok([...h.files.values()].every((text) => Buffer.byteLength(text) <= m.ROTATE_AT_BYTES));
   }
   assert.ok(rotated >= 2, 'the test must actually rotate');
   assert.deepEqual([...h.files.keys()].sort(), [PREVIOUS, FILE].sort());
   const records = h.records();
+  assert.ok(Math.max(...records.map((r) => JSON.stringify(r).length)) < 16 * 1024);
   assert.equal(records[0].processes.length, m.MAX_PROCESSES);
   assert.equal(records.at(-1).samplingForSec, 30 + 1199 * 600);
 });
@@ -353,8 +355,14 @@ test('live Electron: production adapter and preload', { skip: skipLive && 'Elect
   assert.deepEqual(record.launcher, { visible: false, views: ['extension'], viewMountedWhileHidden: true });
   const launcher = record.processes.find((p) => p.launcher);
   assert.equal(launcher.type, 'Tab');
-  assert.ok(launcher.residentBytes > MiB);
-  assert.ok(record.processes.some((p) => p.type === 'Browser' && p.residentBytes > MiB));
+  const browser = record.processes.find((p) => p.type === 'Browser');
+  // Electron reports no memory on Linux, but the processes must still be listed.
+  for (const entry of [launcher, browser]) {
+    if (process.platform === 'linux') assert.equal(entry.residentBytes, null);
+    else assert.ok(entry.residentBytes > MiB);
+  }
+  // A same-process reload whose new document has not run its preload yet.
+  assert.deepEqual(result.afterReload, { views: null, viewMountedWhileHidden: null });
   for (const heap of [record.mainHeap, record.launcherHeap]) {
     assert.ok(heap.usedHeapBytes > 0, JSON.stringify(heap));
     for (const field of ['totalHeapBytes', 'externalBytes', 'nativeContexts', 'detachedContexts']) {

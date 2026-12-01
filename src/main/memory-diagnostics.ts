@@ -12,8 +12,12 @@ export const CHECK_INTERVAL_MS = 60_000;
 export const SAMPLE_INTERVAL_MS = 10 * 60_000;
 export const GROWTH_THRESHOLD_BYTES = 256 * 1024 * 1024;
 export const GROWTH_MIN_GAP_MS = 5 * 60_000;
-/** Two files of at most half this size each. */
+/** Covers both files. */
 export const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+// The app has no single-instance lock, so a second instance may append between
+// this one's size check and write. A record is under 16 KiB; the headroom keeps
+// the total within the cap anyway.
+export const ROTATE_AT_BYTES = MAX_TOTAL_BYTES / 2 - 64 * 1024;
 export const MAX_PROCESSES = 32;
 
 const PROCESS_TYPES = ['Browser', 'Tab', 'GPU', 'Utility', 'Zygote', 'Sandbox helper'];
@@ -196,7 +200,7 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
     const prefix = needsSeparator && size > 0 ? '\n' : '';
     const data = prefix + line;
     if (disposed) return;
-    if (size > 0 && size + Buffer.byteLength(data) > MAX_TOTAL_BYTES / 2) {
+    if (size > 0 && size + Buffer.byteLength(data) > ROTATE_AT_BYTES) {
       // If this fails the sample is dropped rather than exceeding the cap.
       await deps.fs.rename(file, previousFile);
     }

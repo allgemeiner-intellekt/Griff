@@ -14,12 +14,16 @@ contain clipboard text.
 
 ```sh
 cd ~/Library/Application\ Support/SuperCmd/diagnostics
-cat memory.1.jsonl memory.jsonl 2>/dev/null | jq -R -c 'fromjson? | [.at, .reason,
-  .launcher.visible, .launcher.views,
-  (.processes[] | select(.launcher) | .physFootprintBytes / 1048576 | floor),
-  (.processes[] | select(.type == "Browser") | .physFootprintBytes / 1048576 | floor),
-  .launcherHeap.usedHeapBytes, .launcherHeap.externalBytes]'
+cat memory.1.jsonl memory.jsonl 2>/dev/null | jq -R -c 'def mib: if . == null then null else . / 1048576 | floor end;
+  fromjson? | . as $s | .processes[] | select(.launcher or .type == "Browser")
+  | [$s.at, $s.reason, $s.launcher.visible, $s.launcher.views, .type,
+     (.physFootprintBytes | mib), (.residentBytes | mib)]
+  + (if .launcher then $s.launcherHeap else $s.mainHeap end
+     | [(.usedHeapBytes | mib), (.externalBytes | mib)])'
 ```
+
+Columns: time, reason, launcher visible, views, process, footprint, RSS, used JS
+heap, external memory (MiB; `null` when unavailable).
 
 | Field | Meaning on macOS |
 | --- | --- |
