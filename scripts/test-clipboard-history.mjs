@@ -224,6 +224,82 @@ test('a read failure never becomes an empty history, and a retry keeps both side
   assert.deepEqual(h.disk(), store.list());
 });
 
+test('captures folded in by a startup retry keep stored ids and outlive a clock set back', (t) => {
+  const stored = [text('a', 'hello', 90_000), text('p', 'pin', 95_000, { pinned: true, pinnedOrder: 0 }), text('b', 'other', 80_000)];
+  const h = fixture(t, { history: stored });
+  h.state.fault = 'read';
+  const store = h.open();
+  for (const content of ['hello\n', 'first', 'second', ' pin']) assert.equal(add(store, content).saved, false);
+  h.state.fault = null;
+  store.load();
+  assert.deepEqual(h.disk().map((i) => [i.id, i.content]).filter(([id]) => ['a', 'p', 'b'].includes(id)), [['p', ' pin'], ['a', 'hello\n'], ['b', 'other']]);
+  assert.deepEqual(contents(store), [' pin', 'second', 'first', 'hello\n', 'other']);
+  assert.deepEqual(h.disk(), store.list());
+});
+
+test('captures survive a startup retry that cannot be saved yet', (t) => {
+  const h = fixture(t, { history: [text('a', 'stored', 1)] });
+  h.state.fault = 'read';
+  const store = h.open();
+  add(store, 'captured');
+  h.state.fault = 'rename';
+  store.load();
+  assert.deepEqual(store.getStatus(), { state: 'ready', unsaved: true });
+  h.state.fault = null;
+  store.load();
+  assert.deepEqual(h.disk().map((i) => i.content), ['captured', 'stored']);
+});
+
+test('a startup retry that finds no file saves the captures; a malformed one is final', (t) => {
+  const h = fixture(t);
+  h.state.fault = 'read';
+  const store = h.open();
+  add(store, 'captured');
+  h.state.fault = null;
+  store.load();
+  assert.deepEqual(h.disk().map((i) => i.content), ['captured']);
+
+  const bad = fixture(t, { history: '[broken' });
+  const second = bad.open();
+  add(second, 'captured');
+  bad.write([text('a', 'repaired', 1)]);
+  const before = bad.raw();
+  second.load();
+  assert.equal(add(second, 'more').saved, false);
+  assert.equal(second.getStatus().reason, 'invalid-format');
+  assert.deepEqual(contents(second), ['more', 'captured']);
+  assert.deepEqual(bad.raw(), before);
+});
+
+test('duplicate ids all load, later ones with a new id that the next save keeps', (t) => {
+  const h = fixture(t, { history: [text('x', 'one', 3), text('x', 'two', 2), text('x', 'three', 1)] });
+  const before = h.raw();
+  const store = h.open();
+  assert.deepEqual(contents(store), ['one', 'two', 'three']);
+  assert.equal(new Set(store.list().map((i) => i.id)).size, 3);
+  assert.equal(store.list()[0].id, 'x');
+  assert.deepEqual(h.raw(), before, 'loading writes nothing');
+  assert.equal(store.delete(store.list()[1].id), true);
+  assert.deepEqual(contents(h.open()), ['one', 'three']);
+  assert.deepEqual(h.open().list(), store.list());
+});
+
+test('equal timestamps keep list order; new entries never tie', (t) => {
+  const h = fixture(t, { history: [text('b', 'b', 90_000), text('a', 'a', 90_000), text('c', 'c', 90_000)] });
+  const store = h.open();
+  assert.deepEqual(contents(store), ['b', 'a', 'c']);
+  add(store, 'x');
+  add(store, 'y');
+  store.touch('c');
+  assert.deepEqual(store.list().map((i) => [i.content, i.timestamp]), [['c', 90_003], ['y', 90_002], ['x', 90_001], ['b', 90_000], ['a', 90_000]]);
+});
+
+test('a full history with later timestamps never swallows a new capture', (t) => {
+  const h = fixture(t, { history: Array.from({ length: MAX_ITEMS }, (_, i) => text(`t${i}`, `item ${i}`, 90_000 - i)) });
+  assert.deepEqual(add(h.open(), 'direct'), { saved: true });
+  assert.equal(h.disk()[0].content, 'direct');
+});
+
 test('a transient read failure recovers on the next capture', (t) => {
   const h = fixture(t, { history: [text('a', 'on disk', 1)] });
   h.state.fault = 'read';
@@ -419,6 +495,185 @@ test('a crash between write and rename leaves the old history; the next save cle
   assert.deepEqual(h.open().list().map((i) => i.content), ['new', 'old', imagePath]);
 });
 
+// ─── Outside changes during a session ───────────────────────────────
+
+const sessionHistory = (h) => [
+  text('p', 'pinned', 9, { pinned: true, pinnedOrder: 0 }),
+  image('i', h.imageFile('stored.png'), 8),
+  text('a', 'old', 7),
+];
+const outsiders = {
+  edit: (h) => h.write([text('a', 'replaced by someone else', 50), image('n', h.imageFile('theirs.png'), 49)]),
+  'same entries rewritten': (h) => h.write(JSON.stringify(h.disk(), null, 1)),
+  truncation: (h) => h.write(h.raw().subarray(0, 40)),
+  'emptied file': (h) => h.write(''),
+  'invalid JSON': (h) => h.write('[broken'),
+};
+/** Each returns whether the store claimed success. */
+const mutations = {
+  'capture text': (store) => add(store, 'captured').saved,
+  'capture a match': (store) => add(store, 'old\n').saved,
+  'capture image': (store) => store.addImage(png()).saved,
+  delete: (store) => store.delete('i'),
+  'delete text': (store) => store.delete('a'),
+  pin: (store) => store.togglePin('a') !== null,
+  unpin: (store) => store.togglePin('p') !== null,
+  touch: (store) => store.touch('a'),
+  prune: (store) => store.pruneOlderThan(Infinity) !== 0,
+  clear: (store) => store.clear(),
+};
+for (const [outsider, interfere] of Object.entries(outsiders)) {
+  test(`outside ${outsider} is neither adopted nor overwritten, and a restart loads it`, (t) => {
+    for (const first of Object.keys(mutations)) {
+      const h = fixture(t);
+      h.write(sessionHistory(h));
+      const store = h.open();
+      store.load();
+      let changes = 0;
+      store.onChange(() => { changes++; });
+      interfere(h);
+      const theirs = h.raw();
+      const images = fs.readdirSync(h.images);
+      const preserved = (label) => {
+        assert.deepEqual(h.raw(), theirs, label);
+        assert.equal(h.state.writes, 0, label);
+        for (const name of images) assert.equal(fs.existsSync(path.join(h.images, name)), true, label);
+      };
+      for (const name of [first, ...Object.keys(mutations)]) {
+        assert.equal(mutations[name](store), false, `${first}, ${name}`);
+        assert.equal(store.getStatus().state, 'conflict');
+        preserved(`${first}, ${name}`);
+      }
+      assert.ok(changes > 0);
+      assert.deepEqual(store.list().map((i) => i.id).filter((id) => ['p', 'i', 'a', 'n'].includes(id)).sort(), ['a', 'i', 'p']);
+      assert.throws(() => store.listOrphanImages());
+      store.load();
+      preserved('load');
+      const memory = contents(store);
+      const restarted = h.open();
+      if (outsider === 'edit') assert.deepEqual(contents(restarted), ['replaced by someone else', path.join(h.images, 'theirs.png')]);
+      else if (outsider === 'same entries rewritten') assert.deepEqual(restarted.list().map((i) => i.id), ['p', 'i', 'a']);
+      else assert.deepEqual(restarted.getStatus(), { state: 'unreadable', reason: 'invalid-format', unsaved: false });
+      assert.deepEqual(contents(store), memory);
+    }
+  });
+}
+
+test('an unreadable file during a session is a conflict too, and stays one', (t) => {
+  for (const first of Object.keys(mutations)) {
+    const h = fixture(t);
+    h.write(sessionHistory(h));
+    const before = h.raw();
+    const store = h.open();
+    store.load();
+    h.state.fault = 'read';
+    assert.equal(mutations[first](store), false, first);
+    assert.equal(store.getStatus().state, 'conflict', first);
+    h.state.fault = null;
+    store.load();
+    for (const [name, mutate] of Object.entries(mutations)) assert.equal(mutate(store), false, `${first}, ${name}`);
+    assert.deepEqual(h.raw(), before, first);
+    assert.equal(h.state.writes, 0);
+    assert.equal(fs.existsSync(path.join(h.images, 'stored.png')), true);
+    assert.deepEqual(h.open().list().map((i) => i.id), ['p', 'i', 'a']);
+  }
+});
+
+test('a file that appears where there was none is a conflict', (t) => {
+  const h = fixture(t);
+  const store = h.open();
+  store.load();
+  h.write([text('a', 'restored', 1)]);
+  const theirs = h.raw();
+  store.load();
+  assert.equal(store.getStatus().state, 'conflict', 'noticed without a mutation');
+  assert.equal(add(store, 'captured').saved, false);
+  assert.deepEqual(h.raw(), theirs);
+});
+
+test('a history file replaced by a dangling link keeps captures in memory', (t) => {
+  const h = fixture(t, { history: [text('a', 'old', 1)] });
+  const store = h.open();
+  store.load();
+  fs.unlinkSync(h.file);
+  fs.symlinkSync(path.join(h.userData, 'unmounted.json'), h.file);
+  assert.deepEqual(store.addImage(png()), { saved: false });
+  assert.equal(store.getStatus().state, 'conflict');
+  assert.equal(store.list().length, 2);
+  assert.equal(fs.lstatSync(h.file).isSymbolicLink(), true);
+});
+
+for (const [name, mutate] of Object.entries(mutations)) {
+  test(`a vanished history is written back by ${name}`, (t) => {
+    const h = fixture(t);
+    h.write(sessionHistory(h));
+    const store = h.open();
+    store.load();
+    fs.unlinkSync(h.file);
+    assert.equal(mutate(store), true);
+    assert.deepEqual(h.disk(), store.list());
+    assert.equal(store.getStatus().state, 'ready');
+    const referenced = store.list().some((i) => i.id === 'i');
+    assert.equal(fs.existsSync(path.join(h.images, 'stored.png')), referenced);
+  });
+}
+
+test('a vanished history is written back on load, as at shutdown', (t) => {
+  const h = fixture(t, { history: [text('a', 'old', 1)] });
+  const store = h.open();
+  store.load();
+  fs.unlinkSync(h.file);
+  store.load();
+  assert.deepEqual(h.disk().map((i) => i.content), ['old']);
+});
+
+test('in a conflict only captures that exist only in memory can be deleted', (t) => {
+  const h = fixture(t, { history: [text('a', 'old', 1)] });
+  const store = h.open();
+  store.load();
+  h.state.fault = 'rename';
+  add(store, 'unsaved');
+  h.state.fault = null;
+  h.write('[broken');
+  assert.equal(store.delete(store.list()[0].id), true, 'even when this call is the one that notices');
+  assert.equal(store.getStatus().state, 'conflict');
+  assert.equal(store.getStatus().unsaved, false);
+  assert.equal(store.delete('a'), false);
+  add(store, 'old\n');
+  assert.equal(store.getStatus().unsaved, true);
+  assert.equal(store.delete('a'), false, 'a stored entry stays one when it is copied again');
+  for (let i = 0; i < MAX_ITEMS; i++) add(store, `flood ${i}`);
+  assert.equal(store.list().length, MAX_ITEMS);
+  assert.equal(h.raw().toString(), '[broken');
+});
+
+test('a conflict keeps every image, also those already waiting for cleanup', (t) => {
+  const h = fixture(t);
+  const imagePath = h.imageFile('a.png');
+  h.write([image('i', imagePath, 1)]);
+  for (const then of [(store) => add(store, 'x'), (store) => store.load()]) {
+    h.write([image('i', imagePath, 1)]);
+    const store = h.open();
+    h.state.fault = 'image-unlink';
+    assert.equal(store.delete('i'), true);
+    h.state.fault = null;
+    h.write([image('i', imagePath, 1), text('t', 'theirs', 2)]);
+    then(store);
+    assert.equal(store.getStatus().state, 'conflict');
+    assert.equal(fs.existsSync(imagePath), true);
+  }
+
+  const full = fixture(t);
+  const oldest = full.imageFile('old.png');
+  full.write(fullWithOldImage(oldest));
+  const store = full.open();
+  store.load();
+  full.write('[broken');
+  add(store, 'evicts the image from memory');
+  assert.equal(store.list().some((i) => i.id === 'old-image'), false);
+  assert.equal(fs.existsSync(oldest), true);
+});
+
 // ─── Entry and image lifetime ───────────────────────────────────────
 
 test('text that evicts an image deletes its file, after the history is durable', (t) => {
@@ -536,19 +791,6 @@ test('a linked images directory does not extend to its target path', (t) => {
   assert.equal(fs.readFileSync(personal, 'utf8'), 'photo');
 });
 
-test('an unreadable restore protects images whose cleanup was still pending', (t) => {
-  const h = fixture(t);
-  const imagePath = h.imageFile('a.png');
-  h.write([image('i', imagePath, 1)]);
-  const store = h.open();
-  h.state.fault = 'image-unlink';
-  assert.equal(store.delete('i'), true);
-  h.state.fault = null;
-  h.write(`[{"id":"i","type":"image","content":"${imagePath}"`);
-  assert.equal(add(store, 'x').saved, false);
-  assert.equal(fs.existsSync(imagePath), true);
-});
-
 test('an image is kept while a surviving entry reaches it through a symlink', (t) => {
   const h = fixture(t);
   const original = h.imageFile('original.png');
@@ -583,110 +825,6 @@ test('an image that may not survive a power loss is not recorded', (t) => {
   assert.equal(store.addImage(png()), null);
   assert.deepEqual(fs.readdirSync(h.images), []);
   assert.equal(fs.existsSync(h.file), false);
-});
-
-test('a history replaced while running is read, not overwritten', (t) => {
-  const h = fixture(t);
-  const store = h.open();
-  store.load();
-  const imagePath = h.imageFile('restored.png');
-  h.write([text('a', 'restored', 1), image('i', imagePath, 2)]);
-  assert.deepEqual(add(store, 'captured'), { saved: true });
-  assert.deepEqual(h.disk().map((i) => i.content), ['captured', imagePath, 'restored']);
-  h.write([text('a', 'again', 1), image('i', imagePath, 2)]);
-  assert.equal(store.togglePin('a').content, 'again');
-  assert.equal(store.delete('i'), true);
-  assert.equal(fs.existsSync(imagePath), false);
-});
-
-test('a replacement arriving while captures are unsaved keeps both', (t) => {
-  const h = fixture(t, { history: [text('a', 'old', 1)] });
-  const store = h.open();
-  store.load();
-  h.state.fault = 'rename';
-  add(store, 'captured');
-  add(store, 'old\n');
-  h.state.fault = null;
-  h.write([text('a', 'old', 1, { pinned: true, pinnedOrder: 0 }), text('b', 'restored', 2)]);
-  store.load();
-  assert.deepEqual(contents(store), ['old\n', 'captured', 'restored']);
-  assert.equal(store.list()[0].pinned, true);
-  assert.deepEqual(h.disk(), store.list());
-});
-
-test('a history corrupted while running is preserved, and so are its images', (t) => {
-  const h = fixture(t);
-  const imagePath = h.imageFile('a.png');
-  const history = [image('i', imagePath, 2), text('a', 'old', 1)];
-  h.write(history);
-  const store = h.open();
-  store.load();
-  h.write('[broken');
-  assert.deepEqual(add(store, 'captured'), { saved: false });
-  assert.equal(store.getStatus().state, 'unreadable');
-  assert.equal(store.delete('i'), false, 'the preserved file may still hold it');
-  assert.equal(store.clear(), false);
-  assert.equal(store.pruneOlderThan(Infinity), 0);
-  assert.equal(fs.existsSync(imagePath), true);
-  assert.equal(h.raw().toString(), '[broken');
-  for (let i = 0; i < MAX_ITEMS; i++) add(store, `flood ${i}`);
-  assert.equal(fs.existsSync(imagePath), true, 'eviction from memory spares durable images');
-  h.write(history);
-  assert.equal(store.getStatus().state, 'unreadable');
-  assert.deepEqual(add(store, 'recovered'), { saved: true }, 'a repaired file is picked up');
-  assert.equal(h.disk().length, MAX_ITEMS);
-  assert.equal(h.disk()[0].content, 'recovered');
-});
-
-test('a capture folded into a disk entry survives a failed recovery', (t) => {
-  const h = fixture(t, { history: '[broken' });
-  const store = h.open();
-  add(store, 'same\n');
-  const restored = [text('p', 'same', 1, { pinned: true, pinnedOrder: 0 })];
-  h.state.fault = 'rename';
-  h.write(restored);
-  store.load();
-  assert.equal(store.getStatus().unsaved, true);
-  h.state.fault = null;
-  h.write([...restored, text('b', 'more', 2)]);
-  store.load();
-  assert.deepEqual(h.disk().map((i) => [i.id, i.content]), [['p', 'same\n'], ['b', 'more']]);
-});
-
-test('a capture outlives recovery even if the clock moved back', (t) => {
-  const h = fixture(t, { history: [text('a', 'hello', 90_000), text('b', 'other', 80_000)] });
-  const store = h.open();
-  store.load();
-  h.state.fault = 'rename';
-  add(store, 'hello\n');
-  h.state.fault = null;
-  h.write([text('a', 'hello', 90_000), text('c', 'restored', 1)]);
-  store.load();
-  assert.deepEqual(h.disk().map((i) => i.content), ['hello\n', 'restored']);
-
-  const fresh = fixture(t, { history: '[broken' });
-  const second = fresh.open();
-  add(second, 'hello\n');
-  fresh.write([text('a', 'hello', 90_000)]);
-  second.load();
-  assert.deepEqual(fresh.disk().map((i) => i.content), ['hello\n']);
-});
-
-test('a full history with later timestamps never swallows a new capture', (t) => {
-  const history = Array.from({ length: MAX_ITEMS }, (_, i) => text(`t${i}`, `item ${i}`, 90_000 - i));
-  const h = fixture(t, { history });
-  const store = h.open();
-  assert.deepEqual(add(store, 'direct'), { saved: true });
-  assert.equal(h.disk()[0].content, 'direct');
-
-  h.write('[broken');
-  const recovering = h.open();
-  add(recovering, 'first');
-  add(recovering, 'second');
-  h.write(history);
-  recovering.load();
-  assert.deepEqual(h.disk().slice(0, 3).map((i) => i.content), ['second', 'first', 'item 0']);
-  assert.equal(h.disk().length, MAX_ITEMS);
 });
 
 test('a capture that only pinned entries could make room for is not reported as saved', (t) => {
@@ -740,18 +878,6 @@ test('load retries a failed image cleanup, as shutdown does', (t) => {
   assert.equal(fs.existsSync(imagePath), false);
 });
 
-test('using an entry never brings it back over a restored history', (t) => {
-  const h = fixture(t, { history: [text('a', 'old', 1)] });
-  const store = h.open();
-  store.load();
-  h.write('[broken');
-  assert.equal(store.touch('a'), false);
-  assert.equal(store.getById('a').timestamp, 1);
-  h.write([text('b', 'restored', 2)]);
-  store.load();
-  assert.deepEqual(contents(store), ['restored']);
-});
-
 test('a first save is durable only once its new directories are', (t) => {
   const h = fixture(t);
   fs.rmSync(h.dir, { recursive: true });
@@ -764,43 +890,6 @@ test('a first save is durable only once its new directories are', (t) => {
   store.load();
   assert.equal(store.getStatus().unsaved, false);
   assert.deepEqual(h.disk().map((i) => i.content), ['second', 'first']);
-});
-
-test('rereading an unflushed replacement still retries the flush', (t) => {
-  const h = fixture(t, { history: [text('a', 'x', 1), text('b', 'y', 2)] });
-  const store = h.open();
-  store.load();
-  h.state.beforeRename = () => { h.state.fault = 'dir-fsync'; };
-  assert.equal(store.delete('a'), false);
-  h.state.beforeRename = null;
-  h.write(JSON.stringify(h.disk()));
-  h.state.fault = 'dir-fsync';
-  store.load();
-  assert.equal(store.getStatus().unsaved, true, 'reading it back proves nothing about durability');
-  h.state.fault = null;
-  store.load();
-  assert.equal(store.getStatus().unsaved, false);
-  assert.deepEqual(h.disk().map((i) => i.id), ['b']);
-});
-
-test('a history that becomes unreadable with unchanged metadata is not written over', (t) => {
-  const h = fixture(t);
-  const imagePath = h.imageFile('a.png');
-  h.write([image('i', imagePath, 1)]);
-  const before = h.raw();
-  const store = h.open();
-  store.load();
-  h.state.fault = 'read';
-  assert.equal(store.clear(), false);
-  assert.equal(store.delete('i'), false);
-  assert.equal(add(store, 'held').saved, false);
-  assert.equal(store.getStatus().state, 'unreadable');
-  assert.equal(h.state.writes, 0);
-  assert.deepEqual(h.raw(), before);
-  assert.equal(fs.existsSync(imagePath), true);
-  h.state.fault = null;
-  assert.equal(add(store, 'next').saved, true);
-  assert.deepEqual(h.disk().map((i) => i.content), ['next', 'held', imagePath]);
 });
 
 test('a leftover temp file is removed before the space it holds is needed', (t) => {
@@ -823,34 +912,6 @@ test('evicted memory-only captures do not leave the status unsaved', (t) => {
   for (let i = 0; i <= MAX_ITEMS; i++) add(store, `item ${i}`);
   for (const { id } of [...store.list()]) assert.equal(store.delete(id), true);
   assert.equal(store.getStatus().unsaved, false);
-});
-
-test('a capture dropped behind pins does not leave an unreadable store unsaved', (t) => {
-  const h = fixture(t, {
-    history: Array.from({ length: MAX_ITEMS }, (_, i) => text(`p${i}`, `pin ${i}`, 1, { pinned: true, pinnedOrder: i })),
-  });
-  const store = h.open();
-  store.load();
-  h.state.fault = 'read';
-  assert.deepEqual(add(store, 'x'), { saved: false });
-  assert.deepEqual(store.getStatus(), { state: 'unreadable', reason: 'read-failed', unsaved: false });
-});
-
-test('a history deleted while running is written back from memory', (t) => {
-  const h = fixture(t, { history: [text('a', 'old', 1)] });
-  const store = h.open();
-  store.load();
-  fs.unlinkSync(h.file);
-  assert.equal(add(store, 'new').saved, true);
-  assert.deepEqual(h.disk().map((i) => i.content), ['new', 'old']);
-  fs.unlinkSync(h.file);
-  store.load();
-  assert.deepEqual(h.disk().map((i) => i.content), ['new', 'old'], 'also when nothing else changes before quitting');
-  h.write('[broken');
-  assert.equal(add(store, 'held').saved, false);
-  fs.unlinkSync(h.file);
-  assert.equal(add(store, 'last').saved, true);
-  assert.deepEqual(h.disk().map((i) => i.content), ['last', 'held', 'new', 'old']);
 });
 
 test('a failed image write records nothing and leaves no partial file', (t) => {
@@ -882,7 +943,7 @@ test('orphan listing reports unreferenced files and deletes nothing', (t) => {
   for (const file of [used, orphan, unlocatable]) assert.equal(fs.existsSync(file), true);
   assert.deepEqual(h.raw(), before);
   h.write([image('o', orphan, 3), image('i', used, 2)]);
-  assert.deepEqual(store.listOrphanImages(), [], 'the file as it is now decides');
+  assert.throws(() => store.listOrphanImages(), 'the file may claim other images now');
   h.write('[broken');
   assert.throws(() => store.listOrphanImages());
   h.write(before);
