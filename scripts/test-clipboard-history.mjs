@@ -675,6 +675,46 @@ test('a capture outlives recovery even if the clock moved back', (t) => {
   assert.deepEqual(fresh.disk().map((i) => i.content), ['hello\n']);
 });
 
+test('a full history with later timestamps never swallows a new capture', (t) => {
+  const history = Array.from({ length: MAX_ITEMS }, (_, i) => text(`t${i}`, `item ${i}`, 90_000 - i));
+  const h = fixture(t, { history });
+  const store = h.open();
+  assert.deepEqual(add(store, 'direct'), { saved: true });
+  assert.equal(h.disk()[0].content, 'direct');
+
+  h.write('[broken');
+  const recovering = h.open();
+  add(recovering, 'first');
+  add(recovering, 'second');
+  h.write(history);
+  recovering.load();
+  assert.deepEqual(h.disk().slice(0, 3).map((i) => i.content), ['second', 'first', 'item 0']);
+  assert.equal(h.disk().length, MAX_ITEMS);
+});
+
+test('a capture that only pinned entries could make room for is not reported as saved', (t) => {
+  const h = fixture(t, {
+    history: Array.from({ length: MAX_ITEMS }, (_, i) => text(`p${i}`, `pin ${i}`, 1, { pinned: true, pinnedOrder: i })),
+  });
+  const store = h.open();
+  assert.deepEqual(add(store, 'x'), { saved: false });
+  assert.equal(h.disk().length, MAX_ITEMS);
+  assert.deepEqual(store.addImage(png()), { saved: false });
+  assert.deepEqual(fs.readdirSync(h.images), []);
+});
+
+test('load retries a failed image cleanup, as shutdown does', (t) => {
+  const h = fixture(t);
+  const imagePath = h.imageFile('a.png');
+  h.write([image('i', imagePath, 1)]);
+  const store = h.open();
+  h.state.fault = 'image-unlink';
+  assert.equal(store.delete('i'), true);
+  h.state.fault = null;
+  store.load();
+  assert.equal(fs.existsSync(imagePath), false);
+});
+
 test('using an entry never brings it back over a restored history', (t) => {
   const h = fixture(t, { history: [text('a', 'old', 1)] });
   const store = h.open();

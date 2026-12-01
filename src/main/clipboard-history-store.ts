@@ -192,6 +192,11 @@ function isValidItem(item: any): item is ClipboardItem {
     && ['format', 'filename', 'sourcePath'].every((key) => optional(metadata[key], 'string'));
 }
 
+/** Pinned entries do not compete for recency, so they do not count. */
+function latestTimestamp(items: readonly ClipboardItem[]): number {
+  return items.reduce((latest, item) => (item.pinned ? latest : Math.max(latest, item.timestamp)), 0);
+}
+
 function errorCode(e: unknown): string | undefined {
   return (e as NodeJS.ErrnoException | null)?.code;
 }
@@ -343,14 +348,12 @@ export function createClipboardHistoryStore(options: {
     durableIds = new Set(result.items.map((item) => item.id));
     const carried = items.filter((item) => result.missing || unsavedIds.has(item.id));
     const captured = new Map(carried.map((item) => [item.id, item]));
-    // A capture is newer than what it matches on disk, even if the clock moved back.
-    const latest = new Map<string, number>();
-    for (const item of result.items) {
-      const key = comparisonKey(item.type, item.content);
-      latest.set(key, Math.max(latest.get(key) ?? 0, item.timestamp));
-    }
+    // A capture is newer than anything on disk, even if the clock moved back.
+    const floor = latestTimestamp(result.items);
     for (const [id, item] of captured) {
-      const timestamp = Math.max(item.timestamp, latest.get(comparisonKey(item.type, item.content)) ?? 0);
+      const key = comparisonKey(item.type, item.content);
+      const matches = result.items.filter((other) => comparisonKey(other.type, other.content) === key);
+      const timestamp = Math.max(item.timestamp, floor, ...matches.map((other) => other.timestamp));
       captured.set(id, { ...item, timestamp });
     }
     const onDisk = result.items.map((item) => {
@@ -379,6 +382,8 @@ export function createClipboardHistoryStore(options: {
     } else if (unsaved) {
       unsaved = save(items) !== 'durable';
       emitChange();
+    } else {
+      deletePendingImages(items);
     }
   }
 
@@ -609,7 +614,8 @@ export function createClipboardHistoryStore(options: {
     if (state === 'ready') unsaved = save(next) !== 'durable';
     else deleteMemoryOnlyImages();
     emitChange();
-    return !unsaved;
+    // With only pinned entries left to evict, the capture itself is dropped.
+    return !unsaved && (capturedId === undefined || next.some((item) => item.id === capturedId));
   }
 
   /** While unreadable, only images no history file ever referenced may go. */
@@ -634,6 +640,11 @@ export function createClipboardHistoryStore(options: {
     }
     emitChange();
     return outcome === 'durable';
+  }
+
+  /** Now, but never older than the newest entry: a clock set back must not get a new capture evicted. */
+  function stamp(): number {
+    return Math.max(now(), latestTimestamp(items));
   }
 
   function find(id: string): ClipboardItem | undefined {
@@ -687,7 +698,7 @@ export function createClipboardHistoryStore(options: {
         type,
         content,
         preview: buildPreview(content),
-        timestamp: now(),
+        timestamp: stamp(),
       };
       if (metadata) item.metadata = { ...existing?.metadata, ...metadata };
       return { saved: commitCapture([item, ...items.filter((other) => other !== existing)], item.id) };
@@ -715,7 +726,7 @@ export function createClipboardHistoryStore(options: {
         id,
         type: 'image',
         content: imagePath,
-        timestamp: now(),
+        timestamp: stamp(),
         metadata: { ...metadata, size: data.length, format },
       };
       return { saved: commitCapture([item, ...items], id) };
@@ -725,7 +736,7 @@ export function createClipboardHistoryStore(options: {
       ensureWritable();
       const item = find(id);
       if (!item) return false;
-      return commitEdit(sorted(items.map((other) => (other === item ? { ...item, timestamp: now() } : other))));
+      return commitEdit(sorted(items.map((other) => (other === item ? { ...item, timestamp: stamp() } : other))));
     },
 
     delete(id) {
