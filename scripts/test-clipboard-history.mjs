@@ -55,8 +55,7 @@ function fixture(t, { history } = {}) {
   const dirFds = new Set();
   const imageDirFds = new Set();
   const parentFds = new Set();
-  const temp = `${file}.tmp`;
-  const isTemp = (target) => target === temp;
+  const isTemp = (target) => /history\.json\..*\.tmp$/.test(String(target));
   const faultFs = {
     ...fs,
     readFileSync(target, ...args) {
@@ -122,7 +121,7 @@ function fixture(t, { history } = {}) {
   };
   const open = () => createClipboardHistoryStore({ directory: dir, fs: faultFs, now: () => ++state.clock });
   return {
-    userData, dir, images, file, temp, state, open, write, faultFs,
+    userData, dir, images, file, state, open, write, faultFs,
     disk: () => JSON.parse(fs.readFileSync(file, 'utf8')),
     raw: () => fs.readFileSync(file),
     imageFile(name, data = 'img') {
@@ -359,18 +358,29 @@ test('a clock past the limit refuses captures instead of writing an invalid hist
   assert.equal(h.open().getStatus().state, 'ready');
 });
 
-test('a startup retry with no timestamp left keeps the captures and the file', (t) => {
+test('a startup retry drops only the captures that no timestamp is left for', (t) => {
   const h = fixture(t, { history: [text('a', 'a', MAX_TIMESTAMP - 1)] });
-  const before = h.raw();
   h.state.fault = 'read';
   const store = h.open();
   add(store, 'one');
   add(store, 'two');
+  store.addImage(png());
+  const imagePath = store.list()[0].content;
   h.state.fault = null;
   store.load();
-  assert.equal(store.getStatus().state, 'unreadable');
-  assert.deepEqual(contents(store), ['two', 'one']);
-  assert.deepEqual(h.raw(), before);
+  assert.deepEqual(store.getStatus(), { state: 'ready', unsaved: false });
+  assert.deepEqual(contents(store), ['one', 'a']);
+  assert.deepEqual(h.disk(), store.list());
+  assert.equal(fs.existsSync(imagePath), false);
+
+  const full = fixture(t, { history: [text('a', 'a', MAX_TIMESTAMP)] });
+  full.state.fault = 'read';
+  const second = full.open();
+  add(second, 'one');
+  full.state.fault = null;
+  second.load();
+  assert.deepEqual(contents(second), ['a']);
+  assert.equal(second.getStatus().state, 'ready');
 });
 
 test('equal timestamps keep list order; new entries never tie', (t) => {
@@ -536,7 +546,7 @@ test('clearing an empty history still reports a failed save', (t) => {
   assert.equal(h.open().clear(), false);
 });
 
-test('a crash between write and rename leaves the old history; the next save cleans up', (t) => {
+test('a crash between write and rename leaves the old history; the next start cleans up', (t) => {
   const h = fixture(t);
   const imagePath = h.imageFile('keep.png');
   h.write([text('a', 'old', 2), image('i', imagePath, 1)]);
@@ -562,52 +572,121 @@ test('a crash between write and rename leaves the old history; the next save cle
   const restarted = h.open();
   assert.deepEqual(contents(restarted), ['old', imagePath]);
   assert.deepEqual(h.raw(), before);
-  assert.equal(h.temps().length, 2, 'loading deletes nothing');
+  assert.deepEqual(h.temps(), ['history.json.backup.tmp']);
   assert.equal(add(restarted, 'new').saved, true);
   assert.deepEqual(h.temps(), ['history.json.backup.tmp']);
   assert.deepEqual(h.open().list().map((i) => i.content), ['new', 'old', imagePath]);
 });
 
-test('a leftover that is not a regular file fails the save and stays', (t) => {
-  for (const make of [
-    (h) => fs.mkdirSync(h.temp),
-    (h) => fs.symlinkSync(h.file, h.temp),
-    (h) => fs.symlinkSync(path.join(h.userData, 'nowhere'), h.temp),
-  ]) {
-    const h = fixture(t, { history: [text('a', 'old', 1)] });
-    make(h);
-    const before = h.raw();
-    const store = h.open();
-    assert.deepEqual(add(store, 'x'), { saved: false });
-    assert.deepEqual(store.addImage(png()), { saved: false });
-    assert.equal(store.delete('a'), false);
-    assert.equal(store.getStatus().state, 'ready');
-    assert.deepEqual(h.raw(), before);
-    assert.equal(fs.lstatSync(h.temp).isFile(), false);
-    fs.rmSync(h.temp, { recursive: true });
-    store.load();
-    assert.equal(store.getStatus().unsaved, false);
-    assert.equal(h.disk().length, 3);
-  }
+const leftoverName = () => `history.json.123.${crypto.randomUUID()}.tmp`;
+
+test('startup removes exactly the leftovers the store could have made', (t) => {
+  const h = fixture(t, { history: [text('a', 'old', 1)] });
+  const mine = leftoverName();
+  fs.writeFileSync(path.join(h.dir, mine), 'deleted by the user');
+  const directory = leftoverName();
+  fs.mkdirSync(path.join(h.dir, directory));
+  const link = leftoverName();
+  fs.symlinkSync(h.file, path.join(h.dir, link));
+  const others = [directory, link, 'history.json.tmp', 'history.json.backup.tmp', `x${leftoverName()}`, `${leftoverName()}.bak`, 'history.json.1.------------------------------------.tmp'];
+  for (const name of others.slice(2)) fs.writeFileSync(path.join(h.dir, name), 'keep');
+  const inImages = h.imageFile(leftoverName());
+  const before = h.raw();
+  h.open().load();
+  assert.equal(fs.existsSync(path.join(h.dir, mine)), false);
+  for (const name of others) assert.ok(fs.lstatSync(path.join(h.dir, name)), name);
+  assert.equal(fs.existsSync(inImages), true);
+  assert.deepEqual(h.raw(), before);
 });
 
-test("another instance's temp file is not published", (t) => {
+test('startup removes leftovers even without a history, but not while it is unreadable', (t) => {
+  for (const [history, kept] of [[undefined, false], ['[broken', true]]) {
+    const h = fixture(t, { history });
+    const leftover = path.join(h.dir, leftoverName());
+    fs.writeFileSync(leftover, 'x');
+    h.open().load();
+    assert.equal(fs.existsSync(leftover), kept);
+  }
+  const h = fixture(t, { history: [] });
+  const leftover = path.join(h.dir, leftoverName());
+  fs.writeFileSync(leftover, 'x');
+  h.state.fault = 'read';
+  const store = h.open();
+  store.load();
+  assert.equal(fs.existsSync(leftover), true);
+  h.state.fault = null;
+  store.load();
+  assert.equal(fs.existsSync(leftover), false, 'the first successful load');
+});
+
+test('content deleted before a crash does not stay in a leftover', (t) => {
+  const h = fixture(t, { history: [text('s', 'secret', 2), text('a', 'old', 1)] });
+  const store = h.open();
+  const unlink = h.faultFs.unlinkSync;
+  h.faultFs.unlinkSync = () => { throw new Error('busy'); };
+  h.state.fault = 'rename';
+  add(store, 'more');
+  assert.equal(h.temps().length, 1);
+  h.state.fault = null;
+  h.faultFs.unlinkSync = unlink;
+  assert.equal(store.delete('s'), true);
+  assert.equal(h.temps().length, 1, 'a running session does not sweep');
+  h.open().load();
+  assert.deepEqual(h.temps(), []);
+  assert.equal(fs.readdirSync(h.dir).some((name) => name !== 'images' && fs.readFileSync(path.join(h.dir, name), 'utf8').includes('secret')), false);
+});
+
+test('a save whose temp vanished fails cleanly', (t) => {
   const h = fixture(t, { history: [text('a', 'old', 1)] });
   const before = h.raw();
   const store = h.open();
   store.load();
-  const close = h.faultFs.closeSync;
-  h.faultFs.closeSync = (fd) => {
-    close(fd);
-    if (!fs.existsSync(h.temp)) return;
-    fs.writeFileSync(path.join(h.userData, 'theirs'), '[{"partial');
-    fs.renameSync(path.join(h.userData, 'theirs'), h.temp);
-  };
+  h.state.beforeRename = (source) => fs.unlinkSync(source);
+  assert.equal(store.delete('a'), false);
   assert.deepEqual(add(store, 'x'), { saved: false });
-  h.faultFs.closeSync = close;
   assert.deepEqual(h.raw(), before);
+  h.state.beforeRename = null;
   store.load();
   assert.deepEqual(h.disk().map((i) => i.content), ['x', 'old']);
+  h.assertClean();
+});
+
+test('two interleaved stores only ever publish a complete version of their own', (t) => {
+  // B runs while A is about to rename, at every step B can take or fail in.
+  for (const fault of [null, ...saveFaults]) {
+    for (const starts of ['before', 'during']) {
+      const h = fixture(t, { history: [text('a', 'old', 1)] });
+      const other = { ...h.faultFs };
+      const startB = () => {
+        const store = createClipboardHistoryStore({ directory: h.dir, fs: other, now: () => ++h.state.clock });
+        store.load();
+        return store;
+      };
+      const a = h.open();
+      a.load();
+      let b = starts === 'before' ? startB() : null;
+      const complete = () => {
+        const found = h.disk().map((i) => i.content);
+        assert.ok([['old'], ['from A', 'old'], ['from B', 'old']].some((v) => JSON.stringify(v) === JSON.stringify(found)), JSON.stringify(found));
+        return found;
+      };
+      h.state.beforeRename = () => {
+        h.state.beforeRename = null;
+        b ??= startB(); // Removes A's temp as a leftover when it starts now.
+        h.state.fault = fault;
+        const { saved } = add(b, 'from B');
+        h.state.fault = null;
+        assert.equal(saved, fault === null);
+        complete();
+      };
+      const { saved } = add(a, 'from A');
+      assert.equal(saved, starts === 'before', `${fault}, ${starts}`);
+      const found = complete();
+      if (saved) assert.deepEqual(found, ['from A', 'old']);
+      else assert.equal(found[0], fault === null ? 'from B' : 'old');
+      assert.equal(h.open().getStatus().state, 'ready');
+    }
+  }
 });
 
 // ─── Unsupported layouts ────────────────────────────────────────────
@@ -889,7 +968,7 @@ test('images wait for the rename itself to be flushed, and a failed unlink is re
   h.write([image('i', imagePath, 1), text('t', 'x', 2)]);
   const store = h.open();
   h.state.fault = 'dir-fsync';
-  assert.equal(store.delete('i'), false, 'a replacement that may be undone is not a success');
+  assert.equal(store.delete('i'), true, 'applied, though a power loss may undo it');
   assert.equal(store.getStatus().unsaved, true);
   assert.deepEqual(h.disk(), store.list(), 'memory follows the replaced file');
   assert.equal(fs.existsSync(imagePath), true);
@@ -1014,6 +1093,75 @@ for (const [label, remove] of Object.entries(removals)) {
   });
 }
 
+for (const [label, make] of Object.entries({
+  'a symlink': (h, target) => fs.symlinkSync(path.join(h.images, 'x.png'), target),
+  'a dangling symlink': (h, target) => fs.symlinkSync(path.join(h.images, 'nowhere.png'), target),
+  'a directory': (h, target) => fs.mkdirSync(target),
+})) {
+  test(`no image is deleted while a remaining entry's file is ${label}`, (t) => {
+    const alias = (h) => path.join(h.images, 'alias.png');
+    const setup = (count) => {
+      const h = fixture(t);
+      const x = h.imageFile('x.png');
+      make(h, alias(h));
+      h.write([
+        image('alias', alias(h), 1, { pinned: true, pinnedOrder: 0 }),
+        ...Array.from({ length: count }, (_, i) => text(`t${i}`, `item ${i}`, 9000 - i)),
+        image('i', x, 5),
+      ]);
+      const store = h.open();
+      store.load();
+      return { h, x, store };
+    };
+    for (const remove of [(store) => store.delete('i'), (store) => store.pruneOlderThan(6) !== 0]) {
+      const { h, x, store } = setup(1);
+      const before = h.raw();
+      assert.equal(remove(store), false);
+      assert.equal(store.list().length, 3);
+      assert.deepEqual(h.raw(), before);
+      assert.equal(store.delete('t0'), true, 'an edit that drops no image is not affected');
+      assert.equal(store.delete('alias'), true, 'nor is removing the offending entry');
+      assert.ok(fs.lstatSync(alias(h)));
+      assert.equal(store.delete('i'), true);
+      assert.equal(fs.existsSync(x), false);
+    }
+    const cleared = setup(1);
+    assert.equal(cleared.store.clear(), true, 'no entry remains');
+    assert.ok(fs.lstatSync(alias(cleared.h)));
+
+    const { x, store } = setup(MAX_ITEMS - 2);
+    assert.equal(add(store, 'evicts').saved, true);
+    assert.equal(store.getById('i'), null);
+    store.load();
+    assert.equal(fs.existsSync(x), true);
+    assert.equal(store.delete('alias'), true);
+    assert.equal(fs.existsSync(x), false, 'cleanup resumes');
+  });
+}
+
+test('an entry spelled differently counts too; an absent or outside file does not', (t) => {
+  const cases = [
+    [(h) => `${h.images}/./alias.png`, false],
+    [(h) => path.join(h.userData, 'outside-link.png'), true],
+  ];
+  for (const [spell, allowed] of cases) {
+    const h = fixture(t);
+    const x = h.imageFile('x.png');
+    fs.symlinkSync(x, path.join(h.images, 'alias.png'));
+    fs.symlinkSync(path.join(h.userData, 'away'), path.join(h.userData, 'outside-link.png'));
+    h.write([image('i', x, 2), image('o', spell(h), 1)]);
+    assert.equal(h.open().delete('i'), allowed);
+  }
+  const h = fixture(t);
+  const [x, y] = [h.imageFile('x.png'), h.imageFile('y.png')];
+  h.write([image('i', x, 2), image('y', y, 1)]);
+  const store = h.open();
+  store.load();
+  fs.unlinkSync(y);
+  assert.equal(store.delete('i'), true);
+  assert.equal(fs.existsSync(x), false);
+});
+
 test('an image whose file is already gone does not block its removal', (t) => {
   const h = fixture(t);
   const imagePath = h.imageFile('a.png');
@@ -1050,6 +1198,56 @@ test('load retries a failed image cleanup, as shutdown does', (t) => {
   assert.equal(fs.existsSync(imagePath), false);
 });
 
+const edits = {
+  touch: [(store) => store.touch('a'), (store) => contents(store).indexOf('a') < contents(store).indexOf('b')],
+  delete: [(store) => store.delete('a'), (store) => store.getById('a') === null],
+  pin: [(store) => store.togglePin('a')?.pinned === true, (store) => store.getById('a').pinned],
+  unpin: [(store) => store.togglePin('p')?.pinned === false, (store) => !store.getById('p').pinned],
+  move: [(store) => store.movePinned('p', 'down'), (store) => contents(store)[1] === 'p'],
+  prune: [(store) => store.pruneOlderThan(3) === 1, (store) => store.getById('a') === null],
+  clear: [(store) => store.clear(), (store) => store.list().length === 0],
+};
+for (const [name, [edit, applied]] of Object.entries(edits)) {
+  test(`${name} whose flush failed is applied and reported so; the flush is retried`, (t) => {
+    for (const retry of [(store) => store.load(), (store) => add(store, 'next save')]) {
+      const h = fixture(t, {
+        history: [text('p', 'p', 1, { pinned: true, pinnedOrder: 0 }), text('q', 'q', 1, { pinned: true, pinnedOrder: 1 }), text('b', 'b', 3), text('a', 'a', 2)],
+      });
+      const store = h.open();
+      store.load();
+      h.state.fault = 'dir-fsync';
+      assert.equal(edit(store), true);
+      assert.equal(applied(store), true);
+      assert.deepEqual(h.disk(), store.list());
+      assert.deepEqual(store.getStatus(), { state: 'ready', unsaved: true });
+      const written = contents(store);
+      store.load();
+      assert.equal(store.getStatus().unsaved, true);
+      h.state.fault = null;
+      retry(store);
+      assert.equal(store.getStatus().unsaved, false);
+      assert.deepEqual(h.disk(), store.list());
+      assert.deepEqual(contents(store).filter((c) => c !== 'next save'), written);
+    }
+  });
+
+  test(`${name} whose rename failed changes nothing and is reported so`, (t) => {
+    const h = fixture(t, {
+      history: [text('p', 'p', 1, { pinned: true, pinnedOrder: 0 }), text('q', 'q', 1, { pinned: true, pinnedOrder: 1 }), text('b', 'b', 3), text('a', 'a', 2)],
+    });
+    const store = h.open();
+    store.load();
+    const [memory, disk] = [store.list(), h.raw()];
+    h.state.fault = 'rename';
+    assert.equal(edit(store), false);
+    assert.deepEqual(store.list(), memory);
+    assert.deepEqual(h.raw(), disk);
+    h.state.fault = null;
+    assert.equal(edit(store), true);
+    assert.equal(applied(store), true);
+  });
+}
+
 test('a first save is durable only once its new directories are', (t) => {
   const h = fixture(t);
   fs.rmSync(h.dir, { recursive: true });
@@ -1062,20 +1260,6 @@ test('a first save is durable only once its new directories are', (t) => {
   store.load();
   assert.equal(store.getStatus().unsaved, false);
   assert.deepEqual(h.disk().map((i) => i.type === 'image' || i.content), [true, 'second', 'first']);
-});
-
-test('a leftover temp file is removed before the space it holds is needed', (t) => {
-  const h = fixture(t, { history: [text('a', 'old', 1)] });
-  const leftover = h.temp;
-  fs.writeFileSync(leftover, '[]');
-  h.state.fault = 'write';
-  assert.equal(add(h.open(), 'x').saved, false);
-  assert.equal(fs.existsSync(leftover), false);
-
-  fs.writeFileSync(leftover, '[]');
-  h.state.fault = 'image-write';
-  assert.equal(h.open().addImage(png()), null);
-  assert.equal(fs.existsSync(leftover), false, 'before an image write too');
 });
 
 test('evicted memory-only captures do not leave the status unsaved', (t) => {

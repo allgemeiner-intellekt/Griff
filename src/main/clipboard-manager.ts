@@ -699,7 +699,7 @@ export function pruneClipboardHistoryOlderThan(retentionDays: number | null | un
   return removed;
 }
 
-/** Throws when the history could not be cleared durably, so IPC rejects. */
+/** Throws when the history could not be cleared, so IPC rejects. */
 export function clearClipboardHistory(): void {
   if (!getClipboardHistoryStore().clear()) throw new Error('Clipboard history could not be cleared');
   console.log('Clipboard history cleared');

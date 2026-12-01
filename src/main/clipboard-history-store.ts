@@ -10,8 +10,9 @@
  *   cannot be read or understood is never written over; captures then live in
  *   memory and `getStatus()` reports `unreadable`.
  * - Captures survive a failed save in memory and go out with the next one.
- *   Edits (delete, pin, move, touch, prune, clear) apply only once they are written,
- *   and report success only once they are durable.
+ *   Edits (delete, pin, move, touch, prune, clear) succeed exactly when they are
+ *   applied, to memory and the file alike. Either may then still be unsaved: not
+ *   yet safe from a power loss.
  * - The file is read successfully once per session; after that memory is the
  *   only truth. A file that something else changed is never adopted and never
  *   written over: the store reports `conflict` until restart. (A change between
@@ -21,8 +22,7 @@
  * - An image file is deleted only after a durable history stopped referencing
  *   it, and only if it is directly inside the images directory.
  *   Eviction leaves a file that could not be examined when its entry was dropped.
- * - Two instances share one temp name and may fail each other's save. Only a swap
- *   of that file between checking and renaming it could publish the other's.
+ *   Nothing is deleted while a remaining entry's file there is not a regular one.
  */
 
 import { createHash, randomUUID } from 'crypto';
@@ -58,6 +58,7 @@ export const MAX_ITEMS = 1000;
 export const MAX_TEXT_LENGTH = 100_000; // Don't store huge text items
 export const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB max per image
 const INTERNAL_CLIPBOARD_PROBE_REGEX = /^__supercmd_[a-z0-9_]+_probe__\d+_[a-z0-9]+$/i;
+const TEMP_REGEX = /^history\.json\.\d+\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
 const MAX_TIMESTAMP = 253_402_300_799_999; // End of the year 9999
 
 export interface ClipboardStoreStatus {
@@ -68,7 +69,7 @@ export interface ClipboardStoreStatus {
    */
   state: 'ready' | 'unreadable' | 'conflict';
   reason?: 'read-failed' | 'invalid-format';
-  /** Memory holds changes that are not known to be durable. */
+  /** Memory holds changes that are not on disk, or might not survive a power loss. */
   unsaved: boolean;
 }
 
@@ -91,11 +92,11 @@ export interface ClipboardHistoryStore {
   /** Both return null when nothing was recorded; `saved` is false for a capture held only in memory. */
   addText(input: { type: 'text' | 'url' | 'file'; content: string; metadata?: ClipboardItem['metadata'] }): { saved: boolean } | null;
   addImage(input: { data: Buffer; format: string; metadata?: ClipboardItem['metadata'] }): { saved: boolean } | null;
-  /** Bump recency after use. An edit: nothing changes when it cannot be saved. */
+  /** Bump recency after use. Like every edit below: true if applied, else nothing changed. */
   touch(id: string): boolean;
 
   delete(id: string): boolean;
-  /** Returns the updated item, or null if not found or not saved. */
+  /** Returns the updated item, or null if not found or not applied. */
   togglePin(id: string): ClipboardItem | null;
   movePinned(id: string, direction: 'up' | 'down'): boolean;
   /** Returns how many unpinned entries older than `cutoff` (ms) were removed. */
@@ -229,7 +230,6 @@ export function createClipboardHistoryStore(options: {
   const fs = options.fs ?? nodeFs;
   const now = options.now ?? Date.now;
   const historyPath = path.join(options.directory, 'history.json');
-  const tempPath = `${historyPath}.tmp`;
   const imagesDir = path.join(options.directory, 'images');
 
   let items: ClipboardItem[] = [];
@@ -357,11 +357,7 @@ export function createClipboardHistoryStore(options: {
 
   /** The first successful read. Captures made while it failed go on top. */
   function readFromDisk(): void {
-    let result = readHistoryFile();
-    // No timestamp is left to put the captures on top of these entries.
-    if (result.ok && latestTimestamp(result.items) + items.length > MAX_TIMESTAMP && items.length > 0) {
-      result = { ok: false, reason: 'invalid-format' };
-    }
+    const result = readHistoryFile();
     if (!result.ok) {
       const changed = state !== 'unreadable' || reason !== result.reason;
       state = 'unreadable';
@@ -374,9 +370,12 @@ export function createClipboardHistoryStore(options: {
     diskIdentity = result.identity;
     const loaded = withPinnedOrder(result.items);
     stored = new Set(loaded);
+    removeLeftovers();
     if (items.length > 0) {
-      commitCapture([...items].reverse().reduce((list, capture) =>
-        withCapture(list, { ...capture, timestamp: Math.max(capture.timestamp, latestTimestamp(list) + 1) }), loaded));
+      commitCapture([...items].reverse().reduce((list, capture) => {
+        const timestamp = Math.max(capture.timestamp, latestTimestamp(list) + 1);
+        return timestamp > MAX_TIMESTAMP ? list : withCapture(list, { ...capture, timestamp });
+      }, loaded));
       return;
     }
     items = loaded;
@@ -448,17 +447,15 @@ export function createClipboardHistoryStore(options: {
     return settled.has(dir) && fsyncDirectory(dir);
   }
 
-  /** Write a new private file, flush it, and return its inode. Removes a partial file on failure. */
-  function writeNewFile(target: string, data: string | Buffer): number {
+  /** Write a new private file and flush it. Removes a partial file on failure. */
+  function writeNewFile(target: string, data: string | Buffer): void {
     let fd: number | undefined = fs.openSync(target, 'wx', 0o600);
     try {
       fs.writeFileSync(fd, data);
       fs.fsyncSync(fd);
-      const { ino } = fs.fstatSync(fd);
       const closing = fd;
       fd = undefined;
       fs.closeSync(closing);
-      return ino;
     } catch (e) {
       if (fd !== undefined) {
         try { fs.closeSync(fd); } catch { /* best-effort cleanup */ }
@@ -468,11 +465,14 @@ export function createClipboardHistoryStore(options: {
     }
   }
 
-  /** A crash leftover may hold the space a write needs. Throws if it is not a regular file. */
-  function removeLeftover(): void {
-    const leftover = inspect(tempPath);
-    if (leftover?.isFile() === false) throw new Error('Unsupported temp file');
-    if (leftover) fs.unlinkSync(tempPath);
+  /** Temp files a crash left behind. One may hold what the user deleted since. */
+  function removeLeftovers(): void {
+    try {
+      for (const name of fs.readdirSync(options.directory)) {
+        const leftover = path.join(options.directory, name);
+        if (TEMP_REGEX.test(name) && fs.lstatSync(leftover).isFile()) fs.unlinkSync(leftover);
+      }
+    } catch { /* best-effort cleanup, retried by the next start */ }
   }
 
   /**
@@ -488,13 +488,13 @@ export function createClipboardHistoryStore(options: {
     const contents = JSON.stringify(next, null, 2);
     try {
       ensureDirectory(options.directory);
-      removeLeftover();
-      const ino = writeNewFile(tempPath, contents);
+      // Never shared: an instance can only publish what it wrote itself.
+      const tempPath = path.join(options.directory, `history.json.${process.pid}.${randomUUID()}.tmp`);
+      writeNewFile(tempPath, contents);
       try {
-        if (fs.lstatSync(tempPath).ino !== ino) throw new Error('Temp file was replaced');
         fs.renameSync(tempPath, historyPath);
       } catch (e) {
-        try { removeLeftover(); } catch { /* the next save tries again */ }
+        try { fs.unlinkSync(tempPath); } catch { /* removed by the next start */ }
         throw e;
       }
     } catch (e) {
@@ -538,11 +538,22 @@ export function createClipboardHistoryStore(options: {
 
   /** The only place that deletes images. Only call when the file on disk is known to be ours. */
   function deletePendingImages(remaining: readonly ClipboardItem[]): void {
+    if (pendingImageDeletes.size === 0 || !areRegular(remaining)) return;
     const referenced = new Set(imagePaths(remaining).map(imageKey));
     for (const [candidate, identity] of [...pendingImageDeletes]) {
       // Still claimed by another entry: it goes when the last claim does.
       if (referenced.has(imageKey(candidate))) continue;
       if (removeImageFile(candidate, identity)) pendingImageDeletes.delete(candidate);
+    }
+  }
+
+  /** Whether the entries' files in the images directory are all regular, or gone. */
+  function areRegular(list: readonly ClipboardItem[]): boolean {
+    try {
+      return imagePaths(list).every((image) =>
+        path.dirname(path.resolve(image)) !== imagesDir || inspect(path.resolve(image))?.isFile() !== false);
+    } catch {
+      return false;
     }
   }
 
@@ -565,12 +576,12 @@ export function createClipboardHistoryStore(options: {
 
   // ─── Commits ────────────────────────────────────────────────────
 
-  /** The images `next` drops from `previous`, and whether all could be examined. */
+  /** The images `next` drops from `previous`, and whether their files can be deleted with them. */
   function dropImages(next: readonly ClipboardItem[], previous: readonly ClipboardItem[]): { dropped: DroppedImages; complete: boolean } {
     const kept = new Set(imagePaths(next));
-    const result = { dropped: new Map() as DroppedImages, complete: true };
-    for (const image of imagePaths(previous)) {
-      if (kept.has(image) || !isManagedImage(image)) continue;
+    const gone = imagePaths(previous).filter((image) => !kept.has(image));
+    const result = { dropped: new Map() as DroppedImages, complete: gone.length === 0 || areRegular(next) };
+    for (const image of gone.filter(isManagedImage)) {
       try {
         result.dropped.set(image, imageIdentity(image));
       } catch {
@@ -594,15 +605,14 @@ export function createClipboardHistoryStore(options: {
     return saved && (capturedId === undefined || next.some((item) => item.id === capturedId));
   }
 
-  /** `false` unless the edit is durable. A failed write leaves everything as it was. */
+  /** Whether the edit was applied. A failed write leaves everything as it was. */
   function commitEdit(next: ClipboardItem[]): boolean {
     if (state !== 'ready') return false;
-    // An image that cannot be examined could not be deleted with its entry.
     const { dropped, complete } = dropImages(next, items);
     const outcome = complete ? save(next, dropped) : 'failed';
     if (!complete && changedOnDisk()) enterConflict();
     emitChange();
-    return outcome === 'durable';
+    return outcome !== 'failed';
   }
 
   /** Now, but always newer than every entry. Null when no valid timestamp is left. */
@@ -687,9 +697,6 @@ export function createClipboardHistoryStore(options: {
         }
         return null;
       }
-      try {
-        if (state === 'ready') removeLeftover();
-      } catch { /* the save will fail on it and keep the entry in memory */ }
       try {
         ensureDirectory(options.directory);
         ensureDirectory(imagesDir);
