@@ -379,12 +379,17 @@ export function createClipboardHistoryStore(options: {
   function load(): void {
     if (state !== 'ready' || changedOnDisk()) {
       readFromDisk();
-    } else if (unsaved) {
+    } else if (unsaved || hasVanished()) {
       unsaved = save(items) !== 'durable';
       emitChange();
     } else {
       deletePendingImages(items);
     }
+  }
+
+  /** Entries exist but the file holding them was removed while running. */
+  function hasVanished(): boolean {
+    return items.length > 0 && isAbsent(historyPath);
   }
 
   function ensureLoaded(): void {
@@ -459,12 +464,12 @@ export function createClipboardHistoryStore(options: {
     }
   }
 
-  function removeStaleTemps(dir: string): void {
+  function removeStaleTemps(dir: string, target: string): void {
     if (staleTempsRemoved) return;
     staleTempsRemoved = true;
     try {
       for (const name of fs.readdirSync(dir)) {
-        if (STALE_TEMP_REGEX.test(name)) fs.unlinkSync(path.join(dir, name));
+        if (STALE_TEMP_REGEX.test(name) && name !== path.basename(target)) fs.unlinkSync(path.join(dir, name));
       }
     } catch { /* best-effort cleanup */ }
   }
@@ -475,10 +480,11 @@ export function createClipboardHistoryStore(options: {
    */
   function save(next: readonly ClipboardItem[]): 'durable' | 'written' | 'failed' {
     let tempPath: string | undefined;
+    let target: string;
     let targetDir: string;
     try {
       ensureDirectory(options.directory);
-      const target = resolveHistoryTarget();
+      target = resolveHistoryTarget();
       targetDir = path.dirname(target);
       const candidate = path.join(targetDir, `history.json.${process.pid}.${randomUUID()}.tmp`);
       writeNewFile(candidate, JSON.stringify(next, null, 2));
@@ -494,7 +500,7 @@ export function createClipboardHistoryStore(options: {
       }
     }
     try { diskIdentity = readIdentity(); } catch { diskIdentity = null; }
-    removeStaleTemps(targetDir);
+    removeStaleTemps(targetDir, target);
     // Until the rename itself is flushed, a power loss may bring back the old
     // history, so its images must stay and the change is not durable.
     for (const image of imagePaths(next)) everStoredImages.add(image);
@@ -527,8 +533,9 @@ export function createClipboardHistoryStore(options: {
     try {
       // A linked images directory holds files that may be someone else's.
       return fs.lstatSync(imagesDir).isDirectory() ? target : null;
-    } catch {
-      return null;
+    } catch (e) {
+      if (errorCode(e) === 'ENOENT') return null;
+      throw e; // Unknown for now: the caller keeps the candidate for later.
     }
   }
 
@@ -736,7 +743,7 @@ export function createClipboardHistoryStore(options: {
       ensureWritable();
       const item = find(id);
       if (!item) return false;
-      return commitEdit(sorted(items.map((other) => (other === item ? { ...item, timestamp: stamp() } : other))));
+      return commitEdit(sorted([{ ...item, timestamp: stamp() }, ...items.filter((other) => other !== item)]));
     },
 
     delete(id) {

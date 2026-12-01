@@ -68,6 +68,7 @@ function fixture(t, { history } = {}) {
     },
     lstatSync(target, ...args) {
       if (state.fault === 'lstat' && String(target).startsWith(images + path.sep)) fail('EACCES');
+      if (state.fault === 'images-lstat' && target === images) fail('EACCES');
       return fs.lstatSync(target, ...args);
     },
     openSync(target, ...args) {
@@ -703,6 +704,34 @@ test('a capture that only pinned entries could make room for is not reported as 
   assert.deepEqual(fs.readdirSync(h.images), []);
 });
 
+test('using an older entry moves it first even if the clock moved back', (t) => {
+  const h = fixture(t, { history: [text('a', 'a', 90_000), text('b', 'b', 80_000)] });
+  assert.equal(h.open().touch('b'), true);
+  assert.deepEqual(contents(h.open()), ['b', 'a']);
+});
+
+test('image cleanup waits while the images directory cannot be examined', (t) => {
+  const h = fixture(t);
+  const imagePath = h.imageFile('a.png');
+  h.write([image('i', imagePath, 1)]);
+  const store = h.open();
+  h.state.fault = 'images-lstat';
+  assert.equal(store.delete('i'), true);
+  assert.equal(fs.existsSync(imagePath), true);
+  h.state.fault = null;
+  store.load();
+  assert.equal(fs.existsSync(imagePath), false);
+});
+
+test('a linked history named like a leftover temp file is not swept', (t) => {
+  const h = fixture(t);
+  const real = path.join(h.dir, `history.json.1.${crypto.randomUUID()}.tmp`);
+  fs.writeFileSync(real, JSON.stringify([text('a', 'old', 1)]));
+  fs.symlinkSync(real, h.file);
+  assert.equal(add(h.open(), 'new').saved, true);
+  assert.deepEqual(h.disk().map((i) => i.content), ['new', 'old']);
+});
+
 test('load retries a failed image cleanup, as shutdown does', (t) => {
   const h = fixture(t);
   const imagePath = h.imageFile('a.png');
@@ -764,6 +793,9 @@ test('a history deleted while running is written back from memory', (t) => {
   fs.unlinkSync(h.file);
   assert.equal(add(store, 'new').saved, true);
   assert.deepEqual(h.disk().map((i) => i.content), ['new', 'old']);
+  fs.unlinkSync(h.file);
+  store.load();
+  assert.deepEqual(h.disk().map((i) => i.content), ['new', 'old'], 'also when nothing else changes before quitting');
   h.write('[broken');
   assert.equal(add(store, 'held').saved, false);
   fs.unlinkSync(h.file);
