@@ -38,6 +38,7 @@ that it exists in the installed app.
 | Settings and credentials | `src/main/settings-store.ts`, `src/main/safe-storage.ts`, `src/main/extension-preferences-store.ts` | `settings/`, `utils/extension-preferences.ts` |
 | Quick links and scripts | `src/main/quicklink-store.ts`, `src/main/script-command-runner.ts` | `QuickLinkManager.tsx`, launcher execution hooks |
 | AI chat and cursor prompts | `src/main/ai-provider.ts`, `src/main/ai-chat-store.ts`, streaming IPC | `hooks/useAiChat.ts`, `hooks/useCursorPrompt.ts`, corresponding `views/` |
+| Clipboard history | `src/main/clipboard-history-store.ts` (entries, durability, image lifetime), `src/main/clipboard-manager.ts` (monitoring, pasteboard writes) | `ClipboardManager.tsx` |
 | Crash recovery | `src/main/renderer-recovery.ts` and window wiring | `main.tsx`, `utils/reload-budget.ts` |
 
 Renderer paths in the last column are under `src/renderer/src/`.
