@@ -13,6 +13,8 @@ interface ProcessMemoryAddon {
   getProcessMemory?: (pid: number) => { physFootprintBytes: number; peakPhysFootprintBytes: number } | null;
 }
 
+interface LauncherReply { heap: unknown; views: unknown }
+
 interface Options {
   getLauncherWindow: () => BrowserWindow | null;
   getNativeHelpers: () => ProcessMemoryAddon | null;
@@ -53,22 +55,21 @@ function readMainHeap(): HeapFigures {
 export function startElectronMemoryDiagnostics({ getLauncherWindow, getNativeHelpers }: Options): () => void {
   let views: { pid: number; value: unknown } | null = null;
   let requestId = 0;
-  let pending: { id: number; settle: (value: unknown) => void } | null = null;
+  let pending: { id: number; settle: (reply: LauncherReply | null) => void } | null = null;
 
-  // The old document's view and any heap reply it owes stop being valid as soon
-  // as it is replaced or dies, not when the next preload reports.
-  const forgetDocument = () => {
-    views = null;
-    pending?.settle(null);
-  };
   const watched = new WeakSet<WebContents>();
   const watchDocument = (contents: WebContents) => {
     if (watched.has(contents)) return;
     watched.add(contents);
     contents.on('did-start-navigation', (details) => {
-      if (details.isMainFrame && !details.isSameDocument) forgetDocument();
+      // The document that announced these may be replaced by one that never
+      // loads. If it stays after all, it still answers samples for itself.
+      if (details.isMainFrame && !details.isSameDocument) views = null;
     });
-    contents.on('render-process-gone', forgetDocument);
+    contents.on('render-process-gone', () => {
+      views = null;
+      pending?.settle(null);
+    });
   };
 
   const launcherContents = () => {
@@ -88,13 +89,12 @@ export function startElectronMemoryDiagnostics({ getLauncherWindow, getNativeHel
       // The preload reports on every load, so this runs before any view is recorded.
       watchDocument(event.sender);
       const value = parseMemoryDiagnosticsViews(payload);
-      // The preload reports an empty list on each load, and React on unmount.
-      views = value && value.length > 0 ? { pid: event.sender.getOSProcessId(), value } : null;
+      views = value ? { pid: event.sender.getOSProcessId(), value } : null;
     } catch {}
   };
-  const onHeap = (event: IpcMainEvent, id: unknown, payload: unknown) => {
+  const onHeap = (event: IpcMainEvent, id: unknown, heap: unknown, mounted: unknown) => {
     try {
-      if (pending && id === pending.id && isFromLauncher(event)) pending.settle(payload);
+      if (pending && id === pending.id && isFromLauncher(event)) pending.settle({ heap, views: mounted });
     } catch {}
   };
   ipcMain.on('memory-diagnostics-views', onViews);
@@ -124,14 +124,14 @@ export function startElectronMemoryDiagnostics({ getLauncherWindow, getNativeHel
         views: views && views.pid === pid ? views.value : null,
       };
     },
-    readLauncherHeap: () => new Promise((resolve) => {
+    askLauncher: () => new Promise((resolve) => {
       const contents = launcherContents();
       if (!contents) return resolve(null);
       const id = ++requestId;
-      const settle = (value: unknown) => {
+      const settle = (reply: LauncherReply | null) => {
         clearTimeout(timer);
         pending = null;
-        resolve(value);
+        resolve(reply);
       };
       const timer = setTimeout(() => settle(null), HEAP_REPLY_TIMEOUT_MS);
       timer.unref();

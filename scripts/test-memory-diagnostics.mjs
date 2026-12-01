@@ -40,7 +40,7 @@ function harness(over = {}) {
   const h = {
     files, timers, fail: {}, processes: [proc()],
     launcher: { pid: 10, visible: false, views: ['extension'] },
-    heap: async () => ({ usedHeapBytes: 1 }),
+    heap: async () => ({ usedHeapBytes: 1 }), replyViews: undefined,
     records: () => [PREVIOUS, FILE].flatMap((f) => (files.get(f) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l))),
     async advance(ms) {
       const end = clock + ms;
@@ -67,7 +67,10 @@ function harness(over = {}) {
     readProcesses: () => { if (h.fail.metrics) throw error('metrics'); return h.processes; },
     readLauncher: () => h.launcher,
     readMainHeap: () => ({ usedHeapBytes: 2 }),
-    readLauncherHeap: () => h.heap(),
+    askLauncher: async () => {
+      const heap = await h.heap();
+      return heap && { heap, views: h.replyViews === undefined ? h.launcher.views : h.replyViews };
+    },
     directory: '/d',
     fs: {
       mkdir: async () => { if (h.fail.mkdir) throw error('EACCES'); },
@@ -150,6 +153,19 @@ test('view mounted while hidden', async () => {
     h.launcher = { pid: 10, visible, views };
     await h.advance(m.FIRST_SAMPLE_DELAY_MS);
     assert.equal(h.records()[0].launcher.viewMountedWhileHidden, expected);
+  }
+});
+
+test('the document answer wins over the last announcement, which is the fallback', async () => {
+  for (const [replyViews, heap, expected] of [
+    [['clipboard'], { usedHeapBytes: 1 }, ['clipboard']], [[], { usedHeapBytes: 1 }, null],
+    [['secret'], { usedHeapBytes: 1 }, null], [['clipboard'], null, ['extension']],
+  ]) {
+    const h = harness();
+    h.replyViews = replyViews;
+    h.heap = async () => heap;
+    await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+    assert.deepEqual(h.records()[0].launcher.views, expected);
   }
 });
 
@@ -341,14 +357,14 @@ test('live Electron: production adapter and preload', { skip: skipLive && 'Elect
   let out = '';
   child.stdout.on('data', (data) => { out += data; });
   child.stderr.on('data', (data) => { out += data; });
-  const killer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+  const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
   await new Promise((resolve) => child.on('close', resolve));
   clearTimeout(killer);
   const line = out.split('\n').find((l) => l.startsWith('RESULT '));
   assert.ok(line, out);
   const result = JSON.parse(line.slice(7));
   assert.equal(result.ok, true, out);
-  const { record } = result;
+  const record = result.records.loaded;
   assert.equal(result.mode, 0o600);
   assert.equal(result.listening, 1);
   assert.equal(result.listeningAfterStop, 0);
@@ -361,8 +377,21 @@ test('live Electron: production adapter and preload', { skip: skipLive && 'Elect
     if (process.platform === 'linux') assert.equal(entry.residentBytes, null);
     else assert.ok(entry.residentBytes > MiB);
   }
-  // A same-process reload whose new document has not run its preload yet.
-  assert.deepEqual(result.afterReload, { views: null, viewMountedWhileHidden: null });
+  const seen = Object.fromEntries(Object.entries(result.records).map(([step, r]) =>
+    [step, [r.launcher.views, r.launcher.viewMountedWhileHidden, r.launcherHeap !== null]]));
+  assert.deepEqual(seen, {
+    loaded: [['extension'], true, true],
+    // Navigations that do not replace the document leave it answering.
+    hungNavigation: [['extension'], true, true],
+    noContent: [['extension'], true, true],
+    reloaded: [['clipboard'], true, true],
+    wedged: [['clipboard'], true, false],
+    // Nobody can answer and the announcing document may be on its way out.
+    wedgedNavigation: [null, null, false],
+    crashed: [null, null, false],
+  });
+  // The crash settled the outstanding request instead of waiting for its timeout.
+  assert.ok(result.crashSettledMs < 1500, `${result.crashSettledMs}`);
   for (const heap of [record.mainHeap, record.launcherHeap]) {
     assert.ok(heap.usedHeapBytes > 0, JSON.stringify(heap));
     for (const field of ['totalHeapBytes', 'externalBytes', 'nativeContexts', 'detachedContexts']) {

@@ -28,6 +28,9 @@ function exposeToRenderer(name: string, value: any): void {
   }
 }
 
+// What this document last reported, to answer main's memory samples with.
+let mountedViews: string[] = [];
+
 const electronAPI = {
   // ─── System Info ────────────────────────────────────────────────
   homeDir: _homeDir,
@@ -38,6 +41,7 @@ const electronAPI = {
   rendererReady: (): void => { ipcRenderer.send('renderer-ready'); },
   /** Kinds of view currently mounted, for the local memory record. */
   reportMemoryDiagnosticsViews: (views: string[]): void => {
+    mountedViews = views;
     ipcRenderer.send('memory-diagnostics-views', views);
   },
 
@@ -1054,6 +1058,6 @@ if (!_contextIsolated) {
       figures.blinkAllocatedBytes = blink.allocated * 1024;
       figures.blinkTotalBytes = blink.total * 1024;
     } catch {}
-    ipcRenderer.send('memory-diagnostics-heap', id, figures);
+    ipcRenderer.send('memory-diagnostics-heap', id, figures, mountedViews);
   });
 }

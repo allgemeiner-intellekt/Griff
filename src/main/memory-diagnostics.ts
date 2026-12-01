@@ -43,7 +43,7 @@ export interface ProcessMemory {
 export interface LauncherState {
   pid: number | null;
   visible: boolean | null;
-  /** null when unknown, e.g. while the renderer loads or after it died. */
+  /** Last views the renderer announced, used when it does not answer a sample. */
   views: unknown;
 }
 
@@ -58,7 +58,7 @@ export interface MemoryDiagnosticsDeps {
   readLauncher: () => LauncherState;
   readMainHeap: () => unknown;
   /** Must settle by itself even when the renderer never answers. */
-  readLauncherHeap: () => Promise<unknown>;
+  askLauncher: () => Promise<{ heap: unknown; views: unknown } | null>;
   directory: string;
   fs: {
     mkdir: (path: string, options: { recursive: true }) => Promise<unknown>;
@@ -162,10 +162,14 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
     const timestamp = new Date(deps.now()).toISOString();
     const launcher = attempt(() => deps.readLauncher(), { pid: null, visible: null, views: null });
     const mainHeap = parseHeapFigures(attempt(() => deps.readMainHeap(), null));
-    const launcherHeap = parseHeapFigures(await deps.readLauncherHeap().catch(() => null));
+    const reply = await deps.askLauncher().catch(() => null);
+    const launcherHeap = parseHeapFigures(reply?.heap);
     if (disposed) return;
 
-    const views = parseMemoryDiagnosticsViews(launcher.views);
+    // The document itself knows best what it has mounted. An empty list means
+    // nothing has mounted yet, which is unknown rather than the root view.
+    const reported = parseMemoryDiagnosticsViews(reply ? reply.views : launcher.views);
+    const views = reported && reported.length > 0 ? reported : null;
     const visible = typeof launcher.visible === 'boolean' ? launcher.visible : null;
     await append(`${JSON.stringify({
       v: 1,
