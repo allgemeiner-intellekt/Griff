@@ -39,8 +39,9 @@ heap, external memory (MiB; `null` when unavailable).
 
 A launcher that hangs cannot say what it has open; its process memory is still
 recorded. Look at the last earlier sample with `launcher.views` set and the same
-launcher `pid` and `createdAt`; it stays until rotation drops it, so copy both
-files before they age out.
+launcher `pid` and `createdAt`. While the hang lasts, each new file starts with a
+copy of it, so it can appear twice. After a restart it ages out like any record:
+copy both files.
 
 Only Electron's own processes are listed. Native helpers and processes started by
 extensions are not. Process names are not recorded.

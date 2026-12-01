@@ -196,6 +196,44 @@ test('the last sample with a view stays in the log when the launcher hangs', asy
   assert.deepEqual(h.records().map((r) => [r.launcher.views, r.launcher.missing]), [[['extension'], null], [null, 'no-answer']]);
 });
 
+test('it also survives rotations, a failed first write after one, and stays within the cap', async () => {
+  const h = harness();
+  h.processes = Array.from({ length: m.MAX_PROCESSES }, (_, pid) => proc({ pid }));
+  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+  const [line] = h.files.get(FILE).split('\n');
+  h.heap = async () => null;
+  let rotations = 0;
+  for (let i = 0; rotations < 4; i++) {
+    assert.ok(i < 3000, 'the test must actually rotate');
+    const before = h.files.get(PREVIOUS);
+    await h.advance(m.SAMPLE_INTERVAL_MS);
+    if (h.files.get(PREVIOUS) !== before) rotations++;
+    assert.ok([...h.files.values()].some((text) => text.split('\n').includes(line)), `lost at sample ${i}`);
+    assert.ok([...h.files.values()].reduce((sum, text) => sum + text.length, 0) <= m.MAX_TOTAL_BYTES);
+  }
+  // Rotated, but the new file could not be started: the next write carries it.
+  h.files.set(PREVIOUS, h.files.get(FILE));
+  h.files.delete(FILE);
+  await h.advance(m.SAMPLE_INTERVAL_MS);
+  assert.equal(h.files.get(FILE).split('\n')[0], line);
+});
+
+test('a second instance rotating the new file away does not lose it', async () => {
+  const h = harness();
+  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+  const [line] = h.files.get(FILE).split('\n');
+  h.heap = async () => null;
+  for (let i = 0; i < 2; i++) {
+    h.files.set(FILE, 'x'.repeat(m.ROTATE_AT_BYTES));
+    await h.advance(m.SAMPLE_INTERVAL_MS);
+    h.files.set(PREVIOUS, h.files.get(FILE));
+    h.files.delete(FILE);
+    assert.ok(h.files.get(PREVIOUS).split('\n').includes(line));
+    await h.advance(m.SAMPLE_INTERVAL_MS);
+    assert.ok(h.files.get(FILE).split('\n').includes(line));
+  }
+});
+
 test('the preload bounds hold every allowlisted view', () => {
   assert.ok(MEMORY_DIAGNOSTICS_VIEWS.length <= 22);
   assert.ok(MEMORY_DIAGNOSTICS_VIEWS.every((view) => view.length <= 32));
@@ -440,7 +478,7 @@ test('live Electron: production adapter and preload', { skip: skipLive && 'Elect
   assert.equal(result.mode, 0o600);
   assert.equal(result.listening, 1);
   assert.equal(result.listeningAfterStop, 0);
-  assert.deepEqual(record.launcher, { visible: false, views: ['extension'], viewMountedWhileHidden: true });
+  assert.deepEqual(record.launcher, { visible: false, views: ['extension'], viewMountedWhileHidden: true, missing: null });
   const launcher = record.processes.find((p) => p.launcher);
   assert.equal(launcher.type, 'Tab');
   const browser = record.processes.find((p) => p.type === 'Browser');
