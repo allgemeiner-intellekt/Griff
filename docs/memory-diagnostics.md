@@ -2,9 +2,14 @@
 
 The main process appends memory samples to
 `~/Library/Application Support/SuperCmd/diagnostics/memory.jsonl`, with one older
-file, `memory.1.jsonl`. (The folder is Electron's `userData`.) The two together
-stay within 4 MiB, roughly one to four weeks of samples depending on how many
-processes are running. The record never leaves the machine and holds only numbers
+file, `memory.1.jsonl`. (The folder is Electron's `userData`.) The log is a
+bounded rolling window: the two together stay within 4 MiB, and rotation drops the
+oldest samples whatever they hold. A record is about 0.7 KB plus 0.17 KB per
+process, so 1.7 KB with six. At one per 10 minutes a file takes about 8 days to
+fill; the window is then 8 to 17 days. Growth samples at their limit (one per 5
+minutes) halve it, and several running instances share it.
+
+The record never leaves the machine and holds only numbers
 and allowlisted identifiers (`src/shared/memory-diagnostics-views.ts`).
 
 A sample is taken 30 s after launch, then every 10 minutes. Main checks growth
@@ -39,9 +44,8 @@ heap, external memory (MiB; `null` when unavailable).
 
 A launcher that hangs cannot say what it has open; its process memory is still
 recorded. Look at the last earlier sample with `launcher.views` set and the same
-launcher `pid` and `createdAt`. While the hang lasts, each new file starts with a
-copy of it, so it can appear twice. After a restart it ages out like any record:
-copy both files.
+launcher `pid` and `createdAt`. It may already have been rotated
+out, so copy both files early.
 
 Only Electron's own processes are listed. Native helpers and processes started by
 extensions are not. Process names are not recorded.

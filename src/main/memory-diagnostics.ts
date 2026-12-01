@@ -106,8 +106,6 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
   let cancelTimer: () => void = () => {};
   let lastSampleAt: number | null = null;
   let lastGrowthAt: number | null = null;
-  // The last written record with a view. A long hang would otherwise rotate it out.
-  let lastViewLine = '';
   // A previous run or a failed append may have left a partial last line.
   let needsSeparator = true;
   // Growth is measured per process and metric since its last sample, or since first seen.
@@ -182,7 +180,7 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
       if (views?.length === 0) views = null;
     }
     const visible = typeof launcher.visible === 'boolean' ? launcher.visible : null;
-    const line = `${JSON.stringify({
+    await append(`${JSON.stringify({
       v: 1,
       at: timestamp,
       reason,
@@ -201,17 +199,14 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
       })),
       mainHeap,
       launcherHeap,
-    })}\n`;
-    await append(line, views ? '' : lastViewLine);
-    if (views) lastViewLine = line;
+    })}\n`);
     // Only a written sample counts. After a failure the next check, a minute
     // later, tries again against the same baseline.
     lastSampleAt = at;
     trackGrowth(processes, true);
   }
 
-  /** `carried` is written first when the line starts a new file. */
-  async function append(line: string, carried: string): Promise<void> {
+  async function append(line: string): Promise<void> {
     await deps.fs.mkdir(deps.directory, { recursive: true });
     let size = 0;
     try {
@@ -219,12 +214,13 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
     } catch (error) {
       if (!isMissing(error)) throw error;
     }
+    const prefix = needsSeparator && size > 0 ? '\n' : '';
+    const data = prefix + line;
     if (disposed) return;
-    let data = needsSeparator && size > 0 ? `\n${line}` : line;
-    const rotate = size > 0 && size + Buffer.byteLength(data) > ROTATE_AT_BYTES;
-    // If this fails the sample is dropped rather than exceeding the cap.
-    if (rotate) await deps.fs.rename(file, previousFile);
-    if (rotate || size === 0) data = carried + line;
+    if (size > 0 && size + Buffer.byteLength(data) > ROTATE_AT_BYTES) {
+      // If this fails the sample is dropped rather than exceeding the cap.
+      await deps.fs.rename(file, previousFile);
+    }
     if (disposed) return;
     needsSeparator = true;
     await deps.fs.appendFile(file, data, { mode: 0o600 });
