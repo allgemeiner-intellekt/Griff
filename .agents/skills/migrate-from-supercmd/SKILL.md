@@ -26,12 +26,17 @@ OLD_APP="/Applications/SuperCmd.app"
 NEW_APP="/Applications/Griff.app"
 OLD_DIR="$HOME/Library/Application Support/SuperCmd"
 NEW_DIR="$HOME/Library/Application Support/Griff"
-OLD_KEY_SERVICE="SuperCmd Safe Storage"   # account "SuperCmd"
-NEW_KEY_SERVICE="Griff Safe Storage"      # account "Griff"
+OLD_KEY_SERVICE="SuperCmd Safe Storage"
+OLD_KEY_ACCOUNT="SuperCmd Key"
+NEW_KEY_SERVICE="Griff Safe Storage"
+NEW_KEY_ACCOUNT="Griff"
 ```
 
-Electron names its safe-storage Keychain item `<app name> Safe Storage` with
-account `<app name>`; Griff sets its app name to `Griff` at startup.
+The owner's existing SuperCmd item uses account `SuperCmd Key`. Seed the Griff
+item with account `Griff`, the account configured by
+[Electron 41.2.1](https://github.com/electron/electron/blob/v41.2.1/shell/browser/electron_browser_main_parts.cc#L558-L562)
+for an app named Griff. The packaged app on the owner's Mac showed the same
+secret under account `Griff Key` after first launch.
 
 ## 1. Preflight
 
@@ -44,10 +49,10 @@ Each check must pass before continuing; report and stop on any failure.
 - `NEW_DIR` and `NEW_DIR.migrating` do not exist, and
   `security find-generic-password -s "$NEW_KEY_SERVICE"` finds nothing. If any
   of them exists, see [Leftover Griff state](#leftover-griff-state).
-- `security find-generic-password -s "$OLD_KEY_SERVICE"` prints an item whose
-  `"acct"` is `"SuperCmd"` and `"svce"` is `"SuperCmd Safe Storage"`. Record
-  the full attribute list in the report. If the attributes differ, stop: the
-  naming convention above does not hold on this Mac.
+- `security find-generic-password -s "$OLD_KEY_SERVICE" -a "$OLD_KEY_ACCOUNT"`
+  prints the expected item. Record its attributes without reading its password
+  to the terminal. If the expected item is missing, stop and establish which
+  item decrypts the old vault before choosing a different account.
 - `OLD_DIR` exists and contains `settings.json` or `settings-location.json`.
   The latter means the owner moved settings to another folder (for example
   iCloud Drive); its `path` names the folder, which must contain
@@ -104,11 +109,13 @@ never reaches output; it is briefly visible in `security`'s arguments, which
 only the owner's own processes can see.
 
 ```sh
-KEY="$(security find-generic-password -s "$OLD_KEY_SERVICE" -a "SuperCmd" -w)" \
-  && [ -n "$KEY" ] \
-  && security add-generic-password -s "$NEW_KEY_SERVICE" -a "Griff" -T "$NEW_APP" -w "$KEY" \
-  && [ "$(security find-generic-password -s "$NEW_KEY_SERVICE" -a "Griff" -w)" = "$KEY" ] \
-  && echo "keychain copy verified"; unset KEY
+(
+  KEY="$(security find-generic-password -s "$OLD_KEY_SERVICE" -a "$OLD_KEY_ACCOUNT" -w)" \
+    && [ -n "$KEY" ] \
+    && security add-generic-password -s "$NEW_KEY_SERVICE" -a "$NEW_KEY_ACCOUNT" -T "$NEW_APP" -w "$KEY" \
+    && [ "$(security find-generic-password -s "$NEW_KEY_SERVICE" -a "$NEW_KEY_ACCOUNT" -w)" = "$KEY" ] \
+    && echo "keychain copy verified"
+)
 ```
 
 macOS asks twice whether `security` may read an item: once for the SuperCmd
@@ -119,7 +126,7 @@ access list.
 Done when it prints `keychain copy verified`. If the old secret could not be
 read (prompt denied), nothing was created; retry after the owner allows access.
 If a Griff item was created but does not verify, delete it
-(`security delete-generic-password -s "$NEW_KEY_SERVICE" -a "Griff"`) and retry.
+(`security delete-generic-password -s "$NEW_KEY_SERVICE" -a "$NEW_KEY_ACCOUNT"`) and retry.
 
 ## 6. Rewrite absolute paths
 
@@ -149,8 +156,11 @@ pointing at SuperCmd's copy and disappear once it is deleted.
    **System Settings → Privacy & Security** (Accessibility, Input Monitoring,
    Screen Recording, Automation, Calendars, Camera, Files and Folders), and
    have them enable Griff in the same places. Restart Griff afterwards.
-3. `security dump-keychain | grep -c '"Griff Safe Storage"'` prints `1`: Griff
-   used the copied key instead of creating its own.
+3. `security dump-keychain | grep -c '"svce"<blob>="Griff Safe Storage"$'`
+   prints `1`. Record the account shown by `security find-generic-password -s
+   "$NEW_KEY_SERVICE"`; expect `Griff` or `Griff Key`. Confirm that Griff
+   decrypts the vault in the AI acceptance check below. A matching service
+   name alone does not verify the copied password.
 4. Run the acceptance checklist below.
 5. Login item: if SuperCmd started at login, Griff now appears in **Login
    Items** (it applies the copied setting on launch). Otherwise ask the owner
@@ -201,7 +211,10 @@ Griff was launched before the copy, or an earlier attempt stopped partway.
 2. Set aside whichever exists:
    - `NEW_DIR`: `mv "$NEW_DIR" "$NEW_DIR.unused-$(date +%Y%m%d%H%M%S)"`
    - `NEW_DIR.migrating`: `rm -rf "$NEW_DIR.migrating"` (an incomplete copy)
-   - the Keychain item: `security delete-generic-password -s "$NEW_KEY_SERVICE" -a "Griff"`
+   - the Keychain item: read its actual account with
+     `security find-generic-password -s "$NEW_KEY_SERVICE"`. With the owner's
+     approval, delete the confirmed leftover using that exact service and
+     account. The account may be `Griff` or `Griff Key`.
 3. Return to preflight.
 
 ## Cleanup
