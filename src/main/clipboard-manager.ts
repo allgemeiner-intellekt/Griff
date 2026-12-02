@@ -726,6 +726,8 @@ export function moveClipboardPinnedItem(id: string, direction: 'up' | 'down'): b
 export function copyItemToClipboard(id: string): boolean {
   const item = getClipboardHistoryStore().getById(id);
   if (!item) return false;
+  // An entry can outlive its image when the app stopped while removing it.
+  if (item.type === 'image' && !fs.existsSync(item.content)) return false;
 
   try {
     // Temporarily disable monitoring to avoid re-adding this item

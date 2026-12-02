@@ -24,8 +24,12 @@
  *   (A change between that check and the rename is not detected.)
  * - history.json must be a regular file, and the directories holding it and the
  *   images real directories. Anything else is neither written to nor deleted from.
- * - An image file is deleted only after a durable history stopped referencing
- *   it, and only if it is directly inside the images directory.
+ * - Images are deleted only if directly inside the images directory. Delete,
+ *   clear and prune remove an image before saving the history without it (the
+ *   owner's decision): a crash in between can leave an entry without its image,
+ *   never the image of a removed entry. Eviction removes it only after a durable
+ *   save. An image no history file ever referred to goes with its entry in any
+ *   state; others only while the history is `ready`.
  *   Eviction leaves a file that could not be examined when its entry was dropped.
  *   Nothing is deleted while a remaining entry's file there is not a regular one.
  */
@@ -244,6 +248,8 @@ export function createClipboardHistoryStore(options: {
   let needsFlush = false;
   // Directories whose entry in their parent is known to be flushed.
   const settled = new Set<string>();
+  // Names of images some history file referred to in this session.
+  const persistedImages = new Set<string>();
   // Images of removed entries, waiting for a durable history without them. The
   // identity keeps a file that later takes the same path from being deleted.
   const pendingImageDeletes: DroppedImages = new Map();
@@ -369,6 +375,7 @@ export function createClipboardHistoryStore(options: {
     state = 'ready';
     reason = undefined;
     diskIdentity = result.identity;
+    for (const image of result.images) persistedImages.add(imageKey(image));
     const loaded = withPinnedOrder(result.items);
     stored = new Set(loaded);
     removeLeftovers();
@@ -505,6 +512,7 @@ export function createClipboardHistoryStore(options: {
       return 'failed';
     }
     diskIdentity = hash(contents);
+    for (const image of imagePaths(next)) persistedImages.add(imageKey(image));
     items = next;
     for (const [image, identity] of dropped) pendingImageDeletes.set(image, identity);
     needsFlush = true;
@@ -622,14 +630,34 @@ export function createClipboardHistoryStore(options: {
     return saved && (capturedId === undefined || next.some((item) => item.id === capturedId));
   }
 
-  /** Whether the edit was applied. A failed write leaves everything as it was. */
-  function commitEdit(next: ClipboardItem[]): boolean {
+  /**
+   * Whether the edit was applied. A failed write leaves the entries as they were;
+   * with `removeImagesFirst`, the images it drops are already gone by then.
+   */
+  function commitEdit(next: ClipboardItem[], removeImagesFirst = false): boolean {
     if (state !== 'ready') return false;
     const { dropped, complete } = dropImages(next, items);
-    const outcome = complete ? save(next, dropped) : 'failed';
-    if (!complete && changedOnDisk()) enterConflict();
+    let outcome: 'durable' | 'written' | 'failed' = 'failed';
+    if (changedOnDisk()) {
+      enterConflict();
+    } else if (!complete) {
+      // An image that cannot be examined could not be deleted with its entry.
+    } else if (removeImagesFirst) {
+      removeImagesNow(dropped, next);
+      outcome = save(next);
+    } else {
+      outcome = save(next, dropped);
+    }
     emitChange();
     return outcome !== 'failed';
+  }
+
+  /** Delete the dropped images `remaining` does not refer to; a failure is retried later. */
+  function removeImagesNow(dropped: DroppedImages, remaining: readonly ClipboardItem[]): void {
+    const kept = new Set(imagePaths(remaining).map(imageKey));
+    for (const [image, identity] of dropped) {
+      if (!kept.has(imageKey(image)) && !removeImageFile(image, identity)) pendingImageDeletes.set(image, identity);
+    }
   }
 
   /** Now, but always newer than every entry. Null when no valid timestamp is left. */
@@ -747,12 +775,13 @@ export function createClipboardHistoryStore(options: {
       const item = find(id);
       if (!item) return false;
       const next = items.filter((other) => other !== item);
-      if (state === 'ready' && commitEdit(next)) return true;
+      if (state === 'ready' && commitEdit(next, true)) return true;
       if (state === 'ready' || [...stored].some((other) => other.id === id)) return false;
       const { dropped, complete } = dropImages(next, items);
       if (!complete) return false;
-      for (const [image, identity] of dropped) pendingImageDeletes.set(image, identity);
       items = next;
+      // An image no history file ever referred to cannot be needed by one.
+      removeImagesNow(new Map([...dropped].filter(([image]) => !persistedImages.has(imageKey(image)))), next);
       emitChange();
       return true;
     },
@@ -788,12 +817,12 @@ export function createClipboardHistoryStore(options: {
       ensureWritable();
       const kept = items.filter((item) => item.pinned || item.timestamp >= cutoff);
       const removed = items.length - kept.length;
-      return removed > 0 && commitEdit(kept) ? removed : 0;
+      return removed > 0 && commitEdit(kept, true) ? removed : 0;
     },
 
     clear() {
       ensureWritable();
-      return commitEdit([]);
+      return commitEdit([], true);
     },
 
   };
