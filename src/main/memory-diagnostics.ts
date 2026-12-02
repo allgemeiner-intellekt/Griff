@@ -85,9 +85,21 @@ function attempt<T>(read: () => T, fallback: T): T {
   try { return read(); } catch { return fallback; }
 }
 
+/**
+ * Whether the hidden launcher window still has a view mounted, the root list
+ * included. Views in their own window (`detached-*`) do not count: they can be
+ * shown while the launcher is hidden.
+ */
 function viewMountedWhileHidden(visible: boolean | null, views: MemoryDiagnosticsView[] | null): boolean | null {
   if (visible === null || views === null) return null;
-  return !visible && views.some((view) => view !== 'root' && !view.startsWith('detached-'));
+  return !visible && views.some((view) => !view.startsWith('detached-'));
+}
+
+/** Caps the list, keeping main and the launcher wherever they appear in it. */
+function capProcesses(processes: ProcessMemory[], launcherPid: number | null): ProcessMemory[] {
+  const kept = (entry: ProcessMemory) => entry.type === 'Browser' || entry.pid === launcherPid;
+  let others = MAX_PROCESSES - processes.filter(kept).length;
+  return processes.filter((entry) => kept(entry) || others-- > 0).slice(0, MAX_PROCESSES);
 }
 
 function isMissing(error: unknown): boolean {
@@ -143,24 +155,24 @@ export function startMemoryDiagnostics(deps: MemoryDiagnosticsDeps): () => void 
     }, ms);
   }
 
+  const readLauncher = () => attempt(() => deps.readLauncher(), { pid: null, visible: null });
+
   async function check(): Promise<void> {
     if (disposed) return;
     const at = deps.monotonicMs();
-    const processes = deps.readProcesses().slice(0, MAX_PROCESSES);
+    const launcherPid = readLauncher().pid;
+    const processes = capProcesses(deps.readProcesses(), launcherPid);
     const grew = trackGrowth(processes, false);
-    if (lastSampleAt === null) await sample('launch', at, processes);
-    else if (at - lastSampleAt >= SAMPLE_INTERVAL_MS) await sample('interval', at, processes);
+    if (lastSampleAt === null) await sample('launch', at, processes, launcherPid);
+    else if (at - lastSampleAt >= SAMPLE_INTERVAL_MS) await sample('interval', at, processes, launcherPid);
     else if (grew && (lastGrowthAt === null || at - lastGrowthAt >= GROWTH_MIN_GAP_MS)) {
-      await sample('growth', at, processes);
+      await sample('growth', at, processes, launcherPid);
       lastGrowthAt = at;
     }
   }
 
-  async function sample(reason: 'launch' | 'interval' | 'growth', at: number, processes: ProcessMemory[]): Promise<void> {
+  async function sample(reason: 'launch' | 'interval' | 'growth', at: number, processes: ProcessMemory[], launcherPid: number | null): Promise<void> {
     const timestamp = new Date(deps.now()).toISOString();
-    const readLauncher = () => attempt(() => deps.readLauncher(), { pid: null, visible: null });
-    // The process list was read just now, so identify the launcher before waiting.
-    const launcherPid = readLauncher().pid;
     const mainHeap = parseHeapFigures(attempt(() => deps.readMainHeap(), null));
     const answer = launcherPid === null ? null : await deps.askLauncher().catch(() => null);
     if (disposed) return;

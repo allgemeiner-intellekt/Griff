@@ -147,8 +147,8 @@ test('an unknown view is recorded as unknown, never verbatim', async () => {
 
 test('view mounted while hidden', async () => {
   for (const [visible, views, expected] of [
-    [false, ['root'], false], [false, ['clipboard'], true], [true, ['clipboard'], false],
-    [false, ['root', 'detached-window-manager'], false], [false, null, null],
+    [false, ['root'], true], [true, ['root'], false], [false, ['clipboard'], true], [true, ['clipboard'], false],
+    [false, ['root', 'detached-window-manager'], true], [false, ['detached-window-manager'], false], [false, null, null],
   ]) {
     const h = harness();
     h.launcher = { pid: 10, visible };
@@ -294,6 +294,21 @@ test('a new process, or a pid reused by one, is not growth; neither is a first o
   h.processes = [proc({ createdAt: 2, physFootprintBytes: 10 * MiB }), proc({ pid: 99, physFootprintBytes: null, residentBytes: 1 })];
   await h.advance(m.CHECK_INTERVAL_MS);
   assert.equal(h.records().length, 1);
+});
+
+test('the cap keeps main and the launcher wherever they are listed', async () => {
+  const h = harness();
+  const others = Array.from({ length: 40 }, (_, i) => proc({ pid: 100 + i, type: 'Utility' }));
+  h.launcher = { pid: 500, visible: false };
+  h.processes = [...others, proc({ pid: 1, type: 'Browser' }), proc({ pid: 500 })];
+  await h.advance(m.FIRST_SAMPLE_DELAY_MS);
+  const [record] = h.records();
+  assert.equal(record.processes.length, m.MAX_PROCESSES);
+  assert.ok(record.processes.some((p) => p.type === 'Browser'));
+  assert.equal(record.processes.find((p) => p.launcher)?.physFootprintBytes, 100 * MiB);
+  h.processes = [...others, proc({ pid: 1, type: 'Browser' }), proc({ pid: 500, physFootprintBytes: 100 * MiB + m.GROWTH_THRESHOLD_BYTES })];
+  await h.advance(m.CHECK_INTERVAL_MS);
+  assert.deepEqual(h.records().map((r) => r.reason), ['launch', 'growth']);
 });
 
 test('rotation stays within the fixed cap and keeps the newest records', async () => {

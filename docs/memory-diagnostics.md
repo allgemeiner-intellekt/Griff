@@ -38,7 +38,7 @@ heap, external memory (MiB; `null` when unavailable).
 | `mainHeap`, `launcherHeap` | V8 figures for that isolate in bytes; `blink*` covers Blink's own heap. Other isolates (workers) are not included |
 | `launcher.views` | Mounted views, from the launcher document's own answer. Extensions hosted in the background are not views and are not listed |
 | `launcher.missing` | Why the view or `launcherHeap` is `null`: `no-launcher` (no live renderer), `no-answer` (within 2 s), `process-changed` (died or replaced meanwhile), `invalid-answer`, `not-mounted` (loading, or the app unmounted) |
-| `launcher.viewMountedWhileHidden` | A view other than the root list is still mounted in the hidden launcher. Views in their own window (`detached-*`) do not count |
+| `launcher.viewMountedWhileHidden` | The hidden launcher still has a view mounted, the root list included. Views in their own window (`detached-*`) do not count |
 | `pid` with `createdAt` | Identifies one process lifetime; a change means it was restarted |
 | `samplingForSec` | Elapsed time since sampling started, on the same clock as the cadence |
 
@@ -47,5 +47,6 @@ recorded. Look at the last earlier sample with `launcher.views` set and the same
 launcher `pid` and `createdAt`. It may already have been rotated
 out, so copy both files early.
 
-Only Electron's own processes are listed. Native helpers and processes started by
+Only Electron's own processes are listed, at most 32; main and the launcher are
+always among them. Native helpers and processes started by
 extensions are not. Process names are not recorded.
