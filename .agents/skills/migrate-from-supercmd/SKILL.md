@@ -50,19 +50,24 @@ Each check must pass before continuing; report and stop on any failure.
   the full attribute list in the report. If the attributes differ, stop: the
   naming convention above does not hold on this Mac.
 - `OLD_DIR` exists and contains `settings.json`.
+- If `OLD_DIR/settings-location.json` exists, settings live in the folder it
+  names (for example iCloud Drive). The copy keeps that pointer, so Griff and
+  SuperCmd will share that one `settings.json`. Tell the owner and record the
+  path in the report.
 
 ## 2. Quit SuperCmd
 
 1. Ask the owner to switch SuperCmd off in **System Settings → General → Login
    Items**, so it does not start next to Griff after a reboot.
 2. `osascript -e 'quit app "SuperCmd"'`.
-3. Done when `pgrep -fl 'SuperCmd.app'` prints nothing (helpers included).
+3. Done when `pgrep -fl '[S]uperCmd\.app/'` prints nothing (helpers included;
+   the bracket keeps the pattern from matching the shell that runs it).
 
 ## 3. Install Griff without launching it
 
 Mount the DMG, copy `Griff.app` to `/Applications`, unmount. Launching now would
 create an empty data directory and a fresh Keychain key, so leave it closed
-until step 6.
+until step 7.
 
 ## 4. Copy the data directory
 
@@ -83,15 +88,21 @@ done
 ## 5. Copy the Keychain key
 
 Create the Griff item with the same secret. The owner approves the Keychain
-access prompt for `security`.
+access prompts for `security`. Run it as one shell invocation so the secret
+stays in a variable and never reaches output:
 
 ```sh
-security add-generic-password -s "$NEW_KEY_SERVICE" -a "Griff" \
-  -w "$(security find-generic-password -s "$OLD_KEY_SERVICE" -a "SuperCmd" -w)"
+KEY="$(security find-generic-password -s "$OLD_KEY_SERVICE" -a "SuperCmd" -w)" \
+  && [ -n "$KEY" ] \
+  && security add-generic-password -s "$NEW_KEY_SERVICE" -a "Griff" -w "$KEY" \
+  && [ "$(security find-generic-password -s "$NEW_KEY_SERVICE" -a "Griff" -w)" = "$KEY" ] \
+  && echo "keychain copy verified"; unset KEY
 ```
 
-Done when `security find-generic-password -s "$NEW_KEY_SERVICE"` shows
-`"acct"` `"Griff"`. Keep the secret out of the report and logs.
+Done when it prints `keychain copy verified`. If the old secret could not be
+read (prompt denied), nothing was created; retry after the owner allows access.
+If a Griff item was created but does not verify, delete it
+(`security delete-generic-password -s "$NEW_KEY_SERVICE" -a "Griff"`) and retry.
 
 ## 6. Rewrite absolute paths
 
