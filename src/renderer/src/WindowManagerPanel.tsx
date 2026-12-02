@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { onThemeChange } from './utils/theme';
 import type { AppSettings } from '../types/electron';
 import { formatShortcutLabel } from './utils/command-helpers';
+import { APP_NAME } from '../../shared/app-identity';
 
 type BoundsRect = {
   position: { x: number; y: number };
@@ -544,17 +545,19 @@ function applyFineTunePreset(presetId: PresetId, target: ManagedWindow, area: Sc
   return next;
 }
 
-function isSuperCmdWindow(win: ManagedWindow | null | undefined): boolean {
-  const appName = normalizeText(win?.application?.name).toLowerCase();
-  const appPath = normalizeText((win as any)?.application?.path).toLowerCase();
-  const title = normalizeText(win?.title).toLowerCase();
-  return appName.includes('supercmd') || appPath.includes('supercmd') || title.includes('supercmd');
+function isOwnAppWindow(win: ManagedWindow | null | undefined): boolean {
+  const appName = normalizeText(win?.application?.name);
+  const appPath = normalizeText((win as any)?.application?.path);
+  const title = normalizeText(win?.title);
+  if (appName === APP_NAME || appPath.includes(`/${APP_NAME}.app`)) return true;
+  if (appName || appPath) return false;
+  return title === APP_NAME || title.startsWith(`${APP_NAME} `);
 }
 
 function isManageableWindow(win: ManagedWindow | null | undefined): win is ManagedWindow {
   if (!win) return false;
   if (!normalizeText(win.id)) return false;
-  if (isSuperCmdWindow(win)) return false;
+  if (isOwnAppWindow(win)) return false;
   const width = Number(win.bounds?.size?.width || 0);
   const height = Number(win.bounds?.size?.height || 0);
   if (!Number.isFinite(width) || !Number.isFinite(height)) return false;

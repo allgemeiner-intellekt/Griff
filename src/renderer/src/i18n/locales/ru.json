@@ -74,7 +74,7 @@
     "auto": "Авто"
   },
   "settings": {
-    "title": "Настройки SuperCmd",
+    "title": "Настройки Griff",
     "tabs": {
       "general": "Общие",
       "ai": "AI",
@@ -86,13 +86,13 @@
       "loading": "Загрузка общих настроек...",
       "launcherShortcut": {
         "title": "Launcher Shortcut",
-        "description": "Set the global shortcut to open and close SuperCmd.",
+        "description": "Set the global shortcut to open and close Griff.",
         "updated": "Shortcut updated",
         "failed": "Failed. Shortcut may be used by another app."
       },
       "startAtLogin": {
         "title": "Start at Login",
-        "description": "Automatically launch SuperCmd when you log in.",
+        "description": "Automatically launch Griff when you log in.",
         "enabled": "Enabled",
         "disabled": "Disabled"
       },
@@ -177,7 +177,7 @@
       "about": {
         "title": "About",
         "description": "Version information.",
-        "version": "SuperCmd v{version}"
+        "version": "Griff v{version}"
       },
       "autoQuit": {
         "title": "Автозавершение",
@@ -264,7 +264,7 @@
       },
       "hotkeyUpdated": "Hotkey updated.",
       "hotkeyRemoved": "Hotkey removed.",
-      "hotkeyDuplicate": "Hotkey already used by another SuperCmd command.",
+      "hotkeyDuplicate": "Hotkey already used by another Griff command.",
       "hotkeyUnavailable": "Hotkey unavailable. It may be used by macOS or another app."
     },
     "extensions": {
@@ -272,8 +272,8 @@
       "loading": "Loading extension settings...",
       "builtIn": {
         "superCmd": {
-          "title": "SuperCmd",
-          "description": "Built-in SuperCmd commands"
+          "title": "Griff",
+          "description": "Built-in Griff commands"
         },
         "scriptCommands": {
           "title": "Script Commands",
@@ -349,7 +349,7 @@
       "noPreferences": "No preferences",
       "clipboardBlacklist": {
         "title": "Ignored Applications",
-        "description": "Clipboard content copied while one of these apps is frontmost will not be saved to SuperCmd's clipboard history.",
+        "description": "Clipboard content copied while one of these apps is frontmost will not be saved to Griff's clipboard history.",
         "add": "Add Application",
         "remove": "Remove",
         "empty": "No applications blacklisted. Copies from every app are saved to clipboard history.",
@@ -362,7 +362,7 @@
       "loggedIn": "Logged into {name}",
       "uninstall": {
         "title": "Uninstall \"{name}\"?",
-        "description": "This extension and its commands will be removed from SuperCmd.",
+        "description": "This extension and its commands will be removed from Griff.",
         "cancel": "Cancel",
         "confirm": "Uninstall",
         "uninstalling": "Uninstalling...",
@@ -382,7 +382,7 @@
       },
       "appSearchScope": {
         "title": "Область поиска приложений",
-        "description": "Каталоги, в которых SuperCmd ищет установленные приложения для отображения в лаунчере.",
+        "description": "Каталоги, в которых Griff ищет установленные приложения для отображения в лаунчере.",
         "add": "Добавить каталог",
         "remove": "Удалить",
         "empty": "Каталоги не добавлены. Будут использоваться системные каталоги по умолчанию.",
@@ -390,7 +390,7 @@
         "removed": "Каталог удалён из области поиска.",
         "duplicate": "Каталог уже есть в списке.",
         "failed": "Не удалось обновить область поиска.",
-        "restartHint": "Перезапустите SuperCmd, чтобы изменения каталогов вступили в силу."
+        "restartHint": "Перезапустите Griff, чтобы изменения каталогов вступили в силу."
       },
       "emojiPicker": {
         "enabled": "Включить выбор эмодзи",
@@ -449,7 +449,7 @@
       },
       "menuBarIcon": {
         "title": "Значок в строке меню",
-        "description": "Показывать значок SuperCmd в строке меню macOS.",
+        "description": "Показывать значок Griff в строке меню macOS.",
         "label": "Показывать значок в строке меню"
       },
       "navigationStyle": {
@@ -462,7 +462,7 @@
       },
       "popToRootSearch": {
         "title": "Возврат к корневому поиску",
-        "description": "При повторном открытии SuperCmd возвращает к корневому поиску после этой задержки. Иначе ранее открытое расширение или представление сохраняется.",
+        "description": "При повторном открытии Griff возвращает к корневому поиску после этой задержки. Иначе ранее открытое расширение или представление сохраняется.",
         "option": {
           "immediately": "Сразу",
           "5s": "Через 5 секунд",
@@ -524,7 +524,7 @@
           "noneAdded": "Профили браузера еще не добавлены",
           "profileRowDetail": "История: URL {historyCount} · Закладки: {bookmarkCount} · Вкладки: {tabCount}",
           "profileSupportNote": "Поддержка профилей сейчас включает только браузеры Chromium. Поддержка Safari и Firefox будет добавлена позже.",
-          "enabledProfiles": "Для истории браузера SuperCmd включено профилей: {count}.",
+          "enabledProfiles": "Для истории браузера Griff включено профилей: {count}.",
           "defaultProfile": "По умолчанию"
         },
         "importedData": {
@@ -561,7 +561,7 @@
         },
         "alphaWarning": {
           "title": "Альфа-интеграция браузера",
-          "description": "Поиск в браузере сейчас требует расширение SuperCmd и поддерживает только браузеры на базе Chromium. Поддержка Firefox и Safari появится позже.",
+          "description": "Поиск в браузере сейчас требует расширение Griff и поддерживает только браузеры на базе Chromium. Поддержка Firefox и Safari появится позже.",
           "devMode": "Чтобы подключить браузер сейчас, откройте страницу расширений браузера, включите режим разработчика, затем выберите загрузку распакованного расширения и укажите папку browser-extension.",
           "temporary": "(Это временно, пока расширение не опубликовано в магазине.)"
         }
@@ -853,12 +853,12 @@
       "copyRejected": "Не удалось скопировать эту запись.",
       "editFailed": "Не удалось сохранить изменение.",
       "editUnreadable": "Файл истории не читается, поэтому изменение не выполнено.",
-      "unreadable": "Файл истории не читается и оставлен без изменений. Новые копии хранятся до выхода из SuperCmd.",
+      "unreadable": "Файл истории не читается и оставлен без изменений. Новые копии хранятся до выхода из Griff.",
       "unsaved": "Некоторые недавние копии ещё не сохранены на диск.",
       "loadFailed": "Не удалось загрузить историю буфера обмена.",
       "itemChanged": "Эта запись изменилась. Проверьте её и попробуйте снова.",
-      "editConflict": "Файл истории изменён вне SuperCmd, поэтому изменение не выполнено.",
-      "conflict": "Файл истории изменён вне SuperCmd и оставлен без изменений. Новые копии хранятся до перезапуска SuperCmd."
+      "editConflict": "Файл истории изменён вне Griff, поэтому изменение не выполнено.",
+      "conflict": "Файл истории изменён вне Griff и оставлен без изменений. Новые копии хранятся до перезапуска Griff."
     }
   },
   "snippets": {
@@ -943,7 +943,7 @@
     "previousDisplay": "Previous Display"
   },
   "onboarding": {
-    "welcome": "Welcome to SuperCmd",
+    "welcome": "Welcome to Griff",
     "description": "Your productivity launcher for macOS",
     "getStarted": "Get Started",
     "skip": "Skip",
@@ -977,13 +977,13 @@
         "inputMonitoringDescription": "Требуется для HyperKey и глобального отслеживания клавиш."
       },
       "permissionNotes": {
-        "homeFolder": "Select your Home folder when prompted, then enable SuperCmd under Files and Folders if needed.",
-        "inputMonitoring": "In Input Monitoring, click \"+\" at the bottom left and add SuperCmd from your Applications folder."
+        "homeFolder": "Select your Home folder when prompted, then enable Griff under Files and Folders if needed.",
+        "inputMonitoring": "In Input Monitoring, click \"+\" at the bottom left and add Griff from your Applications folder."
       },
       "final": {
-        "title": "Final step: start SuperCmd from anywhere",
-        "description": "Press your global shortcut now to start SuperCmd from any app.",
-        "nextStep": "Следующий шаг: настройте сочетание клавиш Inline AI Prompt в настройках SuperCmd → Расширения."
+        "title": "Final step: start Griff from anywhere",
+        "description": "Press your global shortcut now to start Griff from any app.",
+        "nextStep": "Следующий шаг: настройте сочетание клавиш Inline AI Prompt в настройках Griff → Расширения."
       },
       "setupDescription": "Настройте сочетание клавиш запуска и разрешения конфиденциальности.",
       "setupSummary": "Сочетание клавиш запуска и разрешения",

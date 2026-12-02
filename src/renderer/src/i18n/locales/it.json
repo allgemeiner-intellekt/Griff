@@ -74,7 +74,7 @@
     "auto": "Automatico"
   },
   "settings": {
-    "title": "Impostazioni SuperCmd",
+    "title": "Impostazioni Griff",
     "tabs": {
       "general": "Generali",
       "ai": "AI",
@@ -86,13 +86,13 @@
       "loading": "Caricamento impostazioni...",
       "launcherShortcut": {
         "title": "Scorciatoia del launcher",
-        "description": "Imposta la scorciatoia globale per aprire e chiudere SuperCmd.",
+        "description": "Imposta la scorciatoia globale per aprire e chiudere Griff.",
         "updated": "Scorciatoia aggiornata",
         "failed": "Operazione non riuscita. La scorciatoia potrebbe essere usata da un'altra app."
       },
       "startAtLogin": {
         "title": "Avvia all'accesso",
-        "description": "Avvia automaticamente SuperCmd quando accedi.",
+        "description": "Avvia automaticamente Griff quando accedi.",
         "enabled": "Abilitato",
         "disabled": "Disabilitato"
       },
@@ -177,7 +177,7 @@
       "about": {
         "title": "Informazioni",
         "description": "Informazioni sulla versione.",
-        "version": "SuperCmd v{version}"
+        "version": "Griff v{version}"
       },
       "autoQuit": {
         "title": "Chiusura automatica",
@@ -264,7 +264,7 @@
       },
       "hotkeyUpdated": "Scorciatoia aggiornata.",
       "hotkeyRemoved": "Scorciatoia rimossa.",
-      "hotkeyDuplicate": "Scorciatoia già usata da un altro comando di SuperCmd.",
+      "hotkeyDuplicate": "Scorciatoia già usata da un altro comando di Griff.",
       "hotkeyUnavailable": "Scorciatoia non disponibile. Potrebbe essere usata da macOS o da un'altra app."
     },
     "extensions": {
@@ -272,8 +272,8 @@
       "loading": "Caricamento impostazioni estensioni...",
       "builtIn": {
         "superCmd": {
-          "title": "SuperCmd",
-          "description": "Comandi integrati di SuperCmd"
+          "title": "Griff",
+          "description": "Comandi integrati di Griff"
         },
         "scriptCommands": {
           "title": "Comandi script",
@@ -349,7 +349,7 @@
       "noPreferences": "Nessuna preferenza",
       "clipboardBlacklist": {
         "title": "Applicazioni ignorate",
-        "description": "I contenuti copiati negli appunti mentre una di queste app è in primo piano non verranno salvati nella cronologia degli appunti di SuperCmd.",
+        "description": "I contenuti copiati negli appunti mentre una di queste app è in primo piano non verranno salvati nella cronologia degli appunti di Griff.",
         "add": "Aggiungi applicazione",
         "remove": "Rimuovi",
         "empty": "Nessuna applicazione in lista nera. Le copie da tutte le app vengono salvate nella cronologia degli appunti.",
@@ -362,7 +362,7 @@
       "loggedIn": "Connesso a {name}",
       "uninstall": {
         "title": "Disinstallare \"{name}\"?",
-        "description": "Questa estensione e i suoi comandi saranno rimossi da SuperCmd.",
+        "description": "Questa estensione e i suoi comandi saranno rimossi da Griff.",
         "cancel": "Annulla",
         "confirm": "Disinstalla",
         "uninstalling": "Disinstallazione in corso...",
@@ -437,7 +437,7 @@
       },
       "menuBarIcon": {
         "title": "Icona nella barra dei menu",
-        "description": "Mostra l’icona di SuperCmd nella barra dei menu di macOS.",
+        "description": "Mostra l’icona di Griff nella barra dei menu di macOS.",
         "label": "Mostra icona nella barra dei menu"
       },
       "navigationStyle": {
@@ -450,7 +450,7 @@
       },
       "popToRootSearch": {
         "title": "Torna alla ricerca principale",
-        "description": "Quando riapri SuperCmd, torna alla ricerca principale dopo questo ritardo. Altrimenti, l'estensione o la vista precedente rimane aperta.",
+        "description": "Quando riapri Griff, torna alla ricerca principale dopo questo ritardo. Altrimenti, l'estensione o la vista precedente rimane aperta.",
         "option": {
           "immediately": "Immediatamente",
           "5s": "Dopo 5 secondi",
@@ -512,7 +512,7 @@
           "noneAdded": "Nessun profilo browser ancora aggiunto",
           "profileRowDetail": "Cronologia: {historyCount} URL · Segnalibri: {bookmarkCount} · Schede: {tabCount}",
           "profileSupportNote": "Il supporto dei profili attualmente include solo i browser Chromium. Safari e Firefox saranno aggiunti in seguito.",
-          "enabledProfiles": "{count} profilo/i abilitato/i per la cronologia browser di SuperCmd.",
+          "enabledProfiles": "{count} profilo/i abilitato/i per la cronologia browser di Griff.",
           "defaultProfile": "Predefinito"
         },
         "importedData": {
@@ -549,7 +549,7 @@
         },
         "alphaWarning": {
           "title": "Integrazione browser alfa",
-          "description": "La ricerca nel browser attualmente richiede l’estensione browser di SuperCmd e supporta solo browser basati su Chromium. Firefox e Safari arriveranno più avanti.",
+          "description": "La ricerca nel browser attualmente richiede l’estensione browser di Griff e supporta solo browser basati su Chromium. Firefox e Safari arriveranno più avanti.",
           "devMode": "Per collegare un browser ora, apri la pagina delle estensioni del browser, abilita la modalità sviluppatore, poi scegli Carica estensione non pacchettizzata e seleziona la cartella browser-extension.",
           "temporary": "(È temporaneo finché l’estensione non sarà pubblicata nello store.)"
         }
@@ -841,12 +841,12 @@
       "copyRejected": "Impossibile copiare questo elemento.",
       "editFailed": "Impossibile salvare la modifica.",
       "editUnreadable": "Il file della cronologia non è leggibile, quindi la modifica non è stata eseguita.",
-      "unreadable": "Il file della cronologia non è leggibile ed è rimasto intatto. Le nuove copie restano fino alla chiusura di SuperCmd.",
+      "unreadable": "Il file della cronologia non è leggibile ed è rimasto intatto. Le nuove copie restano fino alla chiusura di Griff.",
       "unsaved": "Alcune copie recenti non sono ancora state salvate su disco.",
       "loadFailed": "Impossibile caricare la cronologia degli appunti.",
       "itemChanged": "Questo elemento è cambiato. Controllalo e riprova.",
-      "editConflict": "Il file della cronologia è stato modificato fuori da SuperCmd, quindi la modifica non è stata eseguita.",
-      "conflict": "Il file della cronologia è stato modificato fuori da SuperCmd ed è rimasto intatto. Le nuove copie restano fino al riavvio di SuperCmd."
+      "editConflict": "Il file della cronologia è stato modificato fuori da Griff, quindi la modifica non è stata eseguita.",
+      "conflict": "Il file della cronologia è stato modificato fuori da Griff ed è rimasto intatto. Le nuove copie restano fino al riavvio di Griff."
     }
   },
   "snippets": {
@@ -931,7 +931,7 @@
     "previousDisplay": "Schermo precedente"
   },
   "onboarding": {
-    "welcome": "Benvenuto in SuperCmd",
+    "welcome": "Benvenuto in Griff",
     "description": "Il tuo launcher di produttività per macOS",
     "getStarted": "Inizia",
     "skip": "Salta",
@@ -965,13 +965,13 @@
         "inputMonitoringDescription": "Necessario per HyperKey e il monitoraggio globale dei tasti."
       },
       "permissionNotes": {
-        "homeFolder": "Seleziona la tua cartella Home quando richiesto, poi abilita SuperCmd sotto File e cartelle se necessario.",
-        "inputMonitoring": "In Monitoraggio input, clicca su \"+\" in basso a sinistra e aggiungi SuperCmd dalla cartella Applicazioni."
+        "homeFolder": "Seleziona la tua cartella Home quando richiesto, poi abilita Griff sotto File e cartelle se necessario.",
+        "inputMonitoring": "In Monitoraggio input, clicca su \"+\" in basso a sinistra e aggiungi Griff dalla cartella Applicazioni."
       },
       "final": {
-        "title": "Ultimo passo: avvia SuperCmd da ovunque",
-        "description": "Premi ora la tua scorciatoia globale per avviare SuperCmd da qualsiasi app.",
-        "nextStep": "Passaggio successivo: imposta una scorciatoia per Inline AI Prompt in Impostazioni SuperCmd → Estensioni."
+        "title": "Ultimo passo: avvia Griff da ovunque",
+        "description": "Premi ora la tua scorciatoia globale per avviare Griff da qualsiasi app.",
+        "nextStep": "Passaggio successivo: imposta una scorciatoia per Inline AI Prompt in Impostazioni Griff → Estensioni."
       },
       "setupDescription": "Configura la scorciatoia del launcher e i permessi di privacy.",
       "setupSummary": "Scorciatoia del launcher e permessi",

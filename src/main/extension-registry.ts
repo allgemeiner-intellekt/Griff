@@ -39,8 +39,6 @@ import {
   fetchCatalogFromAPI,
   getExtensionBundleUrl,
   getExtensionScreenshotsFromAPI,
-  reportInstall,
-  reportUninstall,
 } from './extension-api';
 import { installDepsWithBun } from './bun-manager';
 
@@ -171,7 +169,7 @@ async function showGitSetupDialog(
     try {
       const result = await dialog.showMessageBox({
         type: 'warning',
-        buttons: ['Quit SuperCmd', 'Later'],
+        buttons: ['Quit Griff', 'Later'],
         defaultId: 0,
         cancelId: 1,
         noLink: true,
@@ -205,7 +203,7 @@ async function ensureGitInstalledWithBrew(): Promise<void> {
     if (!brewExecutable) {
       await showGitSetupDialog(
         'Git is required to install extensions.',
-        'Homebrew was not found on this Mac.\n\nInstall Homebrew first:\n/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"\n\nThen reopen SuperCmd and try again.'
+        'Homebrew was not found on this Mac.\n\nInstall Homebrew first:\n/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"\n\nThen reopen Griff and try again.'
       );
       throw new Error('Git setup required: Homebrew is not installed.');
     }
@@ -225,16 +223,16 @@ async function ensureGitInstalledWithBrew(): Promise<void> {
     } catch (error) {
       await showGitSetupDialog(
         'Git is required to install extensions.',
-        `Automatic Git install failed.\n\nRun this command in Terminal:\n"${brewExecutable}" install git\n\nThen quit and reopen SuperCmd and try again.`
+        `Automatic Git install failed.\n\nRun this command in Terminal:\n"${brewExecutable}" install git\n\nThen quit and reopen Griff and try again.`
       );
       throw new Error('Git setup required: automatic brew install failed.');
     }
     brewGitInstalled = true;
     await showGitSetupDialog(
       'Git has been installed.',
-      'Please quit and reopen SuperCmd, then try installing extensions again.'
+      'Please quit and reopen Griff, then try installing extensions again.'
     );
-    throw new Error('Git was installed. Restart SuperCmd and retry.');
+    throw new Error('Git was installed. Restart Griff and retry.');
   })();
 
   try {
@@ -316,7 +314,7 @@ async function runGitCommand(cwd: string, args: string, timeoutMs: number): Prom
   }
 
   await ensureGitInstalledWithBrew();
-  throw new Error('Git setup required. Quit and reopen SuperCmd, then try again.');
+  throw new Error('Git setup required. Quit and reopen Griff, then try again.');
 }
 
 function hasNodeModules(extPath: string): boolean {
@@ -361,7 +359,7 @@ function shouldUseNetworkFallback(error: any): boolean {
 
 function githubApiHeaders(): Record<string, string> {
   return {
-    'User-Agent': 'SuperCmd',
+    'User-Agent': 'Griff',
     Accept: 'application/vnd.github+json',
   };
 }
@@ -586,7 +584,7 @@ async function downloadExtensionFromTree(name: string, tmpDir: string): Promise<
         fileUrl,
         {
           headers: {
-            'User-Agent': 'SuperCmd',
+            'User-Agent': 'Griff',
             Accept: 'application/octet-stream',
           },
         },
@@ -867,7 +865,7 @@ export async function getExtensionScreenshotUrls(name: string): Promise<string[]
     const url = `${GITHUB_API}/extensions/${encodeURIComponent(name)}/metadata`;
     const response = await fetch(url, {
       headers: {
-        'User-Agent': 'SuperCmd',
+        'User-Agent': 'Griff',
         Accept: 'application/vnd.github+json',
       },
     });
@@ -1067,8 +1065,6 @@ export async function installExtension(
         if (error instanceof ExtensionInstallRecoveryError) return false;
         continue;
       }
-      // Tracking is not part of the transaction and cannot undo a committed install.
-      try { reportInstall(name, getMachineId()).catch(() => {}); } catch {}
       return true;
     }
     return false;
@@ -1223,40 +1219,6 @@ async function downloadAndExtractTarball(
   });
 }
 
-// ─── Machine ID ─────────────────────────────────────────────────────
-
-let _machineId: string | null = null;
-
-/**
- * Get or generate a persistent anonymous machine ID for install tracking.
- * Stored in the user data directory — no PII.
- */
-function getMachineId(): string {
-  if (_machineId) return _machineId;
-
-  const idPath = path.join(app.getPath('userData'), '.machine-id');
-  try {
-    const existing = fs.readFileSync(idPath, 'utf-8').trim();
-    if (existing) {
-      _machineId = existing;
-      return existing;
-    }
-  } catch {}
-
-  // Generate a random UUID
-  const id = `${randomHex(8)}-${randomHex(4)}-${randomHex(4)}-${randomHex(4)}-${randomHex(12)}`;
-  try {
-    fs.writeFileSync(idPath, id);
-  } catch {}
-  _machineId = id;
-  return id;
-}
-
-function randomHex(length: number): string {
-  const bytes = require('crypto').randomBytes(Math.ceil(length / 2));
-  return bytes.toString('hex').slice(0, length);
-}
-
 /**
  * Uninstall a community extension by name.
  */
@@ -1271,7 +1233,6 @@ export async function uninstallExtension(name: string): Promise<boolean> {
       if (!fs.existsSync(installPath)) return true;
       fs.rmSync(installPath, { recursive: true, force: true });
       console.log(`Extension "${name}" uninstalled.`);
-      try { reportUninstall(name, getMachineId()).catch(() => {}); } catch {}
       return true;
     } catch (error) {
       console.error(`Failed to uninstall extension "${name}":`, error);

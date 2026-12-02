@@ -74,7 +74,7 @@
     "auto": "自動"
   },
   "settings": {
-    "title": "SuperCmd 設定",
+    "title": "Griff 設定",
     "tabs": {
       "general": "一般",
       "ai": "AI",
@@ -86,13 +86,13 @@
       "loading": "設定を読み込み中...",
       "launcherShortcut": {
         "title": "ランチャーショートカット",
-        "description": "SuperCmd を開閉するグローバルショートカットを設定します。",
+        "description": "Griff を開閉するグローバルショートカットを設定します。",
         "updated": "ショートカットを更新しました",
         "failed": "失敗しました。ショートカットが他のアプリで使用されている可能性があります。"
       },
       "startAtLogin": {
         "title": "ログイン時に起動",
-        "description": "ログイン時に SuperCmd を自動的に起動します。",
+        "description": "ログイン時に Griff を自動的に起動します。",
         "enabled": "有効",
         "disabled": "無効"
       },
@@ -177,7 +177,7 @@
       "about": {
         "title": "情報",
         "description": "バージョン情報。",
-        "version": "SuperCmd v{version}"
+        "version": "Griff v{version}"
       },
       "autoQuit": {
         "title": "自動終了",
@@ -264,7 +264,7 @@
       },
       "hotkeyUpdated": "ホットキーを更新しました。",
       "hotkeyRemoved": "ホットキーを削除しました。",
-      "hotkeyDuplicate": "このホットキーは他の SuperCmd コマンドですでに使用されています。",
+      "hotkeyDuplicate": "このホットキーは他の Griff コマンドですでに使用されています。",
       "hotkeyUnavailable": "ホットキーを使用できません。macOS または他のアプリで使用されている可能性があります。"
     },
     "extensions": {
@@ -272,8 +272,8 @@
       "loading": "拡張機能設定を読み込み中...",
       "builtIn": {
         "superCmd": {
-          "title": "SuperCmd",
-          "description": "組み込みの SuperCmd コマンド"
+          "title": "Griff",
+          "description": "組み込みの Griff コマンド"
         },
         "scriptCommands": {
           "title": "スクリプトコマンド",
@@ -349,7 +349,7 @@
       "noPreferences": "環境設定がありません",
       "clipboardBlacklist": {
         "title": "無視するアプリケーション",
-        "description": "以下のアプリがフロントモストのときにコピーされた内容は、SuperCmd のクリップボード履歴に保存されません。",
+        "description": "以下のアプリがフロントモストのときにコピーされた内容は、Griff のクリップボード履歴に保存されません。",
         "add": "アプリを追加",
         "remove": "削除",
         "empty": "ブロックされたアプリはありません。すべてのアプリからのコピーがクリップボード履歴に保存されます。",
@@ -362,7 +362,7 @@
       "loggedIn": "{name} にログイン中",
       "uninstall": {
         "title": "「{name}」をアンインストールしますか？",
-        "description": "この拡張機能とそのコマンドが SuperCmd から削除されます。",
+        "description": "この拡張機能とそのコマンドが Griff から削除されます。",
         "cancel": "キャンセル",
         "confirm": "アンインストール",
         "uninstalling": "アンインストール中...",
@@ -382,7 +382,7 @@
       },
       "appSearchScope": {
         "title": "アプリの検索範囲",
-        "description": "SuperCmd がインストール済みアプリを検索してランチャーに表示するディレクトリ。",
+        "description": "Griff がインストール済みアプリを検索してランチャーに表示するディレクトリ。",
         "add": "ディレクトリを追加",
         "remove": "削除",
         "empty": "ディレクトリが追加されていません。デフォルトのシステムアプリケーションディレクトリが使用されます。",
@@ -390,7 +390,7 @@
         "removed": "ディレクトリを検索範囲から削除しました。",
         "duplicate": "ディレクトリは既にリストに含まれています。",
         "failed": "検索範囲の更新に失敗しました。",
-        "restartHint": "変更を反映するには SuperCmd を再起動してください。"
+        "restartHint": "変更を反映するには Griff を再起動してください。"
       },
       "emojiPicker": {
         "enabled": "絵文字ピッカーを有効にする",
@@ -449,7 +449,7 @@
       },
       "menuBarIcon": {
         "title": "メニューバーアイコン",
-        "description": "macOS のメニューバーに SuperCmd のアイコンを表示します。",
+        "description": "macOS のメニューバーに Griff のアイコンを表示します。",
         "label": "メニューバーアイコンを表示"
       },
       "navigationStyle": {
@@ -462,7 +462,7 @@
       },
       "popToRootSearch": {
         "title": "ルート検索に戻る",
-        "description": "SuperCmd を再度開いたとき、この遅延後にルート検索に戻ります。それ以外は、前に開いていた拡張機能やビューがそのまま表示されます。",
+        "description": "Griff を再度開いたとき、この遅延後にルート検索に戻ります。それ以外は、前に開いていた拡張機能やビューがそのまま表示されます。",
         "option": {
           "immediately": "すぐに",
           "5s": "5 秒後",
@@ -524,7 +524,7 @@
           "noneAdded": "ブラウザプロファイルはまだ追加されていません",
           "profileRowDetail": "履歴: {historyCount} URL · ブックマーク: {bookmarkCount} · タブ: {tabCount}",
           "profileSupportNote": "プロファイル対応は現在 Chromium ブラウザのみです。Safari と Firefox は今後対応予定です。",
-          "enabledProfiles": "SuperCmd のブラウザ履歴で {count} 個のプロファイルが有効です。",
+          "enabledProfiles": "Griff のブラウザ履歴で {count} 個のプロファイルが有効です。",
           "defaultProfile": "デフォルト"
         },
         "importedData": {
@@ -561,7 +561,7 @@
         },
         "alphaWarning": {
           "title": "アルファ版のブラウザ連携",
-          "description": "ブラウザ検索は現在 SuperCmd のブラウザ拡張機能が必要で、Chromium ベースのブラウザのみ対応しています。Firefox と Safari は後日対応予定です。",
+          "description": "ブラウザ検索は現在 Griff のブラウザ拡張機能が必要で、Chromium ベースのブラウザのみ対応しています。Firefox と Safari は後日対応予定です。",
           "devMode": "今すぐブラウザを接続するには、ブラウザの拡張機能ページを開き、デベロッパーモードを有効にして、Load unpacked（パッケージ化されていない拡張機能を読み込む）を選び、browser-extension フォルダを選択してください。",
           "temporary": "（これは拡張機能がストアで公開されるまでの一時的な手順です。）"
         }
@@ -853,12 +853,12 @@
       "copyRejected": "この項目をコピーできませんでした。",
       "editFailed": "変更を保存できませんでした。",
       "editUnreadable": "履歴ファイルを読み込めないため、変更は行われませんでした。",
-      "unreadable": "履歴ファイルを読み込めないため、そのまま残しています。新しいコピーはSuperCmdの終了まで保持されます。",
+      "unreadable": "履歴ファイルを読み込めないため、そのまま残しています。新しいコピーはGriffの終了まで保持されます。",
       "unsaved": "最近のコピーの一部はまだディスクに保存されていません。",
       "loadFailed": "クリップボード履歴を読み込めませんでした。",
       "itemChanged": "この項目は変更されました。確認してからもう一度お試しください。",
-      "editConflict": "履歴ファイルがSuperCmd以外で変更されたため、変更は行われませんでした。",
-      "conflict": "履歴ファイルがSuperCmd以外で変更されたため、そのまま残しています。新しいコピーはSuperCmdの再起動まで保持されます。"
+      "editConflict": "履歴ファイルがGriff以外で変更されたため、変更は行われませんでした。",
+      "conflict": "履歴ファイルがGriff以外で変更されたため、そのまま残しています。新しいコピーはGriffの再起動まで保持されます。"
     }
   },
   "snippets": {
@@ -943,7 +943,7 @@
     "previousDisplay": "前のディスプレイ"
   },
   "onboarding": {
-    "welcome": "SuperCmd へようこそ",
+    "welcome": "Griff へようこそ",
     "description": "macOS 向けの生産性ランチャー",
     "getStarted": "はじめる",
     "skip": "スキップ",
@@ -977,13 +977,13 @@
         "inputMonitoringDescription": "HyperKey とグローバルなキー監視に必要です。"
       },
       "permissionNotes": {
-        "homeFolder": "プロンプトが表示されたらホームフォルダを選択し、必要に応じてファイルとフォルダの下で SuperCmd を有効にしてください。",
-        "inputMonitoring": "入力監視で左下の「+」をクリックし、アプリケーションフォルダから SuperCmd を追加してください。"
+        "homeFolder": "プロンプトが表示されたらホームフォルダを選択し、必要に応じてファイルとフォルダの下で Griff を有効にしてください。",
+        "inputMonitoring": "入力監視で左下の「+」をクリックし、アプリケーションフォルダから Griff を追加してください。"
       },
       "final": {
-        "title": "最終ステップ: どこからでも SuperCmd を起動",
-        "description": "今すぐグローバルショートカットを押して、任意のアプリから SuperCmd を起動してください。",
-        "nextStep": "次のステップ：SuperCmd 設定 → 拡張機能で Inline AI Prompt のショートカットを設定してください。"
+        "title": "最終ステップ: どこからでも Griff を起動",
+        "description": "今すぐグローバルショートカットを押して、任意のアプリから Griff を起動してください。",
+        "nextStep": "次のステップ：Griff 設定 → 拡張機能で Inline AI Prompt のショートカットを設定してください。"
       },
       "setupDescription": "ランチャーのショートカットとプライバシー権限を設定します。",
       "setupSummary": "ランチャーのショートカットと権限",

@@ -4,6 +4,7 @@
  */
 
 import { getOAuthRuntimeDeps } from './runtime-config';
+import { OAUTH_REDIRECT_URI, isAppUrlProtocol } from '../../../../shared/app-identity';
 
 const OAUTH_TOKEN_KEY_PREFIX = 'sc-oauth-token:';
 const OAUTH_CLIENT_ID_OVERRIDE_PREFIX = 'sc-oauth-client-id:';
@@ -51,7 +52,7 @@ export function buildOAuthRedirectUri(redirectMethod: string, extensionName?: st
     case 'app':
     case 'appURI':
     default:
-      return `supercmd://oauth/callback?packageName=${encodeURIComponent(pkg)}`;
+      return `${OAUTH_REDIRECT_URI}?packageName=${encodeURIComponent(pkg)}`;
   }
 }
 
@@ -106,7 +107,7 @@ export function parseOAuthCallbackUrl(rawUrl: string): {
 } | null {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'supercmd:') return null;
+    if (!isAppUrlProtocol(parsed.protocol)) return null;
 
     const isOAuthCallback =
       (parsed.hostname === 'oauth' && parsed.pathname === '/callback') ||

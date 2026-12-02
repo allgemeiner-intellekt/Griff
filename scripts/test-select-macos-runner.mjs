@@ -105,7 +105,7 @@ test('auto mode selects Avrea when monthly usage is under budget and falls back 
 
   const under = await selectMacosRunner(
     {
-      GITHUB_REPOSITORY: 'allgemeiner-intellekt/SuperCmd',
+      GITHUB_REPOSITORY: 'allgemeiner-intellekt/Griff',
       AVREA_MONTHLY_BUDGET_MINUTES: '135',
     },
     { fetchImpl: fetchUnder, now: new Date('2026-12-02T00:00:00Z') }
@@ -115,7 +115,7 @@ test('auto mode selects Avrea when monthly usage is under budget and falls back 
 
   const over = await selectMacosRunner(
     {
-      GITHUB_REPOSITORY: 'allgemeiner-intellekt/SuperCmd',
+      GITHUB_REPOSITORY: 'allgemeiner-intellekt/Griff',
       AVREA_MONTHLY_BUDGET_MINUTES: '10',
     },
     { fetchImpl: fetchUnder, now: new Date('2026-12-02T00:00:00Z') }
@@ -139,7 +139,7 @@ test('empty workflow variable uses default budget while explicit 0 opts out', as
 
   const emptyVar = await selectMacosRunner(
     {
-      GITHUB_REPOSITORY: 'allgemeiner-intellekt/SuperCmd',
+      GITHUB_REPOSITORY: 'allgemeiner-intellekt/Griff',
       AVREA_MONTHLY_BUDGET_MINUTES: '',
     },
     { fetchImpl: fetchSpy }
@@ -150,7 +150,7 @@ test('empty workflow variable uses default budget while explicit 0 opts out', as
 
   const explicitZero = await selectMacosRunner(
     {
-      GITHUB_REPOSITORY: 'allgemeiner-intellekt/SuperCmd',
+      GITHUB_REPOSITORY: 'allgemeiner-intellekt/Griff',
       AVREA_MONTHLY_BUDGET_MINUTES: '0',
     },
     { fetchImpl: fetchSpy }
@@ -165,7 +165,7 @@ test('auto mode falls back safely to GitHub when GitHub API lookup fails', async
   });
 
   const res = await selectMacosRunner(
-    { GITHUB_REPOSITORY: 'allgemeiner-intellekt/SuperCmd' },
+    { GITHUB_REPOSITORY: 'allgemeiner-intellekt/Griff' },
     { fetchImpl: failingFetch }
   );
   assert.equal(res.provider, 'github');

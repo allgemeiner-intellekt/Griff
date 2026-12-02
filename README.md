@@ -1,25 +1,25 @@
 <div align="center">
 <p align="center">
-  <img src="./supercmd.svg" width="96" height="96" alt="SuperCmd logo">
+  <img src="./supercmd.svg" width="96" height="96" alt="Griff logo">
 </p>
 
-<h1 align="center"><b>SuperCmd (Personal Fork)</b></h1>
+<h1 align="center"><b>Griff</b></h1>
 <h4 align="center">macOS Launcher + Raycast-Compatible Extensions + AI</h4>
 
-<p align="center">Independently maintained personal fork of <a href="https://github.com/SuperCmdLabs/SuperCmd">SuperCmdLabs/SuperCmd</a> for daily Apple Silicon use.</p>
+<p align="center">A personal launcher for daily Apple Silicon use, independently maintained from <a href="https://github.com/SuperCmdLabs/SuperCmd">SuperCmdLabs/SuperCmd</a> (MIT).</p>
 </div>
 
-![SuperCmd Screenshot](./assets/supercmd.png)
+![Griff Screenshot](./assets/supercmd.png)
 
 ## Maintenance and Scope
 
-This fork is maintained for the owner's daily macOS (Apple Silicon) workflows.
-Upstream feature parity is not a goal:
+Griff is maintained for the owner's daily macOS (Apple Silicon) workflows.
+It started as a fork of SuperCmd and no longer tracks upstream:
 
 - Builds and checks run through [GitHub Actions](.github/workflows/personal-build.yml)
   using ad-hoc signed `arm64` DMGs and manual updates (in-app auto-updates are disabled).
 - Built-in Whisper, Read aloud, Supermemory, and non-OpenAI/Custom AI providers
-  are retired in this fork; existing user data and credentials on disk are retained.
+  are retired; existing user data and credentials on disk are retained.
 - For agent working rules and cloud build procedures, see [AGENTS.md](AGENTS.md).
 
 ## Key Features
@@ -51,10 +51,14 @@ Upstream feature parity is not a goal:
 ### GitHub Actions build (Apple Silicon)
 
 1. Trigger the **Personal macOS Build** workflow on
-   [Actions](https://github.com/allgemeiner-intellekt/SuperCmd/actions/workflows/personal-build.yml)
+   [Actions](https://github.com/allgemeiner-intellekt/Griff/actions/workflows/personal-build.yml)
    with `package: true`.
-2. Download the `supercmd-macos-arm64-<commit>` artifact and verify its `SHA256SUMS`.
-3. Open the `.dmg`, drag `SuperCmd.app` to Applications, and launch it.
+2. Download the `griff-macos-arm64-<commit>` artifact and verify its `SHA256SUMS`.
+3. Open the `.dmg`, drag `Griff.app` to Applications, and launch it.
+
+Switching from an existing SuperCmd install: follow
+[migrate-from-supercmd](.agents/skills/migrate-from-supercmd/SKILL.md) before
+the first launch, so settings, data and credentials carry over.
 
 > **Note:** Installer builds are ad-hoc signed without a Developer ID certificate or notarization. On first launch (or after replacing the app), macOS may require approval under **System Settings → Privacy & Security** and renewed permissions.
 
@@ -93,11 +97,17 @@ credentials:
   silently switching models.
 - **Custom** keeps the OpenAI-compatible Chat Completions protocol, base URL, API
   key, model name, and optional `/v1` URL suffix.
-- Settings live at `~/Library/Application Support/SuperCmd/settings.json`; API
+- Settings live at `~/Library/Application Support/Griff/settings.json`; API
   keys are stored in the encrypted safe-storage vault rather than plaintext JSON.
 - Built-in Whisper, Read, and Supermemory integrations are retired in this fork;
   existing credentials, downloaded models, memory files, and chat history remain
   untouched on disk.
+
+## Privacy
+
+Griff sends no usage analytics. The extension store, extension bundles and the
+Linear, Spotify and Jira OAuth relay still use the upstream backend
+`api.supercmd.sh` ([#25](https://github.com/allgemeiner-intellekt/Griff/issues/25)).
 
 ## Development Setup
 
@@ -111,8 +121,8 @@ credentials:
 ### Clone and build
 
 ```bash
-git clone https://github.com/allgemeiner-intellekt/SuperCmd.git
-cd SuperCmd
+git clone https://github.com/allgemeiner-intellekt/Griff.git
+cd Griff
 npm install
 npm run build:native   # compile Swift helpers and native modules into dist/native/
 npm run dev            # start TypeScript watch, Vite dev server, and Electron
@@ -151,6 +161,6 @@ npm run package:unsigned     # Build unsigned arm64 DMG locally
 
 ## Upstream & License
 
-Based on [SuperCmd](https://github.com/SuperCmdLabs/SuperCmd) by Shobhit Bhosure.
+Griff is based on [SuperCmd](https://github.com/SuperCmdLabs/SuperCmd) by Shobhit Bhosure.
 Licensed under the **MIT License** — see [LICENSE](LICENSE) for the original
 copyright notice and full license terms.

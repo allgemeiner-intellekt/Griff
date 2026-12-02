@@ -37,7 +37,7 @@ function loadModules(mocks = {}, fetch = async () => { throw Error('Network disa
 }
 
 function fixture(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supercmd-install-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'griff-install-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const extensions = path.join(dir, 'extensions');
   fs.mkdirSync(extensions);
@@ -230,7 +230,33 @@ function registry(t, options = {}) {
     'src/run.ts': 'export default function run() { return 42; }',
   };
   const download = options.download ?? bundle(manifest);
+  // The real extension-api client runs against this transport, so every
+  // backend call is visible. Only the bundle lookup is expected; anything
+  // else (such as install/uninstall reporting) is recorded and fails.
   const transport = {
+    request(opts, callback) {
+      const request = new EventEmitter();
+      request.write = () => {};
+      request.destroy = (error) => request.emit('error', error ?? Error('destroyed'));
+      request.end = () => queueMicrotask(async () => {
+        const route = `${opts.method} ${opts.path}`;
+        if (!/^GET \/extensions\/[^/]+\/bundle$/.test(route)) {
+          events.push(route);
+          return request.emit('error', Error(`unexpected backend call: ${route}`));
+        }
+        events.push('bundle');
+        let body;
+        try {
+          body = options.url ? await options.url() : { url: 'https://fixture.test/bundle.tar.gz' };
+        } catch (error) {
+          return request.emit('error', error);
+        }
+        const response = Readable.from([Buffer.from(JSON.stringify(body))]);
+        response.statusCode = 200;
+        callback(response);
+      });
+      return request;
+    },
     get(_url, _opts, callback) {
       const request = new EventEmitter();
       request.destroy = (error) => request.emit('error', error);
@@ -246,15 +272,6 @@ function registry(t, options = {}) {
   };
   const mocks = {
     electron: { app: { getPath: () => f.dir }, dialog: { showMessageBox: async () => ({ response: 1 }) } },
-    './extension-api': {
-      async getExtensionBundleUrl() {
-        events.push('bundle');
-        if (options.url) return options.url();
-        return { url: 'https://fixture.test/bundle.tar.gz' };
-      },
-      reportInstall: async () => { events.push('reported'); },
-      reportUninstall: async () => {},
-    },
     './bun-manager': { installDepsWithBun: options.bun ?? (async () => false) },
     './settings-store': { loadSettings: () => ({}) },
     './extension-preferences-store': { getExtensionPreferences: () => ({}) },
@@ -301,14 +318,23 @@ test('valid bundles install without source, dependency or build tools', async (t
   f.seedOld();
   assert.equal(await f.api.installExtension('sample'), true);
   assert.equal(fs.readFileSync(path.join(f.installed, '.sc-build/run.js'), 'utf8'), 'module.exports = 42;');
-  assert.deepEqual(f.events, ['bundle', 'reported']);
+  assert.deepEqual(f.events, ['bundle']);
+  f.assertPreserved();
+});
+
+test('install and uninstall contact the backend only for the bundle lookup', async (t) => {
+  const f = registry(t);
+  assert.equal(await f.api.installExtension('sample'), true);
+  assert.equal(await f.api.uninstallExtension('sample'), true);
+  assert.equal(fs.existsSync(f.installed), false);
+  assert.deepEqual(f.events, ['bundle']);
   f.assertPreserved();
 });
 
 test('a bundle with explicit zero commands does not need build output', async (t) => {
   const f = registry(t, { download: bundle({ name: 'sample', commands: [] }, {}) });
   assert.equal(await f.api.installExtension('sample'), true);
-  assert.deepEqual(f.events, ['bundle', 'reported']);
+  assert.deepEqual(f.events, ['bundle']);
   f.assertPreserved();
 });
 
@@ -396,6 +422,7 @@ test('registry queues the entire fallback chain and uninstall behind an in-fligh
   release.resolve();
   assert.deepEqual(await Promise.all([first, second, uninstall]), [true, true, true]);
   assert.equal(fs.existsSync(f.installed), false);
+  assert.deepEqual(f.events.filter((event) => event.includes('/')), [], 'install and uninstall send no reports');
   f.assertPreserved();
 });
 
@@ -415,7 +442,7 @@ test('git fallback prepares and builds before replacing the old install', async 
   });
   f.seedOld();
   assert.equal(await f.api.installExtension('sample'), true);
-  assert.deepEqual(f.events, ['bundle', 'source', 'git', 'git', 'reported']);
+  assert.deepEqual(f.events, ['bundle', 'source', 'git', 'git']);
   assert.ok(fs.statSync(path.join(f.installed, '.sc-build/run.js')).size > 0);
   f.assertPreserved();
 });

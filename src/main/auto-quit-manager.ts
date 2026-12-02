@@ -7,6 +7,7 @@
 
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { APP_BUNDLE_ID } from '../shared/app-identity';
 
 const execFileAsync = promisify(execFile);
 
@@ -23,8 +24,7 @@ const PROTECTED_BUNDLE_IDS = new Set([
   'com.apple.loginwindow',
   'com.apple.dock',
   'com.apple.SystemUIServer',
-  'com.electron.supercmd',
-  'com.supercmd.app',
+  APP_BUNDLE_ID,
 ]);
 
 // Music apps that should not be quit while playing

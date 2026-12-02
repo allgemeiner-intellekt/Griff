@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const source = (file) => fs.readFileSync(new URL(`../src/main/${file}`, import.meta.url), 'utf8');
 const retiredCommands = await importTs(fileURLToPath(new URL('../src/shared/retired-commands.ts', import.meta.url)));
+const appIdentity = await importTs(fileURLToPath(new URL('../src/shared/app-identity.ts', import.meta.url)));
 const catalog = await importTs(fileURLToPath(new URL('../src/main/command-catalog-cache.ts', import.meta.url)));
 const commandsCode = (await transform(source('commands.ts'), { loader: 'ts', format: 'cjs' })).code;
 const quickLinksCode = (await transform(source('quicklink-store.ts'), { loader: 'ts', format: 'cjs' })).code;
@@ -90,6 +91,7 @@ function harness({ disk, files = new Map() } = {}) {
     './script-command-runner': { discoverScriptCommands: () => [] },
     './command-catalog-cache': catalog,
     '../shared/retired-commands': retiredCommands,
+    '../shared/app-identity': appIdentity,
   };
   const quickLinks = load(quickLinksCode, mocks);
   const commands = load(commandsCode, { ...mocks, './quicklink-store': quickLinks });
@@ -142,7 +144,7 @@ test('Quick Link CRUD publishes before the renderer notification and preserves f
   const addedLink = added.find((command) => command.id === createdId);
   assert.equal(addedLink.title, 'Docs');
   assert.equal(addedLink.iconName, 'Book');
-  assert.equal(addedLink.deeplink, `supercmd://commands/${createdId}`);
+  assert.equal(addedLink.deeplink, `griff://commands/${createdId}`);
   assert.deepEqual(added.filter((command) => command.id !== createdId), before, 'existing order and command fields are unchanged');
   assert.ok(h.events[1].disk.commands.some((command) => command.id === createdId), 'disk publication also precedes notification');
 

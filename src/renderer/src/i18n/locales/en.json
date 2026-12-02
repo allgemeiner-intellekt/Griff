@@ -74,7 +74,7 @@
     "auto": "Auto"
   },
   "settings": {
-    "title": "SuperCmd Settings",
+    "title": "Griff Settings",
     "tabs": {
       "general": "General",
       "ai": "AI",
@@ -86,13 +86,13 @@
       "loading": "Loading settings...",
       "launcherShortcut": {
         "title": "Launcher Shortcut",
-        "description": "Set the global shortcut to open and close SuperCmd.",
+        "description": "Set the global shortcut to open and close Griff.",
         "updated": "Shortcut updated",
         "failed": "Failed. Shortcut may be used by another app."
       },
       "startAtLogin": {
         "title": "Start at Login",
-        "description": "Automatically launch SuperCmd when you log in.",
+        "description": "Automatically launch Griff when you log in.",
         "enabled": "Enabled",
         "disabled": "Disabled"
       },
@@ -177,7 +177,7 @@
       "about": {
         "title": "About",
         "description": "Version information.",
-        "version": "SuperCmd v{version}"
+        "version": "Griff v{version}"
       },
       "autoQuit": {
         "title": "Auto Quit",
@@ -264,7 +264,7 @@
       },
       "hotkeyUpdated": "Hotkey updated.",
       "hotkeyRemoved": "Hotkey removed.",
-      "hotkeyDuplicate": "Hotkey already used by another SuperCmd command.",
+      "hotkeyDuplicate": "Hotkey already used by another Griff command.",
       "hotkeyUnavailable": "Hotkey unavailable. It may be used by macOS or another app."
     },
     "extensions": {
@@ -272,8 +272,8 @@
       "loading": "Loading extension settings...",
       "builtIn": {
         "superCmd": {
-          "title": "SuperCmd",
-          "description": "Built-in SuperCmd commands"
+          "title": "Griff",
+          "description": "Built-in Griff commands"
         },
         "scriptCommands": {
           "title": "Script Commands",
@@ -349,7 +349,7 @@
       "noPreferences": "No preferences",
       "clipboardBlacklist": {
         "title": "Ignored Applications",
-        "description": "Clipboard content copied while one of these apps is frontmost will not be saved to SuperCmd's clipboard history.",
+        "description": "Clipboard content copied while one of these apps is frontmost will not be saved to Griff's clipboard history.",
         "add": "Add Application",
         "remove": "Remove",
         "empty": "No applications blacklisted. Copies from every app are saved to clipboard history.",
@@ -362,7 +362,7 @@
       "loggedIn": "Logged into {name}",
       "uninstall": {
         "title": "Uninstall \"{name}\"?",
-        "description": "This extension and its commands will be removed from SuperCmd.",
+        "description": "This extension and its commands will be removed from Griff.",
         "cancel": "Cancel",
         "confirm": "Uninstall",
         "uninstalling": "Uninstalling...",
@@ -382,7 +382,7 @@
       },
       "appSearchScope": {
         "title": "Application Search Scope",
-        "description": "Directories where SuperCmd searches for installed applications to show in the launcher.",
+        "description": "Directories where Griff searches for installed applications to show in the launcher.",
         "add": "Add Directory",
         "remove": "Remove",
         "empty": "No directories added. Default system application directories will be used.",
@@ -390,7 +390,7 @@
         "removed": "Directory removed from search scope.",
         "duplicate": "Directory already in list.",
         "failed": "Failed to update search scope.",
-        "restartHint": "Restart SuperCmd for directory changes to take effect."
+        "restartHint": "Restart Griff for directory changes to take effect."
       },
       "emojiPicker": {
         "enabled": "Enable Emoji Picker",
@@ -449,7 +449,7 @@
       },
       "menuBarIcon": {
         "title": "Menu Bar Icon",
-        "description": "Show the SuperCmd icon in the macOS menu bar.",
+        "description": "Show the Griff icon in the macOS menu bar.",
         "label": "Show menu bar icon"
       },
       "navigationStyle": {
@@ -462,7 +462,7 @@
       },
       "popToRootSearch": {
         "title": "Pop to Root Search",
-        "description": "When you reopen SuperCmd, return to the root search after this delay. Otherwise, the previous extension or view stays open.",
+        "description": "When you reopen Griff, return to the root search after this delay. Otherwise, the previous extension or view stays open.",
         "option": {
           "immediately": "Immediately",
           "5s": "After 5 seconds",
@@ -524,7 +524,7 @@
           "noneAdded": "No browser profiles added yet",
           "profileRowDetail": "History: {historyCount} URLs · Bookmarks: {bookmarkCount} · Tabs: {tabCount}",
           "profileSupportNote": "Profile support currently includes Chromium browsers only. Safari and Firefox support will be added later.",
-          "enabledProfiles": "{count} profile(s) enabled for SuperCmd browser history.",
+          "enabledProfiles": "{count} profile(s) enabled for Griff browser history.",
           "defaultProfile": "Default"
         },
         "importedData": {
@@ -561,7 +561,7 @@
         },
         "alphaWarning": {
           "title": "Alpha browser integration",
-          "description": "Browser search currently requires the SuperCmd browser extension and only supports Chromium-based browsers. Firefox and Safari support will come later.",
+          "description": "Browser search currently requires the Griff browser extension and only supports Chromium-based browsers. Firefox and Safari support will come later.",
           "devMode": "To connect a browser now, open the browser extension page, enable Developer mode, then choose Load unpacked and select the browser-extension folder.",
           "temporary": "(This is temporary until the extension is published on the store.)"
         }
@@ -853,12 +853,12 @@
       "copyRejected": "Couldn't copy this entry.",
       "editFailed": "The change couldn't be saved.",
       "editUnreadable": "The history file can't be read, so this change wasn't made.",
-      "unreadable": "The history file can't be read and was left untouched. New copies last until SuperCmd quits.",
+      "unreadable": "The history file can't be read and was left untouched. New copies last until Griff quits.",
       "unsaved": "Some recent copies haven't been saved to disk yet.",
       "loadFailed": "Couldn't load clipboard history.",
       "itemChanged": "That entry changed. Check it and try again.",
-      "editConflict": "The history file was changed outside SuperCmd, so this change wasn't made.",
-      "conflict": "The history file was changed outside SuperCmd and was left untouched. New copies last until SuperCmd restarts."
+      "editConflict": "The history file was changed outside Griff, so this change wasn't made.",
+      "conflict": "The history file was changed outside Griff and was left untouched. New copies last until Griff restarts."
     }
   },
   "snippets": {
@@ -943,7 +943,7 @@
     "previousDisplay": "Previous Display"
   },
   "onboarding": {
-    "welcome": "Welcome to SuperCmd",
+    "welcome": "Welcome to Griff",
     "description": "Your productivity launcher for macOS",
     "getStarted": "Get Started",
     "skip": "Skip",
@@ -977,13 +977,13 @@
         "inputMonitoringDescription": "Required for HyperKey and global key monitoring."
       },
       "permissionNotes": {
-        "homeFolder": "Select your Home folder when prompted, then enable SuperCmd under Files and Folders if needed.",
-        "inputMonitoring": "In Input Monitoring, click \"+\" at the bottom left and add SuperCmd from your Applications folder."
+        "homeFolder": "Select your Home folder when prompted, then enable Griff under Files and Folders if needed.",
+        "inputMonitoring": "In Input Monitoring, click \"+\" at the bottom left and add Griff from your Applications folder."
       },
       "final": {
-        "title": "Final step: start SuperCmd from anywhere",
-        "description": "Press your global shortcut now to start SuperCmd from any app.",
-        "nextStep": "Next step: Set up a hotkey for Inline AI Prompt in SuperCmd Settings → Extensions to use AI anywhere."
+        "title": "Final step: start Griff from anywhere",
+        "description": "Press your global shortcut now to start Griff from any app.",
+        "nextStep": "Next step: Set up a hotkey for Inline AI Prompt in Griff Settings → Extensions to use AI anywhere."
       },
       "setupDescription": "Configure the launcher shortcut and privacy permissions.",
       "setupSummary": "Launcher shortcut and permissions",

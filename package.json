@@ -1,12 +1,15 @@
 {
-  "name": "supercmd",
-  "version": "1.0.30",
-  "description": "SuperCmd \u2014 Productivity supercharged",
-  "author": "Shobhit Bhosure - (https://x.com/nullbytes00)",
-  "homepage": "https://supercmd.sh",
+  "name": "griff",
+  "version": "1.0.0",
+  "description": "Griff: a personal macOS launcher with Raycast extension support, based on SuperCmd",
+  "author": "allgemeiner-intellekt (https://github.com/allgemeiner-intellekt)",
+  "contributors": [
+    "Shobhit Bhosure (https://x.com/nullbytes00)"
+  ],
+  "homepage": "https://github.com/allgemeiner-intellekt/Griff",
   "main": "dist/main/main.js",
-  "repository": "https://github.com/allgemeiner-intellekt/SuperCmd",
-  "supercmd": {
+  "repository": "https://github.com/allgemeiner-intellekt/Griff",
+  "griff": {
     "updatesEnabled": false
   },
   "scripts": {
@@ -27,7 +30,7 @@
     "package": "cross-env NODE_ENV=production npm run build && electron-builder",
     "package:unsigned": "cross-env NODE_ENV=production npm run build && electron-builder --mac dmg --arm64 --publish never -c.mac.identity=null -c.mac.notarize=false"
   },
-  "license": "ISC",
+  "license": "MIT",
   "devDependencies": {
     "@electron/osx-sign": "1.0.5",
     "@types/node": "^20.11.5",
@@ -46,7 +49,6 @@
     "wait-on": "^7.2.0"
   },
   "dependencies": {
-    "@aptabase/electron": "^0.3.1",
     "@phosphor-icons/react": "^2.1.10",
     "@raycast/api": "^1.104.5",
     "electron-builder-notarize": "^1.5.2",
@@ -65,8 +67,17 @@
   },
   "build": {
     "afterPack": "./scripts/sign-macos.cjs",
-    "appId": "com.supercmd.app",
-    "productName": "SuperCmd",
+    "appId": "io.github.allgemeiner-intellekt.griff",
+    "productName": "Griff",
+    "protocols": [
+      {
+        "name": "Griff",
+        "schemes": [
+          "griff",
+          "supercmd"
+        ]
+      }
+    ],
     "publish": null,
     "artifactName": "${productName}-${version}-${arch}.${ext}",
     "icon": "supercmd.icns",
@@ -115,9 +126,9 @@
       "entitlements": "./entitlements.mac.plist",
       "entitlementsInherit": "./entitlements.mac.plist",
       "extendInfo": {
-        "NSCameraUsageDescription": "SuperCmd needs camera access to show and capture camera previews.",
-        "NSCalendarsUsageDescription": "SuperCmd needs calendar access to show your schedule and upcoming events.",
-        "NSCalendarsFullAccessUsageDescription": "SuperCmd needs full calendar access to show your schedule and upcoming events."
+        "NSCameraUsageDescription": "Griff needs camera access to show and capture camera previews.",
+        "NSCalendarsUsageDescription": "Griff needs calendar access to show your schedule and upcoming events.",
+        "NSCalendarsFullAccessUsageDescription": "Griff needs full calendar access to show your schedule and upcoming events."
       }
     },
     "linux": {

@@ -1,6 +1,6 @@
 ---
 name: cloud-build
-description: Compile, test, check, package, or retrieve GitHub build artifacts for this personal SuperCmd fork.
+description: Compile, test, check, package, or retrieve GitHub build artifacts for Griff.
 ---
 
 # Cloud build
@@ -10,7 +10,7 @@ consuming local resources.
 
 ## Entry points
 
-- Repo: `allgemeiner-intellekt/SuperCmd` (upstream: `SuperCmdLabs/SuperCmd`).
+- Repo: `allgemeiner-intellekt/Griff`.
 - Scope: Apple Silicon (`arm64`) only, ad-hoc signed without a Developer ID
   certificate or notarization, manual installation and updates.
 - Workflow: [personal-build.yml](../../../.github/workflows/personal-build.yml).
@@ -26,13 +26,13 @@ consuming local resources.
    `portable-checks` and macOS `arm64` tests automatically for matched paths.
 2. For an installer DMG or exact branch-head verification, dispatch manually:
    - CLI: `node scripts/personal-build.mjs dispatch <branch-or-tag> [--checks-only] --commit <full-sha>`
-   - Browser: [Personal macOS Build](https://github.com/allgemeiner-intellekt/SuperCmd/actions/workflows/personal-build.yml) → **Run workflow** with `package: true` and `expected_sha`.
+   - Browser: [Personal macOS Build](https://github.com/allgemeiner-intellekt/Griff/actions/workflows/personal-build.yml) → **Run workflow** with `package: true` and `expected_sha`.
    - If the ref has moved, target a branch or tag at the exact commit rather than
      substituting a newer tip. A new workflow file becomes dispatchable only
      after it lands on `main`.
 3. Verify the run matches the exact commit SHA and record both the SHA and run
    URL. A checks-only run does not produce an installer.
-4. For installer builds, download `supercmd-macos-arm64-<sha>` via
+4. For installer builds, download `griff-macos-arm64-<sha>` via
    `personal-build.mjs download` and verify its manifest and `SHA256SUMS`.
    Preserve verified installers separately if needed beyond workflow retention.
 
@@ -50,10 +50,11 @@ consuming local resources.
   ([sign-macos.cjs](../../../scripts/sign-macos.cjs)) paired with the workflow's
   `--verify` step. `mac.identity: null` alone leaves a linker-only signature
   that breaks macOS TCC identity matching.
-- **In-app updates disabled**: keep `supercmd.updatesEnabled: false` in
+- **In-app updates disabled**: keep `griff.updatesEnabled: false` in
   `package.json` (`ensureAppUpdaterConfigured` checks it before loading the
   updater; `--publish never` alone does not disable runtime checks).
 - **Local replacement**: installing or replacing the running app is a separate
-  task. Ad-hoc builds may require the owner to re-approve Gatekeeper or re-grant
+  task; the first switch from SuperCmd follows
+  [migrate-from-supercmd](../migrate-from-supercmd/SKILL.md). Ad-hoc builds may require the owner to re-approve Gatekeeper or re-grant
   macOS TCC permissions; leave security switches to the owner and keep existing
   encrypted storage intact.

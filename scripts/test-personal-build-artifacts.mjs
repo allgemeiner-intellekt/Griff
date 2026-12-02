@@ -11,15 +11,15 @@ const commit = 'a'.repeat(40);
 const id = '12345';
 
 test('artifact helper verifies provenance and detects installer corruption', (t) => {
-  const directory = mkdtempSync(join(tmpdir(), 'supercmd-provenance-'));
+  const directory = mkdtempSync(join(tmpdir(), 'griff-provenance-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const installer = join(directory, 'SuperCmd-1.0.26-arm64.dmg');
+  const installer = join(directory, 'Griff-1.0.0-arm64.dmg');
   writeFileSync(installer, 'test installer bytes');
   execFileSync(process.execPath, [helper, 'manifest', directory], {
     env: {
       ...process.env,
       GITHUB_ACTIONS: 'true',
-      GITHUB_REPOSITORY: 'allgemeiner-intellekt/SuperCmd',
+      GITHUB_REPOSITORY: 'allgemeiner-intellekt/Griff',
       GITHUB_SHA: commit,
       GITHUB_RUN_ID: id,
     },
@@ -41,4 +41,21 @@ test('artifact helper verifies provenance and detects installer corruption', (t)
   const corrupted = spawnSync(process.execPath, [helper, 'verify', directory, commit, id]);
   assert.notEqual(corrupted.status, 0);
   assert.match(corrupted.stderr.toString(), /Checksum mismatch/);
+});
+
+test('artifact helper rejects installers that are not named Griff', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'griff-provenance-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, 'SuperCmd-1.0.30-arm64.dmg'), 'old installer bytes');
+  const result = spawnSync(process.execPath, [helper, 'manifest', directory], {
+    env: {
+      ...process.env,
+      GITHUB_ACTIONS: 'true',
+      GITHUB_REPOSITORY: 'allgemeiner-intellekt/Griff',
+      GITHUB_SHA: commit,
+      GITHUB_RUN_ID: id,
+    },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr.toString(), /Unexpected DMG architecture or name/);
 });

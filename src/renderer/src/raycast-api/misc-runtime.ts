@@ -5,6 +5,7 @@
 
 import { getExtensionContext, type LaunchType } from './index';
 import { getCurrentScopedExtensionContext } from './context-scope-runtime';
+import { buildAppDeepLink } from '../../../shared/app-identity';
 
 export interface PreferenceValues {
   [name: string]: any;
@@ -215,7 +216,7 @@ export function createDeeplink(
       for (const arg of options.arguments) params.append('arguments', arg);
     }
     const qs = params.toString();
-    return `supercmd://script-commands/${encodeURIComponent(options.command)}${qs ? `?${qs}` : ''}`;
+    return `${buildAppDeepLink('script-commands', options.command)}${qs ? `?${qs}` : ''}`;
   }
 
   const ctx = getExtensionContext();
@@ -233,5 +234,5 @@ export function createDeeplink(
   }
 
   const qs = params.toString();
-  return `supercmd://extensions/${encodeURIComponent(owner)}/${encodeURIComponent(extName)}/${encodeURIComponent(options.command)}${qs ? `?${qs}` : ''}`;
+  return `${buildAppDeepLink('extensions', owner, extName, options.command)}${qs ? `?${qs}` : ''}`;
 }

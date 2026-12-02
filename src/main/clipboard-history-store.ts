@@ -5,7 +5,7 @@
  * replacement, eviction, and the lifetime of each entry together with its
  * image. It has no Electron dependency so tests can drive it in a temp dir.
  *
- * Supported environment (the owner's decision): one SuperCmd instance runs at a
+ * Supported environment (the owner's decision): one Griff instance runs at a
  * time; the history directory and its files are created by the app itself; no
  * other program rewrites them while the app runs. Nothing outside that is
  * guaranteed.

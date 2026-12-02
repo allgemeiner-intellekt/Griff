@@ -74,7 +74,7 @@
     "auto": "自動"
   },
   "settings": {
-    "title": "SuperCmd 設定",
+    "title": "Griff 設定",
     "tabs": {
       "general": "一般",
       "ai": "AI",
@@ -86,13 +86,13 @@
       "loading": "正在載入設定...",
       "launcherShortcut": {
         "title": "啟動器快捷鍵",
-        "description": "設定開啟和關閉 SuperCmd 的全域快捷鍵。",
+        "description": "設定開啟和關閉 Griff 的全域快捷鍵。",
         "updated": "快捷鍵已更新",
         "failed": "設定失敗，快捷鍵可能已被其他應用程式占用。"
       },
       "startAtLogin": {
         "title": "登入時啟動",
-        "description": "在您登入系統時自動啟動 SuperCmd。",
+        "description": "在您登入系統時自動啟動 Griff。",
         "enabled": "已開啟",
         "disabled": "已關閉"
       },
@@ -177,7 +177,7 @@
       "about": {
         "title": "關於",
         "description": "版本資訊。",
-        "version": "SuperCmd v{version}"
+        "version": "Griff v{version}"
       },
       "autoQuit": {
         "title": "自動退出",
@@ -264,7 +264,7 @@
       },
       "hotkeyUpdated": "快捷鍵已更新。",
       "hotkeyRemoved": "快捷鍵已移除。",
-      "hotkeyDuplicate": "快捷鍵已被其他 SuperCmd 命令使用。",
+      "hotkeyDuplicate": "快捷鍵已被其他 Griff 命令使用。",
       "hotkeyUnavailable": "快捷鍵不可用。它可能已被 macOS 或其他應用程式占用。"
     },
     "extensions": {
@@ -272,8 +272,8 @@
       "loading": "正在載入擴充功能設定...",
       "builtIn": {
         "superCmd": {
-          "title": "SuperCmd",
-          "description": "SuperCmd 內建指令"
+          "title": "Griff",
+          "description": "Griff 內建指令"
         },
         "scriptCommands": {
           "title": "指令碼命令",
@@ -349,7 +349,7 @@
       "noPreferences": "沒有偏好設定",
       "clipboardBlacklist": {
         "title": "忽略的應用程式",
-        "description": "當以下應用程式在最前景時，複製的內容不會儲存到 SuperCmd 的剪貼簿歷史。",
+        "description": "當以下應用程式在最前景時，複製的內容不會儲存到 Griff 的剪貼簿歷史。",
         "add": "新增應用程式",
         "remove": "移除",
         "empty": "未封鎖任何應用程式。所有應用程式的複製都會儲存到剪貼簿歷史。",
@@ -362,7 +362,7 @@
       "loggedIn": "已登入 {name}",
       "uninstall": {
         "title": "解除安裝 \"{name}\"？",
-        "description": "此擴充功能及其命令將從 SuperCmd 中移除。",
+        "description": "此擴充功能及其命令將從 Griff 中移除。",
         "cancel": "取消",
         "confirm": "解除安裝",
         "uninstalling": "正在解除安裝...",
@@ -382,7 +382,7 @@
       },
       "appSearchScope": {
         "title": "應用程式搜尋範圍",
-        "description": "SuperCmd 在這些目錄中掃描已安裝的應用程式以顯示在啟動器中。",
+        "description": "Griff 在這些目錄中掃描已安裝的應用程式以顯示在啟動器中。",
         "add": "新增目錄",
         "remove": "移除",
         "empty": "未新增自訂目錄。將使用系統預設的應用程式目錄。",
@@ -390,7 +390,7 @@
         "removed": "目錄已從搜尋範圍移除。",
         "duplicate": "目錄已在清單中。",
         "failed": "更新搜尋範圍失敗。",
-        "restartHint": "重新啟動 SuperCmd 後目錄變更才會生效。"
+        "restartHint": "重新啟動 Griff 後目錄變更才會生效。"
       },
       "emojiPicker": {
         "enabled": "啟用表情符號選擇器",
@@ -449,7 +449,7 @@
       },
       "menuBarIcon": {
         "title": "選單列圖示",
-        "description": "在 macOS 選單列中顯示 SuperCmd 圖示。",
+        "description": "在 macOS 選單列中顯示 Griff 圖示。",
         "label": "顯示選單列圖示"
       },
       "navigationStyle": {
@@ -462,7 +462,7 @@
       },
       "popToRootSearch": {
         "title": "返回根搜尋",
-        "description": "重新開啟 SuperCmd 時,經過此延遲後返回根搜尋;否則先前開啟的擴充功能或檢視會保持開啟。",
+        "description": "重新開啟 Griff 時,經過此延遲後返回根搜尋;否則先前開啟的擴充功能或檢視會保持開啟。",
         "option": {
           "immediately": "立即",
           "5s": "5 秒後",
@@ -524,7 +524,7 @@
           "noneAdded": "尚未加入瀏覽器個人檔案",
           "profileRowDetail": "歷史記錄：{historyCount} 個 URL · 書籤：{bookmarkCount} · 分頁：{tabCount} 個",
           "profileSupportNote": "個人檔案支援目前僅包含 Chromium 瀏覽器。Safari 和 Firefox 支援將於稍後加入。",
-          "enabledProfiles": "已為 SuperCmd 瀏覽器歷史啟用 {count} 個個人檔案。",
+          "enabledProfiles": "已為 Griff 瀏覽器歷史啟用 {count} 個個人檔案。",
           "defaultProfile": "預設"
         },
         "importedData": {
@@ -561,7 +561,7 @@
         },
         "alphaWarning": {
           "title": "Alpha 版瀏覽器整合",
-          "description": "瀏覽器搜尋目前需要 SuperCmd 瀏覽器擴充功能，且僅支援 Chromium 系列瀏覽器。Firefox 和 Safari 將稍後支援。",
+          "description": "瀏覽器搜尋目前需要 Griff 瀏覽器擴充功能，且僅支援 Chromium 系列瀏覽器。Firefox 和 Safari 將稍後支援。",
           "devMode": "若要立即連接瀏覽器，請開啟瀏覽器的擴充功能頁面，啟用開發人員模式，然後選擇「載入未封裝項目」，並選取 browser-extension 資料夾。",
           "temporary": "（這是在擴充功能發佈到商店之前的臨時步驟。）"
         }
@@ -853,12 +853,12 @@
       "copyRejected": "無法拷貝此項目。",
       "editFailed": "無法儲存此變更。",
       "editUnreadable": "歷史檔案無法讀取，未執行此變更。",
-      "unreadable": "歷史檔案無法讀取，已原樣保留。新拷貝的內容只保留到 SuperCmd 結束。",
+      "unreadable": "歷史檔案無法讀取，已原樣保留。新拷貝的內容只保留到 Griff 結束。",
       "unsaved": "部分最近拷貝的內容尚未儲存到磁碟。",
       "loadFailed": "無法載入剪貼簿歷史。",
       "itemChanged": "該項目已變更，請確認後重試。",
-      "editConflict": "歷史檔案已被 SuperCmd 以外的程式修改，未執行此變更。",
-      "conflict": "歷史檔案已被 SuperCmd 以外的程式修改，已原樣保留。新拷貝的內容只保留到 SuperCmd 重新啟動。"
+      "editConflict": "歷史檔案已被 Griff 以外的程式修改，未執行此變更。",
+      "conflict": "歷史檔案已被 Griff 以外的程式修改，已原樣保留。新拷貝的內容只保留到 Griff 重新啟動。"
     }
   },
   "snippets": {
@@ -943,7 +943,7 @@
     "previousDisplay": "上一個顯示器"
   },
   "onboarding": {
-    "welcome": "歡迎使用 SuperCmd",
+    "welcome": "歡迎使用 Griff",
     "description": "您的 macOS 生產力啟動器",
     "getStarted": "開始使用",
     "skip": "略過",
@@ -977,13 +977,13 @@
         "inputMonitoringDescription": "用於 HyperKey 和全域按鍵監控。"
       },
       "permissionNotes": {
-        "homeFolder": "出現提示時請選擇你的 Home 資料夾；如果需要，再到「檔案與資料夾」裡啟用 SuperCmd。",
-        "inputMonitoring": "在「輸入監控」裡點擊左下角「+」，從 Applications 資料夾手動加入 SuperCmd。"
+        "homeFolder": "出現提示時請選擇你的 Home 資料夾；如果需要，再到「檔案與資料夾」裡啟用 Griff。",
+        "inputMonitoring": "在「輸入監控」裡點擊左下角「+」，從 Applications 資料夾手動加入 Griff。"
       },
       "final": {
-        "title": "最後一步：從任何地方啟動 SuperCmd",
-        "description": "現在按一次你的全域快捷鍵，從任何 App 裡啟動 SuperCmd。",
-        "nextStep": "下一步：在 SuperCmd 設定 → 擴充功能中為 Inline AI Prompt 設定快捷鍵，隨處使用 AI。"
+        "title": "最後一步：從任何地方啟動 Griff",
+        "description": "現在按一次你的全域快捷鍵，從任何 App 裡啟動 Griff。",
+        "nextStep": "下一步：在 Griff 設定 → 擴充功能中為 Inline AI Prompt 設定快捷鍵，隨處使用 AI。"
       },
       "setupDescription": "設定啟動器快捷鍵和隱私權限。",
       "setupSummary": "啟動器快捷鍵與權限",

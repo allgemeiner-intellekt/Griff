@@ -28,6 +28,7 @@ import { formatShortcutForDisplay } from './hyper-key';
 import { renderQuickLinkIconGlyph } from './quicklink-icons';
 import { scoreRootSearchFields } from './root-search-ranking';
 import { getTranslitVariant } from './transliterate';
+import { APP_NAME } from '../../../shared/app-identity';
 
 export interface LauncherAction {
   id: string;
@@ -430,9 +431,9 @@ export function formatShortcutLabel(shortcut: string): string {
   return formatShortcutForDisplay(shortcut).replace(/ \+ /g, ' ');
 }
 
-export function isSuperCmdAppTitle(title: string): boolean {
+export function isOwnAppTitle(title: string): boolean {
   const key = String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-  return key === 'supercmd' || key === 'supercmd';
+  return key === APP_NAME.toLowerCase();
 }
 
 export function isSuperCmdSystemCommand(commandId: string): boolean {
@@ -457,7 +458,7 @@ export function renderSuperCmdLogoIcon(): React.ReactNode {
 }
 
 export function getCommandDisplayTitle(command: CommandInfo, t?: Translator): string {
-  if (command.category === 'app' && isSuperCmdAppTitle(command.title)) return 'SuperCmd';
+  if (command.category === 'app' && isOwnAppTitle(command.title)) return APP_NAME;
   if (t) {
     switch (String(command.id || '').trim()) {
       case 'system-open-settings':
@@ -929,7 +930,7 @@ function renderWindowManagementCommandIcon(commandId: string): React.ReactNode |
 }
 
 export function renderCommandIcon(command: CommandInfo): React.ReactNode {
-  if (command.category === 'app' && isSuperCmdAppTitle(command.title)) {
+  if (command.category === 'app' && isOwnAppTitle(command.title)) {
     return renderSuperCmdLogoIcon();
   }
   if (command.iconDataUrl) {

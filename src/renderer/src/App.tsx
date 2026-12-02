@@ -452,7 +452,7 @@ const App: React.FC = () => {
 
   const cursorPromptPortalTarget = useDetachedPortalWindow(showCursorPrompt, {
     name: 'supercmd-prompt-window',
-    title: 'SuperCmd Prompt',
+    title: 'Griff Prompt',
     width: 500,
     height: 132,
     anchor: 'caret',
@@ -463,7 +463,7 @@ const App: React.FC = () => {
 
   const windowManagerPortalTarget = useDetachedPortalWindow(showWindowManager, {
     name: 'supercmd-window-manager-window',
-    title: 'SuperCmd Window Manager',
+    title: 'Griff Window Manager',
     width: 380,
     height: 276,
     anchor: 'bottom-right',
@@ -882,7 +882,7 @@ const App: React.FC = () => {
           setShowFileSearch(false);
           setExtensionPreferenceSetup(null);
         } else {
-          // No-view hotkey commands never call showWindow(), so SuperCmd never
+          // No-view hotkey commands never call showWindow(), so Griff never
           // takes focus — the user's active app keeps focus throughout.
           // activateLastFrontmostApp() is intentionally NOT called here: it
           // uses stale lastFrontmostApp data and can activate the wrong app.

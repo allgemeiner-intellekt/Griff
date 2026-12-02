@@ -1,7 +1,7 @@
 /**
  * Extension API Client
  *
- * Talks to the supercmd-backend for extension discovery, search,
+ * Talks to the upstream SuperCmd backend for extension discovery, search,
  * and download. Replaces direct git/GitHub interactions as the
  * primary path; git sparse-checkout is kept as a fallback only.
  */
@@ -12,7 +12,7 @@ import { loadSettings } from './settings-store';
 
 import type { CatalogEntry } from './extension-registry';
 
-// const DEFAULT_API_URL = 'http://localhost:3001'; //'https://api.supercmd.com';
+// Upstream SuperCmd backend; see https://github.com/allgemeiner-intellekt/Griff/issues/25
 const DEFAULT_API_URL = 'https://api.supercmd.sh';
 const REQUEST_TIMEOUT = 30_000;
 
@@ -46,7 +46,7 @@ function jsonRequest<T>(
       port: fullUrl.port || (isHttps ? 443 : 80),
       path: fullUrl.pathname + fullUrl.search,
       headers: {
-        'User-Agent': 'SuperCmd',
+        'User-Agent': 'Griff',
         Accept: 'application/json',
         ...(payload
           ? {
@@ -241,37 +241,5 @@ export async function getExtensionScreenshotsFromAPI(
     );
   } catch {
     return [];
-  }
-}
-
-/** Report an install event to the backend (fire-and-forget). */
-export async function reportInstall(
-  name: string,
-  machineId?: string,
-): Promise<void> {
-  try {
-    await jsonRequest<{ ok: boolean }>(
-      'POST',
-      `/extensions/${encodeURIComponent(name)}/install`,
-      machineId ? { machineId } : {},
-    );
-  } catch (err) {
-    console.warn('Failed to report install:', err);
-  }
-}
-
-/** Report an uninstall event to the backend (fire-and-forget). */
-export async function reportUninstall(
-  name: string,
-  machineId?: string,
-): Promise<void> {
-  try {
-    await jsonRequest<{ ok: boolean }>(
-      'POST',
-      `/extensions/${encodeURIComponent(name)}/uninstall`,
-      machineId ? { machineId } : {},
-    );
-  } catch (err) {
-    console.warn('Failed to report uninstall:', err);
   }
 }

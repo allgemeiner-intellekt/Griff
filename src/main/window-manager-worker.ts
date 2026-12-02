@@ -90,11 +90,12 @@ function isSelfManagedWindow(info: NodeWindowInfo | null): boolean {
     // Worker runs as a child process of Electron main.
     if (pid === process.ppid) return true;
   }
-  const title = String(info.title || '').toLowerCase();
-  if (title.includes('supercmd')) return true;
+  // Runs unpacked outside app.asar, so it cannot import src/shared; keep
+  // these in sync with APP_NAME in src/shared/app-identity.ts.
   const appPath = String(info.path || '');
-  if (appPath.includes('SuperCmd.app')) return true;
-  return false;
+  if (appPath) return appPath.includes('/Griff.app/');
+  const title = String(info.title || '');
+  return title === 'Griff' || title.startsWith('Griff ');
 }
 
 function getWindowsRaw(): any[] {
