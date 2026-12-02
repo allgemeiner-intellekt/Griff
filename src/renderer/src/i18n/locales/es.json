@@ -844,7 +844,22 @@
     "delete": "Eliminar",
     "copy": "Copiar",
     "paste": "Pegar",
-    "searchPlaceholder": "Search clipboard history..."
+    "searchPlaceholder": "Search clipboard history...",
+    "confirmDeleteAll": "¿Eliminar todas las entradas del portapapeles? Las fijadas se conservan.",
+    "notices": {
+      "itemGone": "Esa entrada ya no existe.",
+      "pasteFailed": "No se pudo pegar. El contenido está en el portapapeles.",
+      "pasteRejected": "No se pudo pegar esta entrada.",
+      "copyRejected": "No se pudo copiar esta entrada.",
+      "editFailed": "No se pudo guardar el cambio.",
+      "editUnreadable": "No se puede leer el archivo del historial, por lo que no se hizo el cambio.",
+      "unreadable": "No se puede leer el archivo del historial y se dejó intacto. Las copias nuevas se conservan hasta cerrar SuperCmd.",
+      "unsaved": "Algunas copias recientes aún no se han guardado en el disco.",
+      "loadFailed": "No se pudo cargar el historial del portapapeles.",
+      "itemChanged": "Esa entrada cambió. Revísala e inténtalo de nuevo.",
+      "editConflict": "El archivo del historial se modificó fuera de SuperCmd, por lo que no se hizo el cambio.",
+      "conflict": "El archivo del historial se modificó fuera de SuperCmd y se dejó intacto. Las copias nuevas se conservan hasta reiniciar SuperCmd."
+    }
   },
   "snippets": {
     "title": "Fragmentos",

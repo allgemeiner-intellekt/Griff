@@ -6,6 +6,13 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  ClipboardActivation,
+  ClipboardDetail,
+  ClipboardOffsetContent,
+  ClipboardQuery,
+  ClipboardQueryResult,
+} from '../shared/clipboard-view';
 
 // In sandboxed preload, require('os') is NOT available.
 // Use process.env which IS available in preload.
@@ -83,7 +90,7 @@ const electronAPI = {
     ipcRenderer.invoke('get-last-frontmost-app'),
   restoreLastFrontmostApp: (): Promise<boolean> =>
     ipcRenderer.invoke('restore-last-frontmost-app'),
-  onWindowShown: (callback: (payload?: { mode?: 'default' | 'onboarding' | 'prompt'; systemCommandId?: string; selectedTextSnapshot?: string }) => void) => {
+  onWindowShown: (callback: (payload?: { mode?: 'default' | 'onboarding' | 'prompt'; systemCommandId?: string; selectedTextSnapshot?: string; clipboardSessionKept?: boolean }) => void) => {
     const listener = (_event: any, payload: any) => callback(payload);
     ipcRenderer.on('window-shown', listener);
     return () => {
@@ -587,26 +594,46 @@ const electronAPI = {
     ipcRenderer.invoke('run-sqlite-query', dbPath, query),
 
   // ─── Clipboard Manager ────────────────────────────────────────────
-  clipboardGetHistory: (): Promise<any[]> =>
-    ipcRenderer.invoke('clipboard-get-history'),
-  clipboardSearch: (query: string): Promise<any[]> =>
-    ipcRenderer.invoke('clipboard-search', query),
-  clipboardClearHistory: (): Promise<void> =>
+  clipboardSessionOpen: (sessionId: string): Promise<void> =>
+    ipcRenderer.invoke('clipboard-session-open', sessionId),
+  clipboardSessionClose: (sessionId: string): Promise<void> =>
+    ipcRenderer.invoke('clipboard-session-close', sessionId),
+  clipboardSessionQuery: (sessionId: string, query: ClipboardQuery): Promise<ClipboardQueryResult | null> =>
+    ipcRenderer.invoke('clipboard-session-query', sessionId, query),
+  clipboardSessionItem: (sessionId: string, id: string): Promise<ClipboardDetail | null> =>
+    ipcRenderer.invoke('clipboard-session-item', sessionId, id),
+  onClipboardSessionChanged: (callback: (sessionId: string) => void) => {
+    const listener = (_event: any, sessionId: string) => callback(sessionId);
+    ipcRenderer.on('clipboard-session-changed', listener);
+    return () => {
+      ipcRenderer.removeListener('clipboard-session-changed', listener);
+    };
+  },
+  onClipboardSessionEnded: (callback: (sessionId: string, restart: boolean) => void) => {
+    const listener = (_event: any, sessionId: string, restart: boolean) => callback(sessionId, restart);
+    ipcRenderer.on('clipboard-session-ended', listener);
+    return () => {
+      ipcRenderer.removeListener('clipboard-session-ended', listener);
+    };
+  },
+  clipboardReadOffset: (offset: number): Promise<ClipboardOffsetContent | null> =>
+    ipcRenderer.invoke('clipboard-read-offset', offset),
+  clipboardClearHistory: (): Promise<string[]> =>
     ipcRenderer.invoke('clipboard-clear-history'),
   clipboardDeleteItem: (id: string): Promise<boolean> =>
     ipcRenderer.invoke('clipboard-delete-item', id),
-  clipboardCopyItem: (id: string): Promise<boolean> =>
-    ipcRenderer.invoke('clipboard-copy-item', id),
-  clipboardPasteItem: (id: string): Promise<boolean> =>
-    ipcRenderer.invoke('clipboard-paste-item', id),
-  clipboardTogglePin: (id: string): Promise<any | null> =>
+  clipboardCopyItem: (sessionId: string, id: string, version: string): Promise<ClipboardActivation> =>
+    ipcRenderer.invoke('clipboard-copy-item', sessionId, id, version),
+  clipboardPasteItem: (sessionId: string, id: string, version: string): Promise<ClipboardActivation> =>
+    ipcRenderer.invoke('clipboard-paste-item', sessionId, id, version),
+  clipboardTogglePin: (id: string): Promise<boolean> =>
     ipcRenderer.invoke('clipboard-toggle-pin', id),
   clipboardMovePinned: (id: string, direction: 'up' | 'down'): Promise<boolean> =>
     ipcRenderer.invoke('clipboard-move-pinned', id, direction),
-  clipboardSaveAsSnippet: (id: string): Promise<any | null> =>
-    ipcRenderer.invoke('clipboard-save-as-snippet', id),
-  clipboardSaveAsFile: (id: string): Promise<boolean> =>
-    ipcRenderer.invoke('clipboard-save-as-file', id),
+  clipboardSaveAsSnippet: (id: string, version: string): Promise<any | null> =>
+    ipcRenderer.invoke('clipboard-save-as-snippet', id, version),
+  clipboardSaveAsFile: (id: string, version: string): Promise<boolean> =>
+    ipcRenderer.invoke('clipboard-save-as-file', id, version),
   clipboardSetEnabled: (enabled: boolean): Promise<void> =>
     ipcRenderer.invoke('clipboard-set-enabled', enabled),
   clipboardWrite: (payload: { text?: string; html?: string; file?: string }): Promise<boolean> =>

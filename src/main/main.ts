@@ -92,18 +92,23 @@ import { startElectronMemoryDiagnostics } from './memory-diagnostics-electron';
 import {
   startClipboardMonitor,
   stopClipboardMonitor,
-  getClipboardHistory,
   clearClipboardHistory,
   deleteClipboardItem,
   copyItemToClipboard,
   getClipboardItemById,
-  searchClipboardHistory,
   setClipboardMonitorEnabled,
   setClipboardAppBlacklist,
   togglePinClipboardItem,
   moveClipboardPinnedItem,
   pruneClipboardHistoryOlderThan,
+  getClipboardHistoryStore,
+  renderClipboardThumbnail,
 } from './clipboard-manager';
+import { readClipboardOffset, resolveClipboardItem } from './clipboard-history-query';
+import { shouldRepeatCommand, shouldRetryShow } from './launcher-show';
+import { createClipboardSessions } from './clipboard-session';
+import { createClipboardThumbnails } from './clipboard-thumbnails';
+import type { ClipboardQuery } from '../shared/clipboard-view';
 import {
   initSnippetStore,
   getAllSnippets,
@@ -1079,6 +1084,7 @@ let pendingNoteJson: string | null = null;
 let canvasWindow: InstanceType<typeof BrowserWindow> | null = null;
 let pendingCanvasJson: string | null = null;
 let isVisible = false;
+let launcherShowCount = 0;
 let stopMemoryDiagnostics: () => void = () => {};
 let isAppQuitting = false;
 let suppressBlurHide = false; // When true, blur won't hide the window (used during file dialogs)
@@ -3346,7 +3352,27 @@ let lastLauncherSelectionSnapshotAt = 0;
 
 const LAUNCHER_SELECTION_SNAPSHOT_TTL_MS = 15_000;
 
+const clipboardSessions = createClipboardSessions({
+  store: getClipboardHistoryStore,
+  thumbnails: createClipboardThumbnails({ render: renderClipboardThumbnail }),
+  timeoutMs: () => loadSettings().popToRootSearchTimeoutSeconds * 1000,
+  isLauncherVisible: () => isVisible,
+  hideLauncher: () => hideWindow(),
+  // If the AI prompt window is open, text goes into its textarea instead.
+  divertPaste: (item) => {
+    if (!promptWindow || promptWindow.isDestroyed() || !promptWindow.isVisible()) return false;
+    if ((item.type !== 'text' && item.type !== 'url') || !item.content) return false;
+    if (isVisible) hideWindow();
+    promptWindow.webContents.send('prompt-insert-text', item.content);
+    promptWindow.focus();
+    return true;
+  },
+  writeToPasteboard: copyItemToClipboard,
+  hideAndPaste: () => hideAndPaste(),
+});
+
 function emitWindowHidden(): void {
+  clipboardSessions.launcherHidden();
   try {
     mainWindow?.webContents.send('window-hidden');
   } catch {}
@@ -4148,6 +4174,7 @@ function handleOAuthCallbackUrl(rawUrl: string): void {
     // (triggered by macOS when the deep link brings the app forward)
     // skips calling openLauncherFromUserEntry().
     isVisible = true;
+    clipboardSessions.launcherShown();
     if (!mainWindow.isVisible()) {
       mainWindow.show();
     }
@@ -5868,6 +5895,7 @@ async function showWindow(options?: { systemCommandId?: string }): Promise<void>
   // AeroSpace, tiling WMs, and macOS Space transitions can fire blur
   // immediately after show, causing the window to flash then close.
   showWindowBlurGraceUntil = Date.now() + 400;
+  const showCount = ++launcherShowCount;
 
   setLauncherOverlayTopmost(true);
 
@@ -5975,7 +6003,10 @@ async function showWindow(options?: { systemCommandId?: string }): Promise<void>
   mainWindow.moveTop();
   isVisible = true;
 
-  mainWindow.webContents.send('window-shown', windowShownPayload);
+  mainWindow.webContents.send('window-shown', {
+    ...windowShownPayload,
+    clipboardSessionKept: clipboardSessions.launcherShown(),
+  });
 
   if (selectionSnapshotPromise) {
     void selectionSnapshotPromise.then((snapshot) => {
@@ -6006,6 +6037,7 @@ async function showWindow(options?: { systemCommandId?: string }): Promise<void>
   // First launch after app reopen can race with macOS activation; retry once.
   setTimeout(() => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!shouldRetryShow({ visible: isVisible, show: showCount, latestShow: launcherShowCount })) return;
     if (mainWindow.isVisible()) return;
     try {
       mainWindow.show();
@@ -7190,10 +7222,12 @@ async function openLauncherAndRunSystemCommand(
       });
     }
     if (routedViaWindowShown) {
+      const showCount = launcherShowCount;
       // Fallback dispatch after show. This avoids missing onboarding on first
       // app-open when renderer listeners are still attaching.
       setTimeout(() => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (!shouldRepeatCommand(commandId, { visible: isVisible, show: showCount, latestShow: launcherShowCount })) return;
         mainWindow.webContents.send('run-system-command', commandId);
       }, 180);
     } else {
@@ -9683,6 +9717,11 @@ app.whenReady().then(async () => {
   protocol.handle('sc-clipboard', (request: any) => {
     try {
       const url = new URL(request.url);
+      if (url.hostname === 'thumbnail') {
+        return clipboardSessions.thumbnail(decodeURIComponent(url.pathname.slice(1))).then((png) => png
+          ? new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png', 'cache-control': 'no-store' } })
+          : new Response('Not Found', { status: 404 }));
+      }
       let filePath = decodeURIComponent(url.pathname || '');
       if (process.platform === 'win32' && /^\/[a-zA-Z]:/.test(filePath)) {
         filePath = filePath.slice(1);
@@ -12214,57 +12253,52 @@ return appURL's |path|() as text`,
 
   // ─── IPC: Clipboard Manager ─────────────────────────────────────
 
-  ipcMain.handle('clipboard-get-history', () => {
-    return getClipboardHistory();
+  ipcMain.handle('clipboard-session-open', (event: any, sessionId: string) => {
+    clipboardSessions.open(event.sender, sessionId);
   });
 
-  ipcMain.handle('clipboard-search', (_event: any, query: string) => {
-    return searchClipboardHistory(query);
+  ipcMain.handle('clipboard-session-close', (event: any, sessionId: string) => {
+    clipboardSessions.close(event.sender, sessionId);
+  });
+
+  ipcMain.handle('clipboard-session-query', (event: any, sessionId: string, query: ClipboardQuery) => {
+    return clipboardSessions.query(event.sender, sessionId, query);
+  });
+
+  ipcMain.handle('clipboard-session-item', (event: any, sessionId: string, id: string) => {
+    return clipboardSessions.item(event.sender, sessionId, id);
+  });
+
+  ipcMain.handle('clipboard-read-offset', (_event: any, offset: number) => {
+    return readClipboardOffset(getClipboardHistoryStore().list(), offset);
   });
 
   ipcMain.handle('clipboard-clear-history', () => {
-    clearClipboardHistory();
+    return clearClipboardHistory();
   });
 
   ipcMain.handle('clipboard-delete-item', (_event: any, id: string) => {
     return deleteClipboardItem(id);
   });
 
-  ipcMain.handle('clipboard-copy-item', (_event: any, id: string) => {
-    return copyItemToClipboard(id);
+  ipcMain.handle('clipboard-copy-item', (event: any, sessionId: string, id: string, version: string) => {
+    return clipboardSessions.copy(event.sender, sessionId, id, version);
   });
 
-  ipcMain.handle('clipboard-paste-item', async (_event: any, id: string) => {
-    // If the AI prompt window is open, redirect text into its textarea instead.
-    if (promptWindow && !promptWindow.isDestroyed() && promptWindow.isVisible()) {
-      const item = getClipboardItemById(id);
-      if (item && (item.type === 'text' || item.type === 'url')) {
-        const text = String(item.content || '');
-        if (text) {
-          if (isVisible) hideWindow();
-          promptWindow.webContents.send('prompt-insert-text', text);
-          promptWindow.focus();
-          return true;
-        }
-      }
-    }
-
-    const success = copyItemToClipboard(id);
-    if (!success) return false;
-
-    return await hideAndPaste();
+  ipcMain.handle('clipboard-paste-item', (event: any, sessionId: string, id: string, version: string) => {
+    return clipboardSessions.paste(event.sender, sessionId, id, version);
   });
 
   ipcMain.handle('clipboard-toggle-pin', (_event: any, id: string) => {
-    return togglePinClipboardItem(id);
+    return togglePinClipboardItem(id) !== null;
   });
 
   ipcMain.handle('clipboard-move-pinned', (_event: any, id: string, direction: 'up' | 'down') => {
     return moveClipboardPinnedItem(id, direction);
   });
 
-  ipcMain.handle('clipboard-save-as-snippet', (_event: any, id: string) => {
-    const item = getClipboardItemById(id);
+  ipcMain.handle('clipboard-save-as-snippet', (_event: any, id: string, version: string) => {
+    const item = resolveClipboardItem(getClipboardItemById, id, version);
     if (!item) return null;
     if (item.type !== 'text' && item.type !== 'url') return null;
 
@@ -12285,8 +12319,8 @@ return appURL's |path|() as text`,
     return created;
   });
 
-  ipcMain.handle('clipboard-save-as-file', async (event: any, id: string) => {
-    const item = getClipboardItemById(id);
+  ipcMain.handle('clipboard-save-as-file', async (event: any, id: string, version: string) => {
+    const item = resolveClipboardItem(getClipboardItemById, id, version);
     if (!item) return false;
 
     suppressBlurHide = true;

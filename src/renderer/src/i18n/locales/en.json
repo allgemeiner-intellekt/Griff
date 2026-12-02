@@ -844,7 +844,22 @@
     "delete": "Delete",
     "copy": "Copy",
     "paste": "Paste",
-    "searchPlaceholder": "Search clipboard history..."
+    "searchPlaceholder": "Search clipboard history...",
+    "confirmDeleteAll": "Delete all clipboard entries? Pinned entries are kept.",
+    "notices": {
+      "itemGone": "That entry no longer exists.",
+      "pasteFailed": "Couldn't paste. It is on the clipboard.",
+      "pasteRejected": "Couldn't paste this entry.",
+      "copyRejected": "Couldn't copy this entry.",
+      "editFailed": "The change couldn't be saved.",
+      "editUnreadable": "The history file can't be read, so this change wasn't made.",
+      "unreadable": "The history file can't be read and was left untouched. New copies last until SuperCmd quits.",
+      "unsaved": "Some recent copies haven't been saved to disk yet.",
+      "loadFailed": "Couldn't load clipboard history.",
+      "itemChanged": "That entry changed. Check it and try again.",
+      "editConflict": "The history file was changed outside SuperCmd, so this change wasn't made.",
+      "conflict": "The history file was changed outside SuperCmd and was left untouched. New copies last until SuperCmd restarts."
+    }
   },
   "snippets": {
     "title": "Snippets",

@@ -7,20 +7,26 @@
  * - Matches settings window theme
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import { Search, X, Trash2, Copy, Clipboard, Image as ImageIcon, Link, FileText, ArrowLeft, ArrowUp, ArrowDown, Pin, Save, FileDown } from 'lucide-react';
-import type { ClipboardItem } from '../types/electron';
+import type { ClipboardActivation, ClipboardFilter, ClipboardSummary } from '../../shared/clipboard-view';
 import ExtensionActionFooter from './components/ExtensionActionFooter';
+import { useI18n } from './i18n';
+import { ClipboardListController, type ClipboardListApi } from './utils/clipboard-list-controller';
+import { resolveClipboardKey } from './utils/clipboard-keys';
+import { isImeComposing } from './utils/keyboard';
 
 interface ClipboardManagerProps {
   onClose: () => void;
+  /** Main ended the session; `restart` asks for a fresh view in place. */
+  onSessionEnded: (restart: boolean) => void;
 }
 
 function clipboardImageUrl(filePath: string): string {
   // In development the renderer is served on http://localhost, so raw file://
   // URLs are blocked by webSecurity. sc-clipboard:// is a privileged custom
   // protocol that works from any origin and is handled by the main process.
-  return `sc-clipboard://image${encodeURI(filePath)}`;
+  return `sc-clipboard://image${encodeURI(filePath).replace(/#/g, '%23').replace(/\?/g, '%3F')}`;
 }
 
 interface Action {
@@ -36,24 +42,54 @@ type ClipboardStatus = {
   text: string;
 };
 
-function getSearchableText(item: ClipboardItem): string {
-  if (item.type === 'image') {
-    const title = item.metadata?.filename || 'Image';
-    const width = item.metadata?.width;
-    const height = item.metadata?.height;
-    const dimensions = width && height ? `${width}×${height} ${width} ${height}` : '';
-    return `${title} ${dimensions}`;
-  }
-  return item.content;
-}
+const listApi: ClipboardListApi = {
+  open: (sessionId) => window.electron.clipboardSessionOpen(sessionId),
+  close: (sessionId) => window.electron.clipboardSessionClose(sessionId),
+  query: (sessionId, query) => window.electron.clipboardSessionQuery(sessionId, query),
+  item: (sessionId, id) => window.electron.clipboardSessionItem(sessionId, id),
+  onChanged: (listener) => window.electron.onClipboardSessionChanged(listener),
+  onEnded: (listener) => window.electron.onClipboardSessionEnded(listener),
+  paste: (sessionId, id, version) => window.electron.clipboardPasteItem(sessionId, id, version),
+  copy: (sessionId, id, version) => window.electron.clipboardCopyItem(sessionId, id, version),
+  remove: (id) => window.electron.clipboardDeleteItem(id),
+  clear: () => window.electron.clipboardClearHistory(),
+  togglePin: (id) => window.electron.clipboardTogglePin(id),
+  movePinned: (id, direction) => window.electron.clipboardMovePinned(id, direction),
+};
 
-const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
-  const [items, setItems] = useState<ClipboardItem[]>([]);
-  const [filteredItems, setFilteredItems] = useState<ClipboardItem[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [filterType, setFilterType] = useState<'all' | 'text' | 'image' | 'url' | 'file'>('all');
-  const [isLoading, setIsLoading] = useState(true);
+/** Small image for a row. The original is loaded only by the preview. */
+const Thumbnail: React.FC<{ id: string }> = ({ id }) => {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="w-7 h-7 rounded flex-shrink-0 flex items-center justify-center text-[var(--text-muted)]">
+        <ImageIcon className="w-4 h-4" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={`sc-clipboard://thumbnail/${encodeURIComponent(id)}`}
+      alt="Clipboard"
+      loading="lazy"
+      className="w-7 h-7 object-cover rounded flex-shrink-0"
+      onError={() => setFailed(true)}
+    />
+  );
+};
+
+const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose, onSessionEnded }) => {
+  const { t } = useI18n();
+  const onSessionEndedRef = useRef(onSessionEnded);
+  onSessionEndedRef.current = onSessionEnded;
+  const [controller] = useState(() => new ClipboardListController(
+    listApi,
+    (restart) => onSessionEndedRef.current(restart)
+  ));
+  const view = useSyncExternalStore(controller.subscribe, controller.getState);
+  const { text: searchQuery, filter: filterType, items, total, selectedId, selectedIndex, detail } = view;
+  // The item the actions menu was opened for.
+  const [menuTargetId, setMenuTargetId] = useState<string | null>(null);
   const [showActions, setShowActions] = useState(false);
   const [selectedActionIndex, setSelectedActionIndex] = useState(0);
   const [frontmostAppName, setFrontmostAppName] = useState<string | null>(null);
@@ -97,31 +133,12 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
     }, durationMs);
   }, []);
 
-  const loadHistory = useCallback(async (withLoading = false) => {
-    if (withLoading) setIsLoading(true);
-    try {
-      const history = await window.electron.clipboardGetHistory();
-      setItems((prev) => {
-        if (
-          prev.length === history.length &&
-          prev.every((item, idx) =>
-            item.id === history[idx]?.id &&
-            item.timestamp === history[idx]?.timestamp &&
-            Boolean(item.pinned) === Boolean(history[idx]?.pinned)
-          )
-        ) {
-          return prev;
-        }
-        return history;
-      });
-    } catch (e) {
-      console.error('Failed to load clipboard history:', e);
-    }
-    if (withLoading) setIsLoading(false);
-  }, []);
+  useEffect(() => {
+    controller.open();
+    return () => controller.close();
+  }, [controller]);
 
   useEffect(() => {
-    loadHistory(true);
     focusSearchInput();
     const focusTimer = window.setTimeout(() => {
       focusSearchInput();
@@ -130,7 +147,7 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
     return () => {
       window.clearTimeout(focusTimer);
     };
-  }, [loadHistory, focusSearchInput, refreshFrontmostAppName]);
+  }, [focusSearchInput, refreshFrontmostAppName]);
 
   useEffect(() => {
     const cleanupWindowShown = window.electron.onWindowShown(() => {
@@ -150,48 +167,8 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
   }, []);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      void loadHistory(false);
-    }, 750);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [loadHistory]);
-
-  useEffect(() => {
-    let filtered = items;
-
-    if (filterType !== 'all') {
-      filtered = filtered.filter((item) => item.type === filterType);
-    }
-
-    if (searchQuery.trim()) {
-      const lowerQuery = searchQuery.toLowerCase();
-      filtered = filtered.filter((item) =>
-        getSearchableText(item).toLowerCase().includes(lowerQuery)
-      );
-    }
-
-    setFilteredItems(filtered);
-  }, [items, filterType, searchQuery]);
-
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [filterType, searchQuery]);
-
-  useEffect(() => {
-    itemRefs.current = itemRefs.current.slice(0, filteredItems.length);
-  }, [filteredItems.length]);
-
-  useEffect(() => {
-    if (filteredItems.length === 0 && selectedIndex !== 0) {
-      setSelectedIndex(0);
-      return;
-    }
-    if (selectedIndex >= filteredItems.length && filteredItems.length > 0) {
-      setSelectedIndex(filteredItems.length - 1);
-    }
-  }, [filteredItems.length, selectedIndex]);
+    itemRefs.current = itemRefs.current.slice(0, items.length);
+  }, [items.length]);
 
   const scrollToSelected = useCallback(() => {
     const selectedElement = itemRefs.current[selectedIndex];
@@ -211,7 +188,7 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
 
   useEffect(() => {
     scrollToSelected();
-  }, [selectedIndex, scrollToSelected]);
+  }, [selectedIndex, selectedId, scrollToSelected]);
 
   useEffect(() => {
     if (!showActions) return;
@@ -219,80 +196,76 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
     setTimeout(() => actionsOverlayRef.current?.focus(), 0);
   }, [showActions]);
 
-  const handlePasteItem = async (item?: ClipboardItem) => {
-    const itemToPaste = item || filteredItems[selectedIndex];
-    if (!itemToPaste) return;
-    
-    try {
-      // This copies to clipboard, hides window, and simulates Cmd+V
-      await window.electron.clipboardPasteItem(itemToPaste.id);
-    } catch (e) {
-      console.error('Failed to paste item:', e);
-    }
+  // Without a selection the menu still offers "Delete All Entries".
+  const openActions = () => {
+    setMenuTargetId(controller.target()?.id ?? null);
+    setShowActions(true);
+  };
+
+  const closeActions = () => {
+    setShowActions(false);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  // The menu belongs to the item it was opened for.
+  useEffect(() => {
+    if (showActions && (menuTargetId !== selectedId || !view.settled)) closeActions();
+  }, [showActions, menuTargetId, selectedId, view.settled]);
+
+  // What Enter, the shortcuts, and the menu act on. Fixed for the key press or
+  // click that runs the action.
+  const targetId = showActions ? menuTargetId : selectedId;
+
+  const reportActivation = (outcome: ClipboardActivation, action: 'paste' | 'copy') => {
+    if (outcome === 'done' || outcome === 'ignored') return;
+    const text = t(
+      outcome === 'changed' ? 'clipboard.notices.itemChanged'
+        : outcome === 'missing' ? 'clipboard.notices.itemGone'
+        : outcome === 'keystroke' ? 'clipboard.notices.pasteFailed'
+          : `clipboard.notices.${action}Rejected`
+    );
+    showStatusMessage({ kind: 'neutral', text });
+    // The launcher may already be hidden.
+    if (action === 'paste' && outcome !== 'changed') void window.electron.reportNoViewStatus('error', text);
+  };
+
+  const reportEdit = (done: boolean | undefined) => {
+    if (done !== false) return;
+    const { state } = controller.getState().status;
+    showStatusMessage({
+      kind: 'neutral',
+      text: t(state === 'unreadable' ? 'clipboard.notices.editUnreadable'
+        : state === 'conflict' ? 'clipboard.notices.editConflict'
+          : 'clipboard.notices.editFailed'),
+    });
+  };
+
+  const handlePasteItem = async (id: string | null = targetId) => {
+    reportActivation(await controller.paste(id), 'paste');
   };
 
   const handleCopyToClipboard = async () => {
-    if (!filteredItems[selectedIndex]) return;
-    try {
-      await window.electron.clipboardCopyItem(filteredItems[selectedIndex].id);
-      window.electron.hideWindow();
-    } catch (e) {
-      console.error('Failed to copy item:', e);
-    }
+    reportActivation(await controller.copy(targetId), 'copy');
   };
 
-  const handleDeleteItem = async (item?: ClipboardItem) => {
-    const itemToDelete = item || filteredItems[selectedIndex];
-    if (!itemToDelete) return;
-    
-    try {
-      await window.electron.clipboardDeleteItem(itemToDelete.id);
-      await loadHistory();
-    } catch (e) {
-      console.error('Failed to delete item:', e);
-    }
+  const handleDeleteItem = async () => {
+    reportEdit(await controller.remove(targetId));
   };
 
-  const handleTogglePinItem = async (item?: ClipboardItem) => {
-    const itemToPin = item || filteredItems[selectedIndex];
-    if (!itemToPin) return;
-
-    try {
-      await window.electron.clipboardTogglePin(itemToPin.id);
-      await loadHistory();
-    } catch (e) {
-      console.error('Failed to toggle pin on clipboard item:', e);
-    }
+  const handleTogglePinItem = async () => {
+    reportEdit(await controller.togglePin(targetId));
   };
 
-  // Reordering only makes sense in the unfiltered view, where the visible
-  // order matches the real pinned order one-to-one.
-  const canReorderPinned = !searchQuery.trim() && filterType === 'all';
-
-  const handleMovePinnedItem = async (direction: 'up' | 'down', item?: ClipboardItem) => {
-    if (!canReorderPinned) return;
-    const itemToMove = item || filteredItems[selectedIndex];
-    if (!itemToMove?.pinned) return;
-    const pinnedVisible = filteredItems.filter((i) => i.pinned);
-    const pinnedIdx = pinnedVisible.findIndex((i) => i.id === itemToMove.id);
-    if (pinnedIdx === -1) return;
-    if (direction === 'up' && pinnedIdx === 0) return;
-    if (direction === 'down' && pinnedIdx >= pinnedVisible.length - 1) return;
-    try {
-      await window.electron.clipboardMovePinned(itemToMove.id, direction);
-      await loadHistory();
-      setSelectedIndex((prev) => Math.max(0, prev + (direction === 'up' ? -1 : 1)));
-    } catch (e) {
-      console.error('Failed to move pinned clipboard item:', e);
-    }
+  const handleMovePinnedItem = async (direction: 'up' | 'down') => {
+    reportEdit(await controller.movePinned(direction, targetId));
   };
 
-  const handleSaveAsSnippet = async (item?: ClipboardItem) => {
-    const itemToSave = item || filteredItems[selectedIndex];
-    if (!itemToSave || (itemToSave.type !== 'text' && itemToSave.type !== 'url')) return;
+  const handleSaveAsSnippet = async () => {
+    const item = controller.target(targetId);
+    if (!item || (item.type !== 'text' && item.type !== 'url')) return;
 
     try {
-      const snippet = await window.electron.clipboardSaveAsSnippet(itemToSave.id);
+      const snippet = await window.electron.clipboardSaveAsSnippet(item.id, item.version);
       if (snippet) {
         showStatusMessage({ kind: 'success', text: 'Snippet saved successfully.' });
       } else {
@@ -304,29 +277,22 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
     }
   };
 
-  const handleSaveAsFile = async (item?: ClipboardItem) => {
-    const itemToSave = item || filteredItems[selectedIndex];
-    if (!itemToSave) return;
+  const handleSaveAsFile = async () => {
+    const item = controller.target(targetId);
+    if (!item) return;
 
     try {
-      await window.electron.clipboardSaveAsFile(itemToSave.id);
+      await window.electron.clipboardSaveAsFile(item.id, item.version);
     } catch (e) {
       console.error('Failed to save clipboard item as file:', e);
     }
   };
 
   const handleClearAll = async () => {
-    if (confirm('Are you sure you want to clear all clipboard history?')) {
-      try {
-        await window.electron.clipboardClearHistory();
-        await loadHistory();
-      } catch (e) {
-        console.error('Failed to clear history:', e);
-      }
-    }
+    if (confirm(t('clipboard.confirmDeleteAll'))) reportEdit(await controller.clear());
   };
 
-  const selectedItem = filteredItems[selectedIndex];
+  const selectedItem: ClipboardSummary | undefined = items[selectedIndex];
   const canSaveAsSnippet = selectedItem?.type === 'text' || selectedItem?.type === 'url';
 
   const pasteLabel = frontmostAppName ? `Paste in ${frontmostAppName}` : 'Paste';
@@ -350,25 +316,21 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
     shortcut: ['⌃', 'P'],
     execute: handleTogglePinItem,
   });
-  if (selectedItem?.pinned && canReorderPinned) {
-    const pinnedVisible = filteredItems.filter((i) => i.pinned);
-    const selectedPinnedIndex = pinnedVisible.findIndex((i) => i.id === selectedItem.id);
-    if (selectedPinnedIndex > 0) {
-      actions.push({
-        title: 'Move Pin Up',
-        icon: <ArrowUp className="w-4 h-4" />,
-        shortcut: ['⌘', '⌥', '↑'],
-        execute: () => handleMovePinnedItem('up'),
-      });
-    }
-    if (selectedPinnedIndex >= 0 && selectedPinnedIndex < pinnedVisible.length - 1) {
-      actions.push({
-        title: 'Move Pin Down',
-        icon: <ArrowDown className="w-4 h-4" />,
-        shortcut: ['⌘', '⌥', '↓'],
-        execute: () => handleMovePinnedItem('down'),
-      });
-    }
+  if (controller.canMovePinned(selectedId, 'up')) {
+    actions.push({
+      title: 'Move Pin Up',
+      icon: <ArrowUp className="w-4 h-4" />,
+      shortcut: ['⌘', '⌥', '↑'],
+      execute: () => handleMovePinnedItem('up'),
+    });
+  }
+  if (controller.canMovePinned(selectedId, 'down')) {
+    actions.push({
+      title: 'Move Pin Down',
+      icon: <ArrowDown className="w-4 h-4" />,
+      shortcut: ['⌘', '⌥', '↓'],
+      execute: () => handleMovePinnedItem('down'),
+    });
   }
   if (canSaveAsSnippet) {
     actions.push({
@@ -399,158 +361,75 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
     style: 'destructive',
   });
 
-  const isMetaEnter = (e: React.KeyboardEvent) =>
-    e.metaKey &&
-    (e.key === 'Enter' || e.key === 'Return' || e.code === 'Enter' || e.code === 'NumpadEnter');
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === 'k' && e.metaKey && !e.repeat) {
-        e.preventDefault();
-        setShowActions(p => {
-          // When closing, return focus to the search input so the selected
-          // item stays keyboard-navigable (matches the Escape behavior).
-          if (p) requestAnimationFrame(() => inputRef.current?.focus());
-          return !p;
-        });
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Candidate keys, and the Enter that confirms them, belong to the input method.
+    if (isImeComposing(e.nativeEvent, e.keyCode)) return;
+    const command = resolveClipboardKey(e, {
+      showActions,
+      rowCount: items.length,
+      searchEmpty: !searchQuery,
+    });
+    if (command.kind === 'none') return;
+    if (command.kind === 'menu-ignore') {
+      if (e.key === 'Enter') e.preventDefault();
+      return;
+    }
+    e.preventDefault();
+    switch (command.kind) {
+      case 'toggle-actions':
+        // When closing, return focus to the search input so the selected
+        // item stays keyboard-navigable (matches the Escape behavior).
+        if (showActions) closeActions();
+        else openActions();
         return;
-      }
-
-      // Cmd+1 through Cmd+9: quick-paste the Nth item (Alfred-style)
-      if (e.metaKey && !e.shiftKey && !e.ctrlKey && !e.altKey && e.key >= '1' && e.key <= '9') {
-        const idx = parseInt(e.key, 10) - 1;
-        if (idx < filteredItems.length) {
-          e.preventDefault();
-          handlePasteItem(filteredItems[idx]);
-          return;
-        }
-      }
-
-      // Cmd+Alt+Up / Cmd+Alt+Down: reorder the selected pinned item.
-      if (e.metaKey && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-        e.preventDefault();
-        void handleMovePinnedItem(e.key === 'ArrowUp' ? 'up' : 'down');
+      case 'quick-paste':
+        void handlePasteItem(items[command.index].id);
         return;
-      }
-
-      if (showActions) {
-        if (isMetaEnter(e)) {
-          e.preventDefault();
-          void handleCopyToClipboard();
-          setShowActions(false);
-          return;
-        }
-        if (e.key.toLowerCase() === 'x' && e.ctrlKey && e.shiftKey) {
-          e.preventDefault();
-          void handleClearAll();
-          setShowActions(false);
-          return;
-        }
-        if (e.key.toLowerCase() === 's' && e.ctrlKey && e.shiftKey) {
-          e.preventDefault();
-          void handleSaveAsFile();
-          setShowActions(false);
-          return;
-        }
-        if (e.key.toLowerCase() === 's' && e.ctrlKey) {
-          e.preventDefault();
-          if (canSaveAsSnippet) {
-            void handleSaveAsSnippet();
-            setShowActions(false);
-          }
-          return;
-        }
-        if (e.key.toLowerCase() === 'p' && e.ctrlKey) {
-          e.preventDefault();
-          void handleTogglePinItem();
-          setShowActions(false);
-          return;
-        }
-        if (e.key.toLowerCase() === 'x' && e.ctrlKey) {
-          e.preventDefault();
-          void handleDeleteItem();
-          setShowActions(false);
-          return;
-        }
-        if (e.key === 'ArrowDown') {
-          e.preventDefault();
-          setSelectedActionIndex((prev) => (prev < actions.length - 1 ? prev + 1 : prev));
-          return;
-        }
-        if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          setSelectedActionIndex((prev) => (prev > 0 ? prev - 1 : 0));
-          return;
-        }
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          const action = actions[selectedActionIndex];
-          if (action) {
-            action.execute();
-          }
-          setShowActions(false);
-          return;
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setShowActions(false);
-          requestAnimationFrame(() => inputRef.current?.focus());
-          return;
-        }
+      case 'move-pinned':
+        void handleMovePinnedItem(command.direction);
         return;
-      }
-
-      if (isMetaEnter(e)) {
-        e.preventDefault();
+      case 'move':
+        controller.move(command.delta);
+        return;
+      case 'menu-move':
+        setSelectedActionIndex((prev) => Math.max(0, Math.min(actions.length - 1, prev + command.delta)));
+        return;
+      case 'menu-run':
+        void actions[selectedActionIndex]?.execute();
+        setShowActions(false);
+        return;
+      case 'menu-close':
+        closeActions();
+        return;
+      case 'snippet':
+        if (!canSaveAsSnippet) return;
+        void handleSaveAsSnippet();
+        setShowActions(false);
+        return;
+      case 'paste':
+        void handlePasteItem();
+        return;
+      case 'close':
+        onClose();
+        return;
+      case 'copy':
         void handleCopyToClipboard();
-        return;
-      }
-      if (e.key.toLowerCase() === 'x' && e.ctrlKey && e.shiftKey) {
-        e.preventDefault();
-        handleClearAll();
-        return;
-      }
-      if (e.key.toLowerCase() === 'x' && e.ctrlKey) {
-        e.preventDefault();
-        handleDeleteItem();
-        return;
-      }
-
-      switch (e.key) {
-        case 'ArrowDown':
-          e.preventDefault();
-          setSelectedIndex((prev) =>
-            prev < filteredItems.length - 1 ? prev + 1 : prev
-          );
-          break;
-
-        case 'ArrowUp':
-          e.preventDefault();
-          setSelectedIndex((prev) => (prev > 0 ? prev - 1 : 0));
-          break;
-
-        case 'Enter':
-          e.preventDefault();
-          if (!e.repeat && filteredItems[selectedIndex]) {
-            handlePasteItem();
-          }
-          break;
-
-        case 'Escape':
-          e.preventDefault();
-          onClose();
-          break;
-
-        case 'Backspace':
-          if (!searchQuery) {
-            e.preventDefault();
-            onClose();
-          }
-          break;
-      }
-    },
-    [filteredItems, selectedIndex, onClose, showActions, actions, selectedActionIndex, canSaveAsSnippet, searchQuery, filterType]
-  );
+        break;
+      case 'clear':
+        void handleClearAll();
+        break;
+      case 'delete':
+        void handleDeleteItem();
+        break;
+      case 'pin':
+        void handleTogglePinItem();
+        break;
+      case 'file':
+        void handleSaveAsFile();
+        break;
+    }
+    setShowActions(false);
+  };
 
   const formatDate = (timestamp: number): string =>
     new Date(timestamp).toLocaleString(undefined, {
@@ -591,13 +470,13 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
           type="text"
           placeholder="Search clipboard history..."
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          onChange={(e) => controller.setText(e.target.value)}
           className="flex-1 bg-transparent border-none outline-none text-[var(--text-primary)] placeholder:text-[color:var(--text-muted)] text-[15px] font-medium tracking-[0.005em]"
           autoFocus
         />
         {searchQuery && (
           <button
-            onClick={() => setSearchQuery('')}
+            onClick={() => controller.setText('')}
             className="text-[var(--text-subtle)] hover:text-[var(--text-muted)] transition-colors flex-shrink-0"
           >
             <X className="w-4 h-4" />
@@ -610,7 +489,7 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
         {['all', 'text', 'image', 'url', 'file'].map((type) => (
           <button
             key={type}
-            onClick={() => setFilterType(type as any)}
+            onClick={() => controller.setFilter(type as ClipboardFilter)}
             className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
               filterType === type
                 ? 'bg-[var(--ui-segment-active-bg)] text-[var(--text-primary)] border-[var(--ui-segment-border)]'
@@ -622,24 +501,38 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
         ))}
       </div>
 
+      {view.status.state !== 'ready' || view.status.unsaved ? (
+        <div role="status" className="px-5 py-2 text-xs text-[var(--text-secondary)] border-b border-[var(--ui-divider)]">
+          {t(view.status.state === 'ready' ? 'clipboard.notices.unsaved' : `clipboard.notices.${view.status.state}`)}
+        </div>
+      ) : null}
+
       {/* Main content */}
       <div className="flex-1 flex min-h-0">
         {/* Left: List (40%) */}
         <div
           ref={listRef}
+          onScroll={(e) => {
+            const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+            if (scrollHeight - scrollTop - clientHeight < 800) void controller.loadMore();
+          }}
           className="flex-[0_0_40%] min-w-0 overflow-y-auto custom-scrollbar border-r border-[var(--ui-divider)]"
         >
-          {isLoading ? (
+          {view.loading ? (
             <div className="flex items-center justify-center h-full text-[var(--text-muted)]">
               <p className="text-sm">Loading history...</p>
             </div>
-          ) : filteredItems.length === 0 ? (
+          ) : view.failed && items.length === 0 ? (
+            <div className="flex items-center justify-center h-full text-[var(--text-muted)]">
+              <p className="text-sm">{t('clipboard.notices.loadFailed')}</p>
+            </div>
+          ) : items.length === 0 ? (
             <div className="flex items-center justify-center h-full text-[var(--text-muted)]">
               <p className="text-sm">No items found</p>
             </div>
           ) : (
             <div className="p-2 space-y-1">
-              {filteredItems.map((item, index) => (
+              {items.map((item, index) => (
                 <div
                   key={item.id}
                   ref={(el) => (itemRefs.current[index] = el)}
@@ -648,31 +541,19 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
                       ? 'bg-[var(--launcher-card-selected-bg)] border-transparent'
                       : 'border-transparent hover:border-[var(--launcher-card-border)] hover:bg-[var(--launcher-card-hover-bg)]'
                   }`}
-                  onClick={() => setSelectedIndex(index)}
-                  onDoubleClick={() => handlePasteItem(item)}
+                  onClick={() => controller.select(item.id)}
+                  onDoubleClick={() => handlePasteItem(item.id)}
                 >
                   <div className="flex items-center gap-2">
                     {item.type === 'image' ? (
                       <>
-                        <img
-                          src={clipboardImageUrl(item.content)}
-                          alt="Clipboard"
-                          className="w-7 h-7 object-cover rounded flex-shrink-0"
-                          onError={(e) => {
-                            const fallback = item.metadata?.sourcePath;
-                            const img = e.currentTarget;
-                            if (fallback && img.dataset.fallback !== '1') {
-                              img.dataset.fallback = '1';
-                              img.src = clipboardImageUrl(fallback);
-                            }
-                          }}
-                        />
+                        <Thumbnail id={item.id} />
                         <div className="flex-1 min-w-0">
                           <div className="text-[var(--text-secondary)] text-[13px] truncate leading-tight">
-                            {item.metadata?.filename || 'Image'}
+                            {item.preview}
                           </div>
                           <div className="text-[var(--text-muted)] text-[11px] leading-tight truncate whitespace-nowrap">
-                            {item.metadata?.width} × {item.metadata?.height}
+                            {item.width} × {item.height}
                           </div>
                         </div>
                         {item.pinned ? (
@@ -686,7 +567,7 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="text-[var(--text-secondary)] text-[13px] truncate">
-                            {item.preview || item.content}
+                            {item.preview}
                           </div>
                         </div>
                         {item.pinned ? (
@@ -713,22 +594,25 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
             <>
               <div className="flex-1 min-h-0 overflow-auto custom-scrollbar p-3.5 flex items-center justify-center">
                 {selectedItem.type === 'image' ? (
-                  <img
-                    src={clipboardImageUrl(selectedItem.content)}
-                    alt="Clipboard"
-                    className="max-w-full max-h-full object-contain"
-                    onError={(e) => {
-                      const fallback = selectedItem.metadata?.sourcePath;
-                      const img = e.currentTarget;
-                      if (fallback && img.dataset.fallback !== '1') {
-                        img.dataset.fallback = '1';
-                        img.src = clipboardImageUrl(fallback);
-                      }
-                    }}
-                  />
+                  detail ? (
+                    <img
+                      key={detail.id}
+                      src={clipboardImageUrl(detail.content)}
+                      alt="Clipboard"
+                      className="max-w-full max-h-full object-contain"
+                      onError={(e) => {
+                        const fallback = detail.sourcePath;
+                        const img = e.currentTarget;
+                        if (fallback && img.dataset.fallback !== '1') {
+                          img.dataset.fallback = '1';
+                          img.src = clipboardImageUrl(fallback);
+                        }
+                      }}
+                    />
+                  ) : null
                 ) : (
                   <pre className="w-full self-start text-[var(--text-secondary)] text-xs whitespace-pre-wrap break-words font-mono leading-normal">
-                    {selectedItem.content}
+                    {detail ? detail.content : selectedItem.preview}
                   </pre>
                 )}
               </div>
@@ -739,19 +623,19 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
                     {formatDate(selectedItem.timestamp)}
                   </span>
                 </div>
-                {selectedItem.metadata?.filename ? (
+                {detail?.filename ? (
                   <div className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-3 text-xs mt-2">
                     <span className="text-[var(--text-subtle)]">Filename</span>
-                    <span className="text-[var(--text-muted)] text-right truncate min-w-0" title={selectedItem.metadata.filename}>
-                      {selectedItem.metadata.filename}
+                    <span className="text-[var(--text-muted)] text-right truncate min-w-0" title={detail.filename}>
+                      {detail.filename}
                     </span>
                   </div>
                 ) : null}
-                {selectedItem.metadata?.sourcePath ? (
+                {detail?.sourcePath ? (
                   <div className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-3 text-xs mt-2">
                     <span className="text-[var(--text-subtle)]">Source path</span>
-                    <span className="text-[var(--text-muted)] text-right truncate min-w-0" title={selectedItem.metadata.sourcePath}>
-                      {selectedItem.metadata.sourcePath}
+                    <span className="text-[var(--text-muted)] text-right truncate min-w-0" title={detail.sourcePath}>
+                      {detail.sourcePath}
                     </span>
                   </div>
                 ) : null}
@@ -775,7 +659,7 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
               <span className="truncate text-[var(--text-secondary)]">{statusMessage.text}</span>
             </span>
           ) : (
-            <span className="truncate">{filteredItems.length} items</span>
+            <span className="truncate">{view.failed ? t('clipboard.notices.loadFailed') : `${total} items`}</span>
           )
         }
         primaryAction={
@@ -789,7 +673,7 @@ const ClipboardManager: React.FC<ClipboardManagerProps> = ({ onClose }) => {
         }
         actionsButton={{
           label: 'Actions',
-          onClick: () => setShowActions(true),
+          onClick: openActions,
           shortcut: ['⌘', 'K'],
         }}
       />

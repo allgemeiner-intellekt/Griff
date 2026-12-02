@@ -28,6 +28,7 @@ import FileSearchExtension from './FileSearchExtension';
 import MenuItemSearch from './MenuItemSearchExtension';
 import { useDetachedPortalWindow } from './useDetachedPortalWindow';
 import { useAppViewManager } from './hooks/useAppViewManager';
+import { useClipboardSession } from './hooks/useClipboardSession';
 import { useMemoryDiagnosticsViews } from './hooks/useMemoryDiagnosticsViews';
 import { useAiChat } from './hooks/useAiChat';
 import { useCursorPrompt } from './hooks/useCursorPrompt';
@@ -442,6 +443,12 @@ const App: React.FC = () => {
     showSchedule ||
     showAppUninstall
   );
+
+  const closeClipboardView = useCallback(() => {
+    setShowClipboardManager(false);
+    setClipboardManagerOpenedViaShortcut(false);
+  }, [setShowClipboardManager, setClipboardManagerOpenedViaShortcut]);
+  const { clipboardViewKey, handleClipboardSessionEnded } = useClipboardSession(closeClipboardView);
 
   const cursorPromptPortalTarget = useDetachedPortalWindow(showCursorPrompt, {
     name: 'supercmd-prompt-window',
@@ -2501,10 +2508,11 @@ const App: React.FC = () => {
         backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
       >
         <ClipboardManager
+          key={clipboardViewKey}
+          onSessionEnded={handleClipboardSessionEnded}
           onClose={() => {
             const openedViaShortcut = clipboardManagerOpenedViaShortcut;
-            setShowClipboardManager(false);
-            setClipboardManagerOpenedViaShortcut(false);
+            closeClipboardView();
             setSearchQuery('');
             setSelectedIndex(0);
             if (openedViaShortcut) {

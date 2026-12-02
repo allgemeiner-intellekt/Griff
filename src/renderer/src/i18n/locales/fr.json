@@ -844,7 +844,22 @@
     "delete": "Supprimer",
     "copy": "Copier",
     "paste": "Coller",
-    "searchPlaceholder": "Search clipboard history..."
+    "searchPlaceholder": "Search clipboard history...",
+    "confirmDeleteAll": "Supprimer tous les éléments du presse-papiers ? Les éléments épinglés sont conservés.",
+    "notices": {
+      "itemGone": "Cet élément n’existe plus.",
+      "pasteFailed": "Collage impossible. Le contenu est dans le presse-papiers.",
+      "pasteRejected": "Impossible de coller cet élément.",
+      "copyRejected": "Impossible de copier cet élément.",
+      "editFailed": "La modification n’a pas pu être enregistrée.",
+      "editUnreadable": "Le fichier d’historique est illisible ; la modification n’a pas été faite.",
+      "unreadable": "Le fichier d’historique est illisible et a été laissé intact. Les nouvelles copies durent jusqu’à la fermeture de SuperCmd.",
+      "unsaved": "Certaines copies récentes ne sont pas encore enregistrées sur le disque.",
+      "loadFailed": "Impossible de charger l’historique du presse-papiers.",
+      "itemChanged": "Cet élément a changé. Vérifiez-le et réessayez.",
+      "editConflict": "Le fichier d’historique a été modifié hors de SuperCmd ; la modification n’a pas été faite.",
+      "conflict": "Le fichier d’historique a été modifié hors de SuperCmd et a été laissé intact. Les nouvelles copies durent jusqu’au redémarrage de SuperCmd."
+    }
   },
   "snippets": {
     "title": "Extraits",

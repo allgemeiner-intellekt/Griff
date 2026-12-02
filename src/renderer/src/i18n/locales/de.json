@@ -844,7 +844,22 @@
     "delete": "Löschen",
     "copy": "Kopieren",
     "paste": "Einfügen",
-    "searchPlaceholder": "Search clipboard history..."
+    "searchPlaceholder": "Search clipboard history...",
+    "confirmDeleteAll": "Alle Einträge der Zwischenablage löschen? Angeheftete Einträge bleiben erhalten.",
+    "notices": {
+      "itemGone": "Dieser Eintrag existiert nicht mehr.",
+      "pasteFailed": "Einfügen fehlgeschlagen. Der Inhalt ist in der Zwischenablage.",
+      "pasteRejected": "Dieser Eintrag konnte nicht eingefügt werden.",
+      "copyRejected": "Dieser Eintrag konnte nicht kopiert werden.",
+      "editFailed": "Die Änderung konnte nicht gespeichert werden.",
+      "editUnreadable": "Die Verlaufsdatei ist nicht lesbar; die Änderung wurde nicht vorgenommen.",
+      "unreadable": "Die Verlaufsdatei ist nicht lesbar und bleibt unverändert. Neue Kopien bleiben erhalten, bis SuperCmd beendet wird.",
+      "unsaved": "Einige neuere Kopien sind noch nicht auf der Festplatte gespeichert.",
+      "loadFailed": "Der Verlauf der Zwischenablage konnte nicht geladen werden.",
+      "itemChanged": "Dieser Eintrag hat sich geändert. Prüfen Sie ihn und versuchen Sie es erneut.",
+      "editConflict": "Die Verlaufsdatei wurde außerhalb von SuperCmd geändert; die Änderung wurde nicht vorgenommen.",
+      "conflict": "Die Verlaufsdatei wurde außerhalb von SuperCmd geändert und bleibt unverändert. Neue Kopien bleiben bis zum Neustart von SuperCmd erhalten."
+    }
   },
   "snippets": {
     "title": "Snippets",

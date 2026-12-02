@@ -644,25 +644,6 @@ export interface CatalogEntry {  name: string;
   installCount?: number;
 }
 
-export interface ClipboardItem {
-  id: string;
-  type: 'text' | 'image' | 'url' | 'file';
-  content: string;
-  preview?: string;
-  timestamp: number;
-  pinned?: boolean;
-  pinnedOrder?: number;
-  source?: string;
-  metadata?: {
-    width?: number;
-    height?: number;
-    size?: number;
-    format?: string;
-    filename?: string;
-    sourcePath?: string;
-  };
-}
-
 export interface Snippet {
   id: string;
   name: string;
@@ -805,7 +786,7 @@ export interface ElectronAPI {
   setLauncherMode: (mode: 'default' | 'onboarding' | 'prompt') => Promise<void>;
   getLastFrontmostApp: () => Promise<{ name: string; path: string; bundleId?: string } | null>;
   restoreLastFrontmostApp: () => Promise<boolean>;
-  onWindowShown: (callback: (payload?: { mode?: 'default' | 'onboarding' | 'prompt'; systemCommandId?: string; selectedTextSnapshot?: string }) => void) => (() => void);
+  onWindowShown: (callback: (payload?: { mode?: 'default' | 'onboarding' | 'prompt'; systemCommandId?: string; selectedTextSnapshot?: string; clipboardSessionKept?: boolean }) => void) => (() => void);
   onSelectionSnapshotUpdated: (callback: (payload?: { selectedTextSnapshot?: string }) => void) => (() => void);
   onWindowHidden: (callback: () => void) => (() => void);
   onCommandsUpdated: (callback: () => void) => (() => void);
@@ -1015,16 +996,21 @@ export interface ElectronAPI {
   statSync: (filePath: string) => { exists: boolean; isDirectory: boolean; isFile: boolean; size: number };
 
   // Clipboard Manager
-  clipboardGetHistory: () => Promise<ClipboardItem[]>;
-  clipboardSearch: (query: string) => Promise<ClipboardItem[]>;
-  clipboardClearHistory: () => Promise<void>;
+  clipboardSessionOpen: (sessionId: string) => Promise<void>;
+  clipboardSessionClose: (sessionId: string) => Promise<void>;
+  clipboardSessionQuery: (sessionId: string, query: import('../../shared/clipboard-view').ClipboardQuery) => Promise<import('../../shared/clipboard-view').ClipboardQueryResult | null>;
+  clipboardSessionItem: (sessionId: string, id: string) => Promise<import('../../shared/clipboard-view').ClipboardDetail | null>;
+  onClipboardSessionChanged: (callback: (sessionId: string) => void) => (() => void);
+  onClipboardSessionEnded: (callback: (sessionId: string, restart: boolean) => void) => (() => void);
+  clipboardReadOffset: (offset: number) => Promise<import('../../shared/clipboard-view').ClipboardOffsetContent | null>;
+  clipboardClearHistory: () => Promise<string[]>;
   clipboardDeleteItem: (id: string) => Promise<boolean>;
-  clipboardCopyItem: (id: string) => Promise<boolean>;
-  clipboardPasteItem: (id: string) => Promise<boolean>;
-  clipboardTogglePin: (id: string) => Promise<ClipboardItem | null>;
+  clipboardCopyItem: (sessionId: string, id: string, version: string) => Promise<import('../../shared/clipboard-view').ClipboardActivation>;
+  clipboardPasteItem: (sessionId: string, id: string, version: string) => Promise<import('../../shared/clipboard-view').ClipboardActivation>;
+  clipboardTogglePin: (id: string) => Promise<boolean>;
   clipboardMovePinned: (id: string, direction: 'up' | 'down') => Promise<boolean>;
-  clipboardSaveAsSnippet: (id: string) => Promise<Snippet | null>;
-  clipboardSaveAsFile: (id: string) => Promise<boolean>;
+  clipboardSaveAsSnippet: (id: string, version: string) => Promise<Snippet | null>;
+  clipboardSaveAsFile: (id: string, version: string) => Promise<boolean>;
   clipboardSetEnabled: (enabled: boolean) => Promise<void>;
   clipboardWrite: (payload: { text?: string; html?: string; file?: string }) => Promise<boolean>;
   clipboardReadText: () => Promise<string>;

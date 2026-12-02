@@ -832,7 +832,22 @@
     "delete": "Elimina",
     "copy": "Copia",
     "paste": "Incolla",
-    "searchPlaceholder": "Cerca nella cronologia appunti..."
+    "searchPlaceholder": "Cerca nella cronologia appunti...",
+    "confirmDeleteAll": "Eliminare tutti gli elementi degli appunti? Quelli fissati vengono conservati.",
+    "notices": {
+      "itemGone": "Questo elemento non esiste più.",
+      "pasteFailed": "Impossibile incollare. Il contenuto è negli appunti.",
+      "pasteRejected": "Impossibile incollare questo elemento.",
+      "copyRejected": "Impossibile copiare questo elemento.",
+      "editFailed": "Impossibile salvare la modifica.",
+      "editUnreadable": "Il file della cronologia non è leggibile, quindi la modifica non è stata eseguita.",
+      "unreadable": "Il file della cronologia non è leggibile ed è rimasto intatto. Le nuove copie restano fino alla chiusura di SuperCmd.",
+      "unsaved": "Alcune copie recenti non sono ancora state salvate su disco.",
+      "loadFailed": "Impossibile caricare la cronologia degli appunti.",
+      "itemChanged": "Questo elemento è cambiato. Controllalo e riprova.",
+      "editConflict": "Il file della cronologia è stato modificato fuori da SuperCmd, quindi la modifica non è stata eseguita.",
+      "conflict": "Il file della cronologia è stato modificato fuori da SuperCmd ed è rimasto intatto. Le nuove copie restano fino al riavvio di SuperCmd."
+    }
   },
   "snippets": {
     "title": "Snippet",

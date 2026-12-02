@@ -32,6 +32,7 @@ import React, {
   createContext,
   useContext,
 } from 'react';
+import { readClipboardAtOffset } from './clipboard-offset';
 import { configureIconRuntime, Icon, Color, Image, Keyboard, renderIcon, resolveIconSrc } from './icon-runtime';
 import { addHexAlpha, isEmojiOrSymbol, normalizeScAssetUrl, resolveReadableTintColor, resolveTintColor, toScAssetUrl } from './icon-runtime-assets';
 import { configureOAuthRuntime, OAuth, OAuthService, withAccessToken, getAccessToken, resetAccessToken } from './oauth';
@@ -1211,16 +1212,10 @@ end tell`
   },
 
   async readText(options?: { offset?: number }): Promise<string | undefined> {
+    const entry = await readClipboardAtOffset(options?.offset, (window as any).electron?.clipboardReadOffset);
+    if (entry !== undefined) return entry?.text || undefined;
+
     try {
-      const electron = (window as any).electron;
-
-      // If offset is specified and we have clipboard history, use it
-      if (options?.offset && electron?.clipboardGetHistory) {
-        const history = await electron.clipboardGetHistory();
-        const item = history[options.offset];
-        return item?.text || undefined;
-      }
-
       // Otherwise read current clipboard
       const text = await navigator.clipboard.readText();
       return text || undefined;
@@ -1236,22 +1231,10 @@ end tell`
   },
 
   async read(options?: { offset?: number }): Promise<Clipboard.ReadContent> {
+    const entry = await readClipboardAtOffset(options?.offset, (window as any).electron?.clipboardReadOffset);
+    if (entry !== undefined) return entry ?? {};
+
     try {
-      const electron = (window as any).electron;
-
-      // If offset is specified and we have clipboard history, use it
-      if (options?.offset && electron?.clipboardGetHistory) {
-        const history = await electron.clipboardGetHistory();
-        const item = history[options.offset];
-        if (item) {
-          return {
-            text: item.text,
-            file: item.file,
-            html: item.html,
-          };
-        }
-      }
-
       // Otherwise read current clipboard
       const text = await navigator.clipboard.readText();
       return { text };

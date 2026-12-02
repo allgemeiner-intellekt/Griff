@@ -844,7 +844,22 @@
     "delete": "删除",
     "copy": "复制",
     "paste": "粘贴",
-    "searchPlaceholder": "搜索剪贴板历史..."
+    "searchPlaceholder": "搜索剪贴板历史...",
+    "confirmDeleteAll": "要删除所有剪贴板条目吗？已固定的条目会保留。",
+    "notices": {
+      "itemGone": "该条目已不存在。",
+      "pasteFailed": "粘贴失败，内容已在剪贴板中。",
+      "pasteRejected": "无法粘贴此条目。",
+      "copyRejected": "无法复制此条目。",
+      "editFailed": "无法保存此更改。",
+      "editUnreadable": "历史文件无法读取，未执行此更改。",
+      "unreadable": "历史文件无法读取，已原样保留。新复制的内容只保留到 SuperCmd 退出。",
+      "unsaved": "部分最近复制的内容尚未保存到磁盘。",
+      "loadFailed": "无法加载剪贴板历史。",
+      "itemChanged": "该条目已变化，请确认后重试。",
+      "editConflict": "历史文件已被 SuperCmd 之外的程序修改，未执行此更改。",
+      "conflict": "历史文件已被 SuperCmd 之外的程序修改，已原样保留。新复制的内容只保留到 SuperCmd 重启。"
+    }
   },
   "snippets": {
     "title": "代码片段",

@@ -241,3 +241,13 @@ AI requests without a model follow the common LLM configuration. Explicit OpenAI
 models use the OpenAI Responses transport. Anthropic/Claude, Gemini, Ollama and
 LM Studio model identifiers return a provider-removed error before network IO.
 Custom model identifiers keep the existing OpenAI-compatible transport.
+
+## Clipboard by-offset reads
+
+`Clipboard.read` and `Clipboard.readText` without an `offset`, or with 0, read
+the live clipboard. An `offset` of 1 or more returns the entry at that index of
+SuperCmd's recorded history, newest first and ignoring pins; any other offset, or
+one past the end, has no content. The read never looks at the live clipboard or
+captures it, so that it cannot record concealed content. When the current
+clipboard was not recorded (concealed, too large, or cleared), offsets are
+relative to the recorded history and may skip an entry.
