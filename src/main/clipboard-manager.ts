@@ -1,10 +1,9 @@
 /**
  * Clipboard Manager
  *
- * Monitors macOS clipboard and stores history of text, images, and URLs.
+ * Monitors the macOS clipboard and writes entries back to it.
  * - Polls clipboard every 1 second
- * - Stores up to 1000 items
- * - Persists to disk (JSON for metadata, separate files for images)
+ * - History, limits, and image files belong to clipboard-history-store.ts
  * - Supports text, images (png/jpg/gif/webp), URLs, and file paths
  */
 
@@ -13,6 +12,15 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import {
+  createClipboardHistoryStore,
+  normalizeTextForComparison,
+  MAX_IMAGE_SIZE,
+  type ClipboardHistoryStore,
+  type ClipboardItem,
+} from './clipboard-history-store';
+
+export type { ClipboardItem } from './clipboard-history-store';
 
 // Lazy-loaded native addon — provides getPasteboardChangeCount() which returns
 // NSPasteboard.general.changeCount (an integer that increments on every write).
@@ -60,38 +68,8 @@ if let tiff = image?.tiffRepresentation {
   }
 }
 
-export interface ClipboardItem {
-  id: string;
-  type: 'text' | 'image' | 'url' | 'file';
-  content: string; // For text/url/file: the actual content. For images: file path
-  preview?: string; // Short preview for display
-  timestamp: number;
-  pinned?: boolean;
-  /** Explicit ordering for pinned items (ascending). Independent of recency so
-   * using a pinned item doesn't reorder the pinned group. */
-  pinnedOrder?: number;
-  source?: string; // Application name that copied
-  metadata?: {
-    // For images
-    width?: number;
-    height?: number;
-    size?: number; // bytes
-    format?: string;
-    // For files
-    filename?: string;
-    // Original file path at the moment of copy — used as a fallback preview
-    // source when our saved copy is missing or fails to decode.
-    sourcePath?: string;
-  };
-}
-
-const MAX_ITEMS = 1000;
 const POLL_INTERVAL = 1000; // 1 second
-const MAX_TEXT_LENGTH = 100_000; // Don't store huge text items
-const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB max per image
-const INTERNAL_CLIPBOARD_PROBE_REGEX = /^__supercmd_[a-z0-9_]+_probe__\d+_[a-z0-9]+$/i;
 
-let clipboardHistory: ClipboardItem[] = [];
 let lastClipboardText = '';
 // Store a hash of the last-seen image rather than the full buffer.
 // This avoids re-hashing megabytes of PNG data on every poll tick.
@@ -107,121 +85,16 @@ let lastPasteboardChangeCount = -1;
 // so membership checks are case-insensitive against whatever macOS reports.
 let blacklistedAppBundleIds: Set<string> = new Set();
 
-// ─── Paths ──────────────────────────────────────────────────────────
+// ─── Storage ────────────────────────────────────────────────────────
 
-function getClipboardDir(): string {
-  const dir = path.join(app.getPath('userData'), 'clipboard-history');
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  return dir;
-}
+let historyStore: ClipboardHistoryStore | null = null;
 
-function getImagesDir(): string {
-  const dir = path.join(getClipboardDir(), 'images');
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  return dir;
-}
-
-function getHistoryFilePath(): string {
-  return path.join(getClipboardDir(), 'history.json');
-}
-
-function sortClipboardHistory(): void {
-  clipboardHistory.sort((a, b) => {
-    if (Boolean(a.pinned) !== Boolean(b.pinned)) {
-      return a.pinned ? -1 : 1;
-    }
-    // Pinned items keep an explicit, recency-independent order so that using a
-    // pinned item never rearranges the pinned group.
-    if (a.pinned && b.pinned) {
-      const ao = Number.isFinite(a.pinnedOrder) ? (a.pinnedOrder as number) : Number.MAX_SAFE_INTEGER;
-      const bo = Number.isFinite(b.pinnedOrder) ? (b.pinnedOrder as number) : Number.MAX_SAFE_INTEGER;
-      if (ao !== bo) return ao - bo;
-      return b.timestamp - a.timestamp;
-    }
-    return b.timestamp - a.timestamp;
+/** Storage owner for entries, status, change notification, and orphan listing. */
+export function getClipboardHistoryStore(): ClipboardHistoryStore {
+  historyStore ??= createClipboardHistoryStore({
+    directory: path.join(app.getPath('userData'), 'clipboard-history'),
   });
-}
-
-/** Largest pinnedOrder currently assigned, or -1 when no pinned items have one. */
-function getMaxPinnedOrder(): number {
-  let max = -1;
-  for (const item of clipboardHistory) {
-    if (item.pinned && Number.isFinite(item.pinnedOrder)) {
-      max = Math.max(max, item.pinnedOrder as number);
-    }
-  }
-  return max;
-}
-
-/** Assign sequential pinnedOrder to any pinned items missing one, preserving
- * their current sorted position. Keeps legacy/persisted data consistent. */
-function ensurePinnedOrder(): void {
-  sortClipboardHistory();
-  let next = 0;
-  for (const item of clipboardHistory) {
-    if (item.pinned) {
-      item.pinnedOrder = next;
-      next += 1;
-    } else if (item.pinnedOrder !== undefined) {
-      delete item.pinnedOrder;
-    }
-  }
-}
-
-// ─── Persistence ────────────────────────────────────────────────────
-
-function loadHistory(): void {
-  try {
-    const historyPath = getHistoryFilePath();
-    if (fs.existsSync(historyPath)) {
-      const data = fs.readFileSync(historyPath, 'utf-8');
-      const parsed = JSON.parse(data);
-      if (Array.isArray(parsed)) {
-        // Verify image files still exist and drop internal probe artifacts.
-        const filtered = parsed.filter((item) => {
-          if (item.type === 'image') {
-            return fs.existsSync(item.content);
-          }
-          if (item.type === 'text' || item.type === 'url' || item.type === 'file') {
-            const normalized = normalizeTextForComparison(item.content);
-            if (!normalized) return false;
-            if (INTERNAL_CLIPBOARD_PROBE_REGEX.test(normalized)) return false;
-          }
-          return true;
-        });
-        // Dedupe text-like entries on load while preserving newest-first ordering.
-        const dedupeKeys = new Set<string>();
-        clipboardHistory = filtered.filter((item) => {
-          if (item.type !== 'text' && item.type !== 'url' && item.type !== 'file') return true;
-          const key = `${item.type}:${normalizeTextForComparison(item.content).toLowerCase()}`;
-          if (dedupeKeys.has(key)) return false;
-          dedupeKeys.add(key);
-          return true;
-        }).map((item) => ({
-          ...item,
-          pinned: Boolean(item?.pinned),
-        }));
-        ensurePinnedOrder();
-        console.log(`Loaded ${clipboardHistory.length} clipboard items from disk`);
-      }
-    }
-  } catch (e) {
-    console.error('Failed to load clipboard history:', e);
-    clipboardHistory = [];
-  }
-}
-
-function saveHistory(): void {
-  try {
-    const historyPath = getHistoryFilePath();
-    fs.writeFileSync(historyPath, JSON.stringify(clipboardHistory, null, 2));
-  } catch (e) {
-    console.error('Failed to save clipboard history:', e);
-  }
+  return historyStore;
 }
 
 // ─── Clipboard Monitoring ───────────────────────────────────────────
@@ -342,83 +215,31 @@ function detectType(text: string): 'url' | 'file' | 'text' {
   return 'text';
 }
 
-function normalizeTextForComparison(text: string): string {
-  return String(text || '').replace(/\r\n/g, '\n').trim();
-}
-
-function findComparableTextItemIndex(type: ClipboardItem['type'], normalizedContent: string): number {
-  if (!normalizedContent) return -1;
-  // Text-like dedupe: text/url/file entries with same normalized content.
-  return clipboardHistory.findIndex((item) => {
-    if (item.type !== 'text' && item.type !== 'url' && item.type !== 'file') return false;
-    if (item.type !== type) return false;
-    return normalizeTextForComparison(item.content) === normalizedContent;
-  });
-}
-
 function addTextItem(text: string): void {
   const normalized = normalizeTextForComparison(text);
-  if (!normalized || normalized.length > MAX_TEXT_LENGTH) return;
-  if (INTERNAL_CLIPBOARD_PROBE_REGEX.test(normalized)) return;
+  if (!normalized) return;
 
   // If the text looks like a bare filename (no slash) and the pasteboard is
   // carrying a file URL, promote it to a file entry with the full path so the
   // metadata panel shows a useful source path.
-  let effectiveContent = normalized;
-  let resolvedFilePath: string | null = null;
   if (!normalized.includes('/') && !normalized.startsWith('http')) {
     const filePath = readClipboardFilePath();
     if (filePath && path.basename(filePath) === normalized) {
-      effectiveContent = filePath;
-      resolvedFilePath = filePath;
+      addFileItem(filePath, { sourcePath: filePath });
+      return;
     }
   }
-  const normalizedResolved = normalizeTextForComparison(effectiveContent);
-  const type = detectType(normalizedResolved);
-  const preview = normalizedResolved.length > 200 ? normalizedResolved.substring(0, 200) + '...' : normalizedResolved;
+  const type = detectType(normalized);
+  if (type === 'file') addFileItem(text);
+  else getClipboardHistoryStore().addText({ type, content: text });
+}
 
-  const existingIndex = findComparableTextItemIndex(type, normalizedResolved);
-  if (existingIndex >= 0) {
-    const existing = clipboardHistory[existingIndex];
-    existing.timestamp = Date.now();
-    existing.preview = preview;
-    existing.content = normalizedResolved;
-    if (type === 'file') {
-      const filename = path.basename(normalizedResolved);
-      existing.metadata = {
-        ...(existing.metadata || {}),
-        filename,
-        ...(resolvedFilePath ? { sourcePath: resolvedFilePath } : {}),
-      };
-    }
-    sortClipboardHistory();
-    saveHistory();
-    return;
-  }
-
-  const item: ClipboardItem = {
-    id: crypto.randomUUID(),
-    type,
-    content: normalizedResolved,
-    preview,
-    timestamp: Date.now(),
-  };
-
-  if (type === 'file') {
-    const filename = path.basename(normalizedResolved);
-    item.metadata = {
-      filename,
-      ...(resolvedFilePath ? { sourcePath: resolvedFilePath } : {}),
-    };
-  }
-
-  clipboardHistory.unshift(item);
-  sortClipboardHistory();
-  if (clipboardHistory.length > MAX_ITEMS) {
-    clipboardHistory.pop();
-  }
-
-  saveHistory();
+function addFileItem(content: string, metadata?: ClipboardItem['metadata']): void {
+  getClipboardHistoryStore().addText({
+    type: 'file',
+    content,
+    metadata: { filename: path.basename(content.trim()), ...metadata },
+  });
 }
 
 function addImageItem(
@@ -434,40 +255,15 @@ function addImageItem(
     const dataToSave = rawGifData || image.toPNG();
     if (dataToSave.length === 0 || dataToSave.length > MAX_IMAGE_SIZE) return;
 
-    const ext = isGif ? 'gif' : 'png';
-
-    // Save image to disk
-    const imageId = crypto.randomUUID();
-    const imagePath = path.join(getImagesDir(), `${imageId}.${ext}`);
-    fs.writeFileSync(imagePath, dataToSave);
-
-    const item: ClipboardItem = {
-      id: imageId,
-      type: 'image',
-      content: imagePath,
-      timestamp: Date.now(),
+    getClipboardHistoryStore().addImage({
+      data: dataToSave,
+      format: isGif ? 'gif' : 'png',
       metadata: {
         width: size.width,
         height: size.height,
-        size: dataToSave.length,
-        format: ext,
         ...(sourceFilename ? { filename: sourceFilename } : {}),
       },
-    };
-
-    clipboardHistory.unshift(item);
-    sortClipboardHistory();
-    if (clipboardHistory.length > MAX_ITEMS) {
-      const removed = clipboardHistory.pop();
-      // Delete old image file
-      if (removed && removed.type === 'image' && fs.existsSync(removed.content)) {
-        try {
-          fs.unlinkSync(removed.content);
-        } catch {}
-      }
-    }
-
-    saveHistory();
+    });
   } catch (e) {
     console.error('Failed to save clipboard image:', e);
   }
@@ -566,10 +362,11 @@ function readClipboardFilePath(knownImgHash?: string): string | null {
       }
     } catch {}
   }
-  // If the plain-text slot happens to be a valid existing path, use it.
+  // If the plain-text slot is exactly a valid existing path, use it. Anything
+  // around the path makes it ordinary text, which must be kept verbatim.
   try {
-    const asText = decodeFileUrlCandidate(clipboard.readText());
-    if (asText && fs.existsSync(asText)) return asText;
+    const text = clipboard.readText();
+    if (text.startsWith('/') && fs.existsSync(text)) return text;
   } catch {}
   // Always try osascript as a fallback — it reliably catches file URLs on
   // all macOS versions regardless of how Electron exposes pasteboard UTIs.
@@ -777,6 +574,8 @@ function pollClipboard(): void {
         return;
       }
       lastClipboardText = text;
+      // Copying the earlier file again after this is a new copy.
+      lastClipboardFilePath = '';
       addTextItem(text);
     }
   } catch (e) {
@@ -803,16 +602,13 @@ function handleClipboardFileCopy(filePath: string): boolean {
       // nativeImage.createFromBuffer() drops unsupported formats (HEIC, SVG,
       // some WebP), so keep the original bytes and let the renderer <img>
       // tag — which uses the system image decoder via file:// — render it.
-      const imageId = crypto.randomUUID();
-      const ext = path.extname(filePath).toLowerCase().replace(/^\./, '') || 'bin';
-      const imagePath = path.join(getImagesDir(), `${imageId}.${ext}`);
-      fs.copyFileSync(filePath, imagePath);
-      console.log(`[Clipboard] Copied image file → ${imagePath} (filename=${filename}, size=${stat.size})`);
+      const ext = path.extname(filePath).toLowerCase().replace(/^\./, '');
+      const data = fs.readFileSync(filePath);
 
       let width = 0;
       let height = 0;
       try {
-        const img = nativeImage.createFromPath(imagePath);
+        const img = nativeImage.createFromPath(filePath);
         if (!img.isEmpty()) {
           const size = img.getSize();
           width = size.width;
@@ -820,30 +616,13 @@ function handleClipboardFileCopy(filePath: string): boolean {
         }
       } catch {}
 
-      const item: ClipboardItem = {
-        id: imageId,
-        type: 'image',
-        content: imagePath,
-        timestamp: Date.now(),
-        metadata: {
-          width,
-          height,
-          size: stat.size,
-          format: ext,
-          filename,
-          sourcePath: filePath,
-        },
-      };
-
-      clipboardHistory.unshift(item);
-      sortClipboardHistory();
-      if (clipboardHistory.length > MAX_ITEMS) {
-        const removed = clipboardHistory.pop();
-        if (removed && removed.type === 'image' && fs.existsSync(removed.content)) {
-          try { fs.unlinkSync(removed.content); } catch {}
-        }
-      }
-      saveHistory();
+      const added = getClipboardHistoryStore().addImage({
+        data,
+        format: ext,
+        metadata: { width, height, filename, sourcePath: filePath },
+      });
+      if (!added) throw new Error('image was not recorded');
+      console.log(`[Clipboard] Captured image file (filename=${filename}, size=${data.length})`);
       return true;
     } catch (e) {
       console.error('[Clipboard] Failed to capture image file, falling back to file entry:', e);
@@ -853,14 +632,14 @@ function handleClipboardFileCopy(filePath: string): boolean {
 
   // Non-image file (or image capture failed) — add a single file entry
   // keyed on the real path with filename metadata.
-  addTextItem(filePath);
+  addFileItem(filePath, { filename });
   return true;
 }
 
 // ─── Public API ─────────────────────────────────────────────────────
 
 export function startClipboardMonitor(): void {
-  loadHistory();
+  getClipboardHistoryStore().load();
 
   // Seed state from whatever is on the clipboard right now so the first poll
   // doesn't create spurious entries for pre-existing clipboard content.
@@ -893,11 +672,13 @@ export function stopClipboardMonitor(): void {
     clearInterval(pollInterval);
     pollInterval = null;
   }
+  // Last chance to write captures whose save failed earlier.
+  getClipboardHistoryStore().load();
   console.log('Clipboard monitor stopped');
 }
 
-export function getClipboardHistory(): ClipboardItem[] {
-  return clipboardHistory;
+export function getClipboardHistory(): readonly ClipboardItem[] {
+  return getClipboardHistoryStore().list();
 }
 
 /**
@@ -911,112 +692,42 @@ export function pruneClipboardHistoryOlderThan(retentionDays: number | null | un
   if (!Number.isFinite(days) || days <= 0) return 0;
 
   const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-  const before = clipboardHistory.length;
-  const kept: ClipboardItem[] = [];
-  for (const item of clipboardHistory) {
-    if (item.pinned) {
-      kept.push(item);
-      continue;
-    }
-    if (typeof item.timestamp !== 'number' || item.timestamp >= cutoff) {
-      kept.push(item);
-      continue;
-    }
-    if (item.type === 'image' && fs.existsSync(item.content)) {
-      try { fs.unlinkSync(item.content); } catch {}
-    }
-  }
-  const removed = before - kept.length;
+  const removed = getClipboardHistoryStore().pruneOlderThan(cutoff);
   if (removed > 0) {
-    clipboardHistory = kept;
-    saveHistory();
     console.log(`Pruned ${removed} clipboard item${removed === 1 ? '' : 's'} older than ${days} day${days === 1 ? '' : 's'}`);
   }
   return removed;
 }
 
+/** Throws when the history could not be cleared, so IPC rejects. */
 export function clearClipboardHistory(): void {
-  // Delete all image files
-  for (const item of clipboardHistory) {
-    if (item.type === 'image' && fs.existsSync(item.content)) {
-      try {
-        fs.unlinkSync(item.content);
-      } catch {}
-    }
-  }
-  
-  clipboardHistory = [];
-  saveHistory();
+  if (!getClipboardHistoryStore().clear()) throw new Error('Clipboard history could not be cleared');
   console.log('Clipboard history cleared');
 }
 
 export function deleteClipboardItem(id: string): boolean {
-  const index = clipboardHistory.findIndex((item) => item.id === id);
-  if (index === -1) return false;
-  
-  const item = clipboardHistory[index];
-  
-  // Delete image file if it exists
-  if (item.type === 'image' && fs.existsSync(item.content)) {
-    try {
-      fs.unlinkSync(item.content);
-    } catch {}
-  }
-  
-  clipboardHistory.splice(index, 1);
-  saveHistory();
-  
-  return true;
+  return getClipboardHistoryStore().delete(id);
 }
 
 export function getClipboardItemById(id: string): ClipboardItem | null {
-  const item = clipboardHistory.find((i) => i.id === id);
-  return item ? { ...item } : null;
+  return getClipboardHistoryStore().getById(id);
 }
 
 export function togglePinClipboardItem(id: string): ClipboardItem | null {
-  const item = clipboardHistory.find((i) => i.id === id);
-  if (!item) return null;
-
-  item.pinned = !Boolean(item.pinned);
-  if (item.pinned) {
-    // Newly pinned items go to the bottom of the pinned group.
-    item.pinnedOrder = getMaxPinnedOrder() + 1;
-  } else {
-    delete item.pinnedOrder;
-  }
-  sortClipboardHistory();
-  saveHistory();
-  return { ...item };
+  return getClipboardHistoryStore().togglePin(id);
 }
 
 /** Move a pinned item up or down within the pinned group by swapping its
  * order with the adjacent pinned item. No-op for non-pinned items or edges. */
 export function moveClipboardPinnedItem(id: string, direction: 'up' | 'down'): boolean {
-  const item = clipboardHistory.find((i) => i.id === id);
-  if (!item || !item.pinned) return false;
-
-  ensurePinnedOrder();
-  const pinned = clipboardHistory.filter((i) => i.pinned);
-  const idx = pinned.findIndex((i) => i.id === id);
-  if (idx === -1) return false;
-  const target = direction === 'up' ? idx - 1 : idx + 1;
-  if (target < 0 || target >= pinned.length) return false;
-
-  const a = pinned[idx];
-  const b = pinned[target];
-  const tmp = a.pinnedOrder;
-  a.pinnedOrder = b.pinnedOrder;
-  b.pinnedOrder = tmp;
-
-  sortClipboardHistory();
-  saveHistory();
-  return true;
+  return getClipboardHistoryStore().movePinned(id, direction);
 }
 
 export function copyItemToClipboard(id: string): boolean {
-  const item = clipboardHistory.find((i) => i.id === id);
+  const item = getClipboardHistoryStore().getById(id);
   if (!item) return false;
+  // An entry can outlive its image when the app stopped while removing it.
+  if (item.type === 'image' && !fs.existsSync(item.content)) return false;
 
   try {
     // Temporarily disable monitoring to avoid re-adding this item
@@ -1086,12 +797,12 @@ export function copyItemToClipboard(id: string): boolean {
     } else {
       clipboard.writeText(item.content);
       lastClipboardText = item.content;
+      lastClipboardFilePath = item.type === 'file' ? item.content : '';
     }
 
     // Bump recency for sorting; pinned items still stay grouped above non-pinned.
-    item.timestamp = Date.now();
-    sortClipboardHistory();
-    saveHistory();
+    // The clipboard write already succeeded, so a failed save does not undo it.
+    getClipboardHistoryStore().touch(id);
     
     // Seed the changeCount so the next poll recognises our write as "already seen"
     // and doesn't create a duplicate entry. This works even if the poll fires
@@ -1136,14 +847,6 @@ export function setClipboardMonitorEnabled(enabled: boolean): void {
   }
 }
 
-export function searchClipboardHistory(query: string): ClipboardItem[] {
-  if (!query) return clipboardHistory;
-  
-  const lowerQuery = query.toLowerCase();
-  return clipboardHistory.filter((item) => {
-    if (item.type === 'text' || item.type === 'url' || item.type === 'file') {
-      return item.content.toLowerCase().includes(lowerQuery);
-    }
-    return false;
-  });
+export function searchClipboardHistory(query: string): readonly ClipboardItem[] {
+  return getClipboardHistoryStore().search(query);
 }
