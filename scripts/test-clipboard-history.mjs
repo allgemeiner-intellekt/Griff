@@ -208,15 +208,13 @@ for (const [label, history] of Object.entries(invalid)) {
     const store = h.open();
     assert.deepEqual(store.getStatus(), { state: 'unreadable', reason: 'invalid-format', unsaved: false });
     assert.deepEqual(add(store, 'captured'), { saved: false });
-    assert.deepEqual(store.addImage(png()), { saved: false });
-    const [capturedImage, capturedText] = store.list();
+    assert.equal(store.addImage(png()), null, 'an image is not recorded');
+    assert.deepEqual(fs.readdirSync(h.images), []);
+    const [capturedText] = store.list();
     assert.equal(store.togglePin(capturedText.id), null, 'a pin cannot be kept');
     assert.equal(store.movePinned(capturedText.id, 'up'), false);
     assert.equal(store.touch(capturedText.id), false);
     assert.equal(store.getStatus().unsaved, true);
-    assert.throws(() => store.listOrphanImages());
-    assert.equal(store.delete(capturedImage.id), true);
-    assert.equal(fs.existsSync(capturedImage.content), true, 'the unread file may refer to any image');
     assert.equal(store.pruneOlderThan(Infinity), 0);
     assert.equal(store.clear(), false, 'the preserved file still holds its entries');
     assert.deepEqual(contents(store), ['captured'], 'a refused edit changes nothing');
@@ -309,24 +307,25 @@ test('duplicate ids all load, later ones with a new id that the next save keeps'
   assert.deepEqual(h.open().list(), store.list());
 });
 
-test('an image captured before the first read is kept until the file is known not to refer to it', (t) => {
-  const h = fixture(t, { history: [] });
-  h.state.fault = 'read';
-  const store = h.open();
-  store.addImage(png());
-  store.addImage(png());
-  const [second, first] = store.list();
-  h.write([image('theirs', first.content, 1)]);
-  assert.equal(store.delete(first.id), true);
-  assert.equal(store.delete(second.id), true);
-  assert.equal(fs.existsSync(first.content), true);
-  assert.deepEqual(contents(h.open()), []);
-  h.state.fault = null;
-  assert.deepEqual(add(store, 'recovered'), { saved: true });
-  assert.deepEqual(h.disk().map((i) => i.content), ['recovered', first.content]);
-  assert.equal(fs.existsSync(first.content), true);
-  assert.equal(fs.existsSync(second.content), false, 'an unclaimed one goes with the first durable save');
-});
+for (const [state, enter] of Object.entries({
+  unreadable: (h, store) => { h.state.fault = 'read'; store.load(); },
+  conflict: (h, store) => { store.load(); h.write([text('o', 'theirs', 1)]); },
+})) {
+  test(`an image captured while the history is ${state} leaves no file on disk`, (t) => {
+    const h = fixture(t, { history: [text('a', 'stored', 1)] });
+    const store = h.open();
+    enter(h, store);
+    const before = snapshot(h.userData);
+    assert.equal(store.addImage(png()), null);
+    assert.equal(store.addImage(png()), null);
+    assert.equal(store.getStatus().state, state);
+    assert.deepEqual(snapshot(h.userData), before);
+    assert.deepEqual(fs.readdirSync(h.images), []);
+    assert.equal(store.list().some((i) => i.type === 'image'), false);
+    assert.deepEqual(add(store, 'text is still held'), { saved: false });
+    assert.equal(store.list()[0].content, 'text is still held');
+  });
+}
 
 const MAX_TIMESTAMP = 253_402_300_799_999;
 
@@ -364,14 +363,11 @@ test('a startup retry drops only the captures that no timestamp is left for', (t
   const store = h.open();
   add(store, 'one');
   add(store, 'two');
-  store.addImage(png());
-  const imagePath = store.list()[0].content;
   h.state.fault = null;
   store.load();
   assert.deepEqual(store.getStatus(), { state: 'ready', unsaved: false });
   assert.deepEqual(contents(store), ['one', 'a']);
   assert.deepEqual(h.disk(), store.list());
-  assert.equal(fs.existsSync(imagePath), false);
 
   const full = fixture(t, { history: [text('a', 'a', MAX_TIMESTAMP)] });
   full.state.fault = 'read';
@@ -731,7 +727,6 @@ for (const [label, change] of Object.entries(layouts)) {
     assert.deepEqual(store.getStatus(), { state: 'unreadable', reason: 'read-failed', unsaved: false });
     for (const [name, mutate] of Object.entries(mutations)) assert.equal(mutate(store), false, name);
     assert.deepEqual(contents(store), ['old\n', 'captured']);
-    assert.throws(() => store.listOrphanImages());
     store.load();
     assert.equal(store.delete(store.list()[0].id), true);
     assert.deepEqual(snapshot(h.userData), before);
@@ -749,7 +744,6 @@ for (const [label, change] of Object.entries(layouts)) {
       else assert.equal(mutations[first](store), false, first);
       assert.equal(store.getStatus().state, 'conflict', first);
       for (const [name, mutate] of Object.entries(mutations)) assert.equal(mutate(store), false, `${first}, ${name}`);
-      assert.throws(() => store.listOrphanImages());
       store.load();
       assert.deepEqual(snapshot(h.userData), before, first);
     }
@@ -815,7 +809,6 @@ for (const [outsider, interfere] of Object.entries(outsiders)) {
       }
       assert.ok(changes > 0);
       assert.deepEqual(store.list().map((i) => i.id).filter((id) => ['p', 'i', 'a', 'n'].includes(id)).sort(), ['a', 'i', 'p']);
-      assert.throws(() => store.listOrphanImages());
       store.load();
       preserved('load');
       const memory = contents(store);
@@ -955,7 +948,6 @@ test('a failed evicting save keeps the image until a later save succeeds', (t) =
   assert.equal(store.delete('t1'), false);
   assert.equal(fs.existsSync(imagePath), true);
   assert.equal(h.open().list().some((item) => item.id === 'old-image'), true);
-  assert.deepEqual(store.listOrphanImages(), []);
   h.state.fault = null;
   assert.equal(add(store, 'next').saved, true);
   assert.equal(fs.existsSync(imagePath), false);
@@ -972,7 +964,6 @@ test('images wait for the rename itself to be flushed, and a failed unlink is re
   assert.equal(store.getStatus().unsaved, true);
   assert.deepEqual(h.disk(), store.list(), 'memory follows the replaced file');
   assert.equal(fs.existsSync(imagePath), true);
-  assert.deepEqual(store.listOrphanImages(), []);
   assert.deepEqual(add(store, 'again'), { saved: false });
   h.state.fault = 'image-unlink';
   store.load();
@@ -1224,7 +1215,6 @@ test('eviction leaves an image that cannot be examined', (t) => {
   h.state.fault = null;
   store.load();
   assert.equal(fs.existsSync(imagePath), true);
-  assert.deepEqual(store.listOrphanImages().map((o) => o.path), [imagePath]);
 });
 
 test('load retries a failed image cleanup, as shutdown does', (t) => {
@@ -1289,6 +1279,26 @@ for (const [name, [edit, applied]] of Object.entries(edits)) {
   });
 }
 
+test('a failed flush is retried by flushing alone, without another copy of the history', (t) => {
+  const h = fixture(t);
+  const imagePath = h.imageFile('a.png');
+  h.write([image('i', imagePath, 1), text('t', 'x', 2)]);
+  const store = h.open();
+  store.load();
+  h.state.fault = 'dir-fsync';
+  assert.equal(store.delete('i'), true);
+  assert.equal(store.getStatus().unsaved, true);
+  const written = h.raw();
+  const writes = h.state.writes;
+  h.state.fault = 'open'; // No space left for another temp file.
+  store.load();
+  assert.equal(store.getStatus().unsaved, false);
+  assert.equal(h.state.writes, writes);
+  assert.deepEqual(h.raw(), written);
+  assert.equal(fs.existsSync(imagePath), false);
+  h.assertClean();
+});
+
 test('a first save is durable only once its new directories are', (t) => {
   const h = fixture(t);
   fs.rmSync(h.dir, { recursive: true });
@@ -1296,7 +1306,7 @@ test('a first save is durable only once its new directories are', (t) => {
   h.state.fault = 'parent-fsync';
   assert.deepEqual(add(store, 'first'), { saved: false });
   assert.deepEqual(add(store, 'second'), { saved: false });
-  assert.deepEqual(store.addImage(png()), { saved: false });
+  assert.deepEqual(store.addImage(png()), { saved: false }, 'still ready: held in memory');
   h.state.fault = null;
   store.load();
   assert.equal(store.getStatus().unsaved, false);
@@ -1326,29 +1336,17 @@ test('a failed image write records nothing and leaves no partial file', (t) => {
   assert.deepEqual(item.metadata, { width: 1, height: 2, size: 9, format: 'png' });
 });
 
-test('orphan listing reports unreferenced files and deletes nothing', (t) => {
+test('saves never delete images no entry refers to', (t) => {
   const h = fixture(t);
-  const used = h.imageFile('used.png');
   const orphan = h.imageFile('orphan.png', 'orphaned');
-  const unlocatable = h.imageFile('moved.png');
-  // An entry that spells its path differently still claims its file.
-  h.write([image('i', used, 2), image('m', path.join(h.userData, 'old-home', 'moved.png'), 1)]);
+  h.write([text('a', 'old', 1)]);
   const store = h.open();
-  const before = h.raw();
-  const listed = store.listOrphanImages();
-  assert.deepEqual(listed.map(({ path: p, size }) => ({ path: p, size })), [{ path: orphan, size: 8 }]);
-  for (const file of [used, orphan, unlocatable]) assert.equal(fs.existsSync(file), true);
-  assert.deepEqual(h.raw(), before);
-  h.write([image('o', orphan, 3), image('i', used, 2)]);
-  assert.throws(() => store.listOrphanImages(), 'the file may claim other images now');
-  h.write('[broken');
-  assert.throws(() => store.listOrphanImages());
-  h.write(before);
   add(store, 'x');
-  assert.equal(fs.existsSync(orphan), true, 'saving never sweeps orphans');
+  assert.equal(store.delete('a'), true);
+  assert.equal(store.clear(), true);
+  assert.equal(fs.readFileSync(orphan, 'utf8'), 'orphaned');
   assert.deepEqual(h.state.unlinked, []);
 });
-
 // ─── Interface for callers ──────────────────────────────────────────
 
 test('pinned order is recency-independent and pins are never pruned', (t) => {

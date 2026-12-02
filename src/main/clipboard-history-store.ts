@@ -5,18 +5,23 @@
  * replacement, eviction, and the lifetime of each entry together with its
  * image. It has no Electron dependency so tests can drive it in a temp dir.
  *
+ * Supported environment (the owner's decision): one SuperCmd instance runs at a
+ * time; the history directory and its files are created by the app itself; no
+ * other program rewrites them while the app runs. Nothing outside that is
+ * guaranteed.
+ *
  * Rules:
  * - Only a genuinely missing history file is an empty history. A file that
- *   cannot be read or understood is never written over; captures then live in
- *   memory and `getStatus()` reports `unreadable`.
+ *   cannot be read or understood is never written over; text captures then live
+ *   in memory, images are not recorded, and `getStatus()` reports `unreadable`.
  * - Captures survive a failed save in memory and go out with the next one.
  *   Edits (delete, pin, move, touch, prune, clear) succeed exactly when they are
  *   applied, to memory and the file alike. Either may then still be unsaved: not
  *   yet safe from a power loss.
  * - The file is read successfully once per session; after that memory is the
  *   only truth. A file that something else changed is never adopted and never
- *   written over: the store reports `conflict` until restart. (A change between
- *   that check and the rename is not detected; one app owns this file.)
+ *   written over: the store reports `conflict` until restart, as `unreadable`.
+ *   (A change between that check and the rename is not detected.)
  * - history.json must be a regular file, and the directories holding it and the
  *   images real directories. Anything else is neither written to nor deleted from.
  * - An image file is deleted only after a durable history stopped referencing
@@ -73,12 +78,6 @@ export interface ClipboardStoreStatus {
   unsaved: boolean;
 }
 
-export interface OrphanImage {
-  path: string;
-  size: number;
-  mtimeMs: number;
-}
-
 export interface ClipboardHistoryStore {
   /** Load, or retry a failed first read, unsaved changes, and image cleanup. */
   load(): void;
@@ -89,7 +88,11 @@ export interface ClipboardHistoryStore {
   /** Called after items or status change. Returns an unsubscribe function. */
   onChange(listener: () => void): () => void;
 
-  /** Both return null when nothing was recorded; `saved` is false for a capture held only in memory. */
+  /**
+   * Both return null when nothing was recorded; `saved` is false for a capture held
+   * only in memory. Images are recorded only in `ready`: elsewhere their bytes would
+   * stay on disk with no history to remove them.
+   */
   addText(input: { type: 'text' | 'url' | 'file'; content: string; metadata?: ClipboardItem['metadata'] }): { saved: boolean } | null;
   addImage(input: { data: Buffer; format: string; metadata?: ClipboardItem['metadata'] }): { saved: boolean } | null;
   /** Bump recency after use. Like every edit below: true if applied, else nothing changed. */
@@ -105,8 +108,6 @@ export interface ClipboardHistoryStore {
   // Unless the state is `ready` every edit is refused, except deleting a capture
   // that exists only in memory.
 
-  /** Read-only. Throws when orphans cannot be determined reliably. */
-  listOrphanImages(): OrphanImage[];
 }
 
 /** For comparison only; never store the result as content. */
@@ -392,9 +393,11 @@ export function createClipboardHistoryStore(options: {
     if (mayRead()) {
       readFromDisk();
     } else if (state === 'ready') {
+      if (changedOnDisk()) enterConflict();
       // Also when the file holding the entries was removed while running.
-      if (hasUnsaved() || (items.length > 0 && !fs.existsSync(historyPath))) save(items);
-      else if (changedOnDisk()) enterConflict();
+      else if (items.some((item) => !stored.has(item)) || (items.length > 0 && !fs.existsSync(historyPath))) save(items);
+      // A failed flush needs only the flush again, not another copy of the file.
+      else if (needsFlush) settle();
       else return deletePendingImages(items);
       emitChange();
     }
@@ -501,20 +504,27 @@ export function createClipboardHistoryStore(options: {
       console.error(`[Clipboard] Failed to save history (${errorCode(e) || 'unknown error'}).`);
       return 'failed';
     }
+    diskIdentity = hash(contents);
     items = next;
     for (const [image, identity] of dropped) pendingImageDeletes.set(image, identity);
-    diskIdentity = hash(contents);
-    // Until the rename itself is flushed, a power loss may bring back the old
-    // history, so its images must stay and the change is not durable.
-    needsFlush = !flushDirectory(options.directory);
-    if (needsFlush) {
+    needsFlush = true;
+    return settle() ? 'durable' : 'written';
+  }
+
+  /**
+   * Until the rename itself is flushed, a power loss may bring back the old
+   * history, so its images must stay. `items` is what the file holds now.
+   */
+  function settle(): boolean {
+    if (!flushDirectory(options.directory)) {
       // Either version may be the one that survives.
-      stored = new Set([...stored, ...next]);
-      return 'written';
+      stored = new Set([...stored, ...items]);
+      return false;
     }
-    stored = new Set(next);
-    deletePendingImages(next);
-    return 'durable';
+    needsFlush = false;
+    stored = new Set(items);
+    deletePendingImages(items);
+    return true;
   }
 
   // ─── Image lifetime ─────────────────────────────────────────────
@@ -694,14 +704,11 @@ export function createClipboardHistoryStore(options: {
       if (timestamp === null) return null;
       const id = randomUUID();
       const imagePath = path.join(imagesDir, `${id}.${format}`);
-      try {
-        hasHistoryFile();
-      } catch {
-        // The image has nowhere to go in a layout that is not ours.
-        if (state === 'ready') {
-          enterConflict();
-          emitChange();
-        }
+      if (state !== 'ready') return null;
+      // Its bytes would stay on disk if the history turned out not to be ours.
+      if (changedOnDisk()) {
+        enterConflict();
+        emitChange();
         return null;
       }
       try {
@@ -789,28 +796,5 @@ export function createClipboardHistoryStore(options: {
       return commitEdit([]);
     },
 
-    listOrphanImages() {
-      ensureLoaded();
-      const current = readHistoryFile();
-      if (state !== 'ready' || !current.ok || (current.identity !== null && current.identity !== diskIdentity)) {
-        throw new Error('Clipboard history is not the one in use; orphan images cannot be determined.');
-      }
-      let names: string[];
-      try {
-        names = fs.readdirSync(imagesDir);
-      } catch (e) {
-        if (errorCode(e) === 'ENOENT') return [];
-        throw e;
-      }
-      const referenced = new Set([...current.images, ...imagePaths([...stored, ...items]), ...pendingImageDeletes.keys()].map(imageKey));
-      const orphans: OrphanImage[] = [];
-      for (const name of names) {
-        const file = path.join(imagesDir, name);
-        if (referenced.has(imageKey(name))) continue;
-        const stat = fs.lstatSync(file);
-        if (stat.isFile()) orphans.push({ path: file, size: stat.size, mtimeMs: stat.mtimeMs });
-      }
-      return orphans;
-    },
   };
 }
