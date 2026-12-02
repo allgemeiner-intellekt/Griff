@@ -41,19 +41,17 @@ Each check must pass before continuing; report and stop on any failure.
   and verify the DMG with `node scripts/personal-build.mjs download <run-id>
   <sha> <empty-dir>` (see [cloud-build](../cloud-build/SKILL.md)). The DMG is
   `Griff-<version>-arm64.dmg`.
-- `NEW_DIR` does not exist. If it does, Griff has been launched before: see
-  [Griff launched too early](#griff-launched-too-early).
-- `security find-generic-password -s "$NEW_KEY_SERVICE"` finds nothing (same
-  branch as above if it does).
+- `NEW_DIR` and `NEW_DIR.migrating` do not exist, and
+  `security find-generic-password -s "$NEW_KEY_SERVICE"` finds nothing. If any
+  of them exists, see [Leftover Griff state](#leftover-griff-state).
 - `security find-generic-password -s "$OLD_KEY_SERVICE"` prints an item whose
   `"acct"` is `"SuperCmd"` and `"svce"` is `"SuperCmd Safe Storage"`. Record
   the full attribute list in the report. If the attributes differ, stop: the
   naming convention above does not hold on this Mac.
-- `OLD_DIR` exists and contains `settings.json`.
-- If `OLD_DIR/settings-location.json` exists, settings live in the folder it
-  names (for example iCloud Drive). The copy keeps that pointer, so Griff and
-  SuperCmd will share that one `settings.json`. Tell the owner and record the
-  path in the report.
+- `OLD_DIR` exists and contains `settings.json` or `settings-location.json`.
+  The latter means the owner moved settings to another folder (for example
+  iCloud Drive); its `path` names the folder, which must contain
+  `settings.json`. Record the path; step 4 handles it.
 
 ## 2. Quit SuperCmd
 
@@ -72,11 +70,12 @@ until step 7.
 ## 4. Copy the data directory
 
 ```sh
-ditto "$OLD_DIR" "$NEW_DIR.migrating"
-mv "$NEW_DIR.migrating" "$NEW_DIR"
+ditto "$OLD_DIR" "$NEW_DIR.migrating" && mv "$NEW_DIR.migrating" "$NEW_DIR"
 ```
 
-Done when both trees have the same file count and total bytes:
+If `ditto` fails, remove `$NEW_DIR.migrating`, fix the cause (often disk
+space) and rerun. Done when both trees have the same file count and total
+bytes; on a mismatch, remove `NEW_DIR` and rerun:
 
 ```sh
 for d in "$OLD_DIR" "$NEW_DIR"; do
@@ -85,19 +84,37 @@ for d in "$OLD_DIR" "$NEW_DIR"; do
 done
 ```
 
+**External settings folder.** If `settings-location.json` exists, the copy
+still points Griff at SuperCmd's external `settings.json`, and Griff would
+write to it. Keep SuperCmd's file as the backup by giving Griff its own copy:
+
+```sh
+cp "<external folder>/settings.json" "$NEW_DIR/settings.json" \
+  && rm "$NEW_DIR/settings-location.json"
+```
+
+Tell the owner: Griff now keeps settings locally; they can point it at a synced
+folder again from Griff's settings once SuperCmd is retired.
+
 ## 5. Copy the Keychain key
 
-Create the Griff item with the same secret. The owner approves the Keychain
-access prompts for `security`. Run it as one shell invocation so the secret
-stays in a variable and never reaches output:
+Create the Griff item with the same secret, readable by `Griff.app` only
+(`-T`). Run it as one shell invocation so the secret stays in a variable and
+never reaches output; it is briefly visible in `security`'s arguments, which
+only the owner's own processes can see.
 
 ```sh
 KEY="$(security find-generic-password -s "$OLD_KEY_SERVICE" -a "SuperCmd" -w)" \
   && [ -n "$KEY" ] \
-  && security add-generic-password -s "$NEW_KEY_SERVICE" -a "Griff" -w "$KEY" \
+  && security add-generic-password -s "$NEW_KEY_SERVICE" -a "Griff" -T "$NEW_APP" -w "$KEY" \
   && [ "$(security find-generic-password -s "$NEW_KEY_SERVICE" -a "Griff" -w)" = "$KEY" ] \
   && echo "keychain copy verified"; unset KEY
 ```
+
+macOS asks twice whether `security` may read an item: once for the SuperCmd
+item, once for the Griff item during the check. The owner clicks **Allow**
+both times, not **Always Allow**, so `security` is not added to either item's
+access list.
 
 Done when it prints `keychain copy verified`. If the old secret could not be
 read (prompt denied), nothing was created; retry after the owner allows access.
@@ -110,28 +127,30 @@ Clipboard history stores each image entry as an absolute path into the data
 directory (`clipboard-history/history.json`). Left alone, those entries keep
 pointing at SuperCmd's copy and disappear once it is deleted.
 
-1. List JSON files that mention the old directory:
-   `grep -rlF --include='*.json' "$OLD_DIR/" "$NEW_DIR" | grep -v -e '/extensions/' -e '/bun/'`
+1. List JSON files that mention the old directory, outside installed extension
+   code (`extensions/`) and the bundled runtime (`bun/`):
+   `grep -rlF --include='*.json' "$OLD_DIR/" "$NEW_DIR" | grep -v -e "$NEW_DIR/extensions/" -e "$NEW_DIR/bun/"`
 2. For each file listed, rewrite the prefix (JSON writes `/` unescaped, so a
    literal replacement is exact):
    ```sh
    OLD="$OLD_DIR/" NEW="$NEW_DIR/" perl -pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "<file>"
    ```
-3. Done when step 1 lists nothing. Report every file rewritten, and any
-   non-JSON file that still matches `grep -rlF "$OLD_DIR/" "$NEW_DIR"`
-   (for example LevelDB under `Local Storage/`); leave those unchanged.
+3. Done when step 1 lists nothing. Report every file rewritten, and every file
+   that still matches `grep -rlF "$OLD_DIR/" "$NEW_DIR"` (under `extensions/`,
+   `bun/`, or non-JSON such as LevelDB in `Local Storage/`); leave those
+   unchanged.
 
 ## 7. Launch and accept
 
-1. Open Griff. The owner approves Gatekeeper (ad-hoc signed build) and the
-   Keychain prompt "Griff wants to use … Griff Safe Storage" with **Always
-   Allow**.
+1. Open Griff. The owner approves Gatekeeper (ad-hoc signed build). If macOS
+   asks whether Griff may use "Griff Safe Storage", the owner clicks **Always
+   Allow**: that grants Griff, the item's owner, not `security`.
 2. Grant permissions: ask the owner which apps SuperCmd was enabled for in
    **System Settings → Privacy & Security** (Accessibility, Input Monitoring,
    Screen Recording, Automation, Calendars, Camera, Files and Folders), and
    have them enable Griff in the same places. Restart Griff afterwards.
-3. Check `security find-generic-password -s "$NEW_KEY_SERVICE"` still returns
-   one item and no second item was created.
+3. `security dump-keychain | grep -c '"Griff Safe Storage"'` prints `1`: Griff
+   used the copied key instead of creating its own.
 4. Run the acceptance checklist below.
 5. Login item: if SuperCmd started at login, Griff now appears in **Login
    Items** (it applies the copied setting on launch). Otherwise ask the owner
@@ -173,21 +192,25 @@ Any failure in the vault, settings or hotkeys rows: roll back.
 SuperCmd's data and Keychain item were never modified, so nothing needs
 restoring. Leave Griff's copy in place for diagnosis unless the owner asks.
 
-## Griff launched too early
+## Leftover Griff state
 
-Griff created its own data directory and Keychain key before the copy.
+Griff was launched before the copy, or an earlier attempt stopped partway.
 
-1. Quit Griff. Ask the owner whether they entered anything in it worth keeping;
-   if yes, stop and report.
-2. `mv "$NEW_DIR" "$NEW_DIR.unused-$(date +%Y%m%d%H%M%S)"`
-3. `security delete-generic-password -s "$NEW_KEY_SERVICE" -a "Griff"`
-4. Return to preflight.
+1. Quit Griff. If `NEW_DIR` exists, ask the owner whether they entered anything
+   in Griff worth keeping; if yes, stop and report.
+2. Set aside whichever exists:
+   - `NEW_DIR`: `mv "$NEW_DIR" "$NEW_DIR.unused-$(date +%Y%m%d%H%M%S)"`
+   - `NEW_DIR.migrating`: `rm -rf "$NEW_DIR.migrating"` (an incomplete copy)
+   - the Keychain item: `security delete-generic-password -s "$NEW_KEY_SERVICE" -a "Griff"`
+3. Return to preflight.
 
 ## Cleanup
 
 Only when the owner explicitly asks, after Griff has been in daily use: delete
 `SuperCmd.app`, `OLD_DIR`, and the `SuperCmd Safe Storage` Keychain item. Each
 is the last backup of SuperCmd data, so confirm each deletion separately.
+Before deleting `OLD_DIR`, rerun `grep -rlF "$OLD_DIR/" "$NEW_DIR"` and tell the
+owner which Griff files still reference it.
 
 ## Later Griff builds
 
