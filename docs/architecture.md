@@ -38,7 +38,7 @@ that it exists in the installed app.
 | Settings and credentials | `src/main/settings-store.ts`, `src/main/safe-storage.ts`, `src/main/extension-preferences-store.ts` | `settings/`, `utils/extension-preferences.ts` |
 | Quick links and scripts | `src/main/quicklink-store.ts`, `src/main/script-command-runner.ts` | `QuickLinkManager.tsx`, launcher execution hooks |
 | AI chat and cursor prompts | `src/main/ai-provider.ts`, `src/main/ai-chat-store.ts`, streaming IPC | `hooks/useAiChat.ts`, `hooks/useCursorPrompt.ts`, corresponding `views/` |
-| Clipboard history | `src/main/clipboard-history-store.ts` (entries, durability, image lifetime), `src/main/clipboard-manager.ts` (monitoring, pasteboard writes) | `ClipboardManager.tsx` |
+| Clipboard history | `src/main/clipboard-history-store.ts` (entries, durability, image lifetime), `clipboard-manager.ts` (monitoring, pasteboard writes), `clipboard-session.ts` (open view: lifetime, queries, change signal, paste and copy), `clipboard-history-query.ts` (search, summaries, by-offset read), `clipboard-thumbnails.ts` (bounded cache) | `utils/clipboard-list-controller.ts` (loaded rows, selection, stale results), `ClipboardManager.tsx` (rendering), `hooks/useClipboardSession.ts` (unmounting, notices) |
 | Crash recovery | `src/main/renderer-recovery.ts` and window wiring | `main.tsx`, `utils/reload-budget.ts` |
 
 Renderer paths in the last column are under `src/renderer/src/`.
@@ -83,6 +83,24 @@ For timers or native processes, find creation, replacement, callbacks, and
 cleanup together. A completion from an old instance must not modify the new
 instance. A fresh object containing equivalent command metadata should not
 reset an unchanged schedule.
+
+## Clipboard view
+
+Main is the only owner of the history. The view asks for a bounded page of
+summaries and for one item's details, and asks again only when main signals a
+change; it never polls and never receives the whole history. Types are in
+`src/shared/clipboard-view.ts`.
+
+`src/main/clipboard-session.ts` alone decides how long a view lives: a successful
+paste or copy ends it, hiding the launcher starts the pop-to-root timeout, and a
+reload, crash, or closed window ends it. Ending releases everything main holds
+for the view and tells the renderer to unmount it. Do not add a second timer or
+reset rule for this view in the renderer.
+
+The selection is an item id. Actions act on the id and content version they were
+triggered with. Rows reach the view only through `place()` in the controller; a
+row the user deleted here, or is deleting, cannot be acted on. Ids do not come
+back within a session (see the store's supported environment).
 
 ## Documentation ownership
 

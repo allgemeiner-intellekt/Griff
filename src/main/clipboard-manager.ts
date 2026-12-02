@@ -677,10 +677,6 @@ export function stopClipboardMonitor(): void {
   console.log('Clipboard monitor stopped');
 }
 
-export function getClipboardHistory(): readonly ClipboardItem[] {
-  return getClipboardHistoryStore().list();
-}
-
 /**
  * Drop non-pinned entries whose timestamp is older than `retentionDays`.
  * `null` / undefined / non-positive = no-op (keep forever).
@@ -699,10 +695,15 @@ export function pruneClipboardHistoryOlderThan(retentionDays: number | null | un
   return removed;
 }
 
-/** Throws when the history could not be cleared, so IPC rejects. */
-export function clearClipboardHistory(): void {
-  if (!getClipboardHistoryStore().clear()) throw new Error('Clipboard history could not be cleared');
+/**
+ * Removes what is not pinned and returns those ids. Throws when the history could
+ * not be cleared, so IPC rejects.
+ */
+export function clearClipboardHistory(): string[] {
+  const removed = getClipboardHistoryStore().clear();
+  if (!removed) throw new Error('Clipboard history could not be cleared');
   console.log('Clipboard history cleared');
+  return removed;
 }
 
 export function deleteClipboardItem(id: string): boolean {
@@ -739,6 +740,7 @@ export function copyItemToClipboard(id: string): boolean {
         // Write GIF via NSPasteboard with both com.compuserve.gif (animated)
         // and public.tiff (static fallback) so GIF-aware apps get animation.
         const gifData = fs.readFileSync(item.content);
+        if (gifData.length === 0) throw new Error('image is empty');
         if (!writeGifToClipboard(item.content)) {
           // Fallback: write raw GIF buffer only
           clipboard.clear();
@@ -761,6 +763,7 @@ export function copyItemToClipboard(id: string): boolean {
 
         if (imageUti && process.platform === 'darwin' && fs.existsSync(item.content)) {
           const rawData = fs.readFileSync(item.content);
+          if (rawData.length === 0) throw new Error('image is empty');
           clipboard.clear();
           clipboard.writeBuffer(imageUti, rawData);
 
@@ -789,6 +792,8 @@ export function copyItemToClipboard(id: string): boolean {
           }
         } else {
           const image = nativeImage.createFromPath(item.content);
+          // Writing an empty image does nothing and reports nothing.
+          if (image.isEmpty()) throw new Error('image cannot be read');
           clipboard.writeImage(image);
           // Rare fallback path (unknown format/missing UTI). Don't call toPNG() here
           // — the next poll will detect the write as a new image once and save it.
@@ -827,6 +832,28 @@ export function copyItemToClipboard(id: string): boolean {
   }
 }
 
+const THUMBNAIL_SIZE = 112; // the row shows 28 CSS pixels; room for 2x and for cropping
+
+/** A small PNG of an image file, or null when this system cannot decode it. */
+export async function renderClipboardThumbnail(filePath: string): Promise<Buffer | null> {
+  try {
+    // Quick Look: off the main thread, and it reads HEIC, SVG, GIF and WebP.
+    if (process.platform === 'darwin') {
+      const thumbnail = await nativeImage.createThumbnailFromPath(filePath, { width: THUMBNAIL_SIZE, height: THUMBNAIL_SIZE });
+      if (!thumbnail.isEmpty()) return thumbnail.toPNG();
+    }
+  } catch {}
+  try {
+    const image = nativeImage.createFromPath(filePath);
+    if (image.isEmpty()) return null;
+    const { width, height } = image.getSize();
+    if (Math.max(width, height) <= THUMBNAIL_SIZE) return image.toPNG();
+    return image.resize(width > height ? { width: THUMBNAIL_SIZE } : { height: THUMBNAIL_SIZE }).toPNG();
+  } catch {
+    return null;
+  }
+}
+
 export function setClipboardAppBlacklist(bundleIds: string[] | null | undefined): void {
   const next = new Set<string>();
   if (Array.isArray(bundleIds)) {
@@ -845,8 +872,4 @@ export function setClipboardMonitorEnabled(enabled: boolean): void {
   } else if (!enabled && pollInterval) {
     stopClipboardMonitor();
   }
-}
-
-export function searchClipboardHistory(query: string): readonly ClipboardItem[] {
-  return getClipboardHistoryStore().search(query);
 }

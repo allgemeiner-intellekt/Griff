@@ -318,10 +318,11 @@ export function useLauncherWindowShownHandler(
       setScriptCommandOutput(null);
       setSelectedTextSnapshot(String(payload?.selectedTextSnapshot || '').trim());
       const popToRootTimeoutMs = popToRootTimeoutMsRef.current;
-      const shouldResetOverlays =
+      // Main owns how long a clipboard session lasts; it knows about failed pastes.
+      const shouldResetOverlays = !payload?.clipboardSessionKept && (
         popToRootTimeoutMs === 0 ||
         (lastWindowHiddenAtRef.current > 0 &&
-          Date.now() - lastWindowHiddenAtRef.current > popToRootTimeoutMs);
+          Date.now() - lastWindowHiddenAtRef.current > popToRootTimeoutMs));
 
       if (shouldResetOverlays) {
         setExtensionView(null);

@@ -844,7 +844,22 @@
     "delete": "刪除",
     "copy": "複製",
     "paste": "貼上",
-    "searchPlaceholder": "搜尋剪貼簿記錄..."
+    "searchPlaceholder": "搜尋剪貼簿記錄...",
+    "confirmDeleteAll": "要刪除所有剪貼簿項目嗎？已釘選的項目會保留。",
+    "notices": {
+      "itemGone": "該項目已不存在。",
+      "pasteFailed": "貼上失敗，內容已在剪貼簿中。",
+      "pasteRejected": "無法貼上此項目。",
+      "copyRejected": "無法拷貝此項目。",
+      "editFailed": "無法儲存此變更。",
+      "editUnreadable": "歷史檔案無法讀取，未執行此變更。",
+      "unreadable": "歷史檔案無法讀取，已原樣保留。新拷貝的內容只保留到 SuperCmd 結束。",
+      "unsaved": "部分最近拷貝的內容尚未儲存到磁碟。",
+      "loadFailed": "無法載入剪貼簿歷史。",
+      "itemChanged": "該項目已變更，請確認後重試。",
+      "editConflict": "歷史檔案已被 SuperCmd 以外的程式修改，未執行此變更。",
+      "conflict": "歷史檔案已被 SuperCmd 以外的程式修改，已原樣保留。新拷貝的內容只保留到 SuperCmd 重新啟動。"
+    }
   },
   "snippets": {
     "title": "程式碼片段",

@@ -29,6 +29,7 @@ const storeModule = loadModule('clipboard-history-store', (specifier) => {
   const allowed = { fs, path, crypto };
   return allowed[specifier] ?? assert.fail(`unexpected dependency: ${specifier}`);
 });
+const queryModule = loadModule('clipboard-history-query', (specifier) => ({ os, path, crypto })[specifier] ?? assert.fail(specifier));
 const { createClipboardHistoryStore, MAX_ITEMS, MAX_TEXT_LENGTH, MAX_IMAGE_SIZE } = storeModule;
 
 // Failed saves and unreadable files log on purpose.
@@ -166,7 +167,7 @@ const mutations = {
   unpin: (store) => store.togglePin('p') !== null,
   touch: (store) => store.touch('a'),
   prune: (store) => store.pruneOlderThan(Infinity) !== 0,
-  clear: (store) => store.clear(),
+  clear: (store) => store.clear() !== null,
 };
 
 // ─── Loading ────────────────────────────────────────────────────────
@@ -216,7 +217,7 @@ for (const [label, history] of Object.entries(invalid)) {
     assert.equal(store.touch(capturedText.id), false);
     assert.equal(store.getStatus().unsaved, true);
     assert.equal(store.pruneOlderThan(Infinity), 0);
-    assert.equal(store.clear(), false, 'the preserved file still holds its entries');
+    assert.equal(store.clear(), null, 'the preserved file still holds its entries');
     assert.deepEqual(contents(store), ['captured'], 'a refused edit changes nothing');
     assert.equal(store.delete(capturedText.id), true);
     assert.equal(store.getStatus().unsaved, false);
@@ -236,7 +237,7 @@ test('a read failure never becomes an empty history, and a retry keeps both side
   assert.equal(store.getStatus().reason, 'read-failed');
   assert.equal(add(store, 'captured').saved, false);
   assert.equal(add(store, ' same\n').saved, false);
-  assert.equal(store.clear(), false);
+  assert.equal(store.clear(), null);
   assert.deepEqual(h.raw(), before);
 
   h.state.fault = null;
@@ -537,7 +538,7 @@ for (const fault of saveFaults) {
 test('clearing an empty history still reports a failed save', (t) => {
   const h = fixture(t);
   h.state.fault = 'rename';
-  assert.equal(h.open().clear(), false);
+  assert.equal(h.open().clear(), null);
 });
 
 test('a crash between write and rename leaves the old history; the next start cleans up', (t) => {
@@ -974,7 +975,7 @@ test('an evicted image waits for the rename itself to be flushed, and a failed u
 
 const userRemovals = {
   delete: (store) => store.delete('i'),
-  clear: (store) => store.clear(),
+  clear: (store) => store.clear() !== null,
   prune: (store) => store.pruneOlderThan(2) !== 0,
 };
 for (const [label, remove] of Object.entries(userRemovals)) {
@@ -998,7 +999,7 @@ for (const [label, remove] of Object.entries(userRemovals)) {
       const restarted = h.open();
       assert.equal(restarted.getStatus().state, 'ready');
       assert.equal(restarted.getById('i'), null, 'an entry without its image is dropped at load');
-      assert.equal(Boolean(restarted.getById('p')), !(label === 'clear' && applied));
+      assert.equal(Boolean(restarted.getById('p')), true, 'delete all keeps pinned entries');
     }
   });
 }
@@ -1044,7 +1045,7 @@ test('an image whose save hit a read error goes with its entry, though the store
 const removals = {
   delete: (store) => store.delete('i'),
   prune: (store) => store.pruneOlderThan(2) === 1,
-  clear: (store) => store.clear(),
+  clear: (store) => store.clear() !== null,
 };
 for (const [label, remove] of Object.entries(removals)) {
   test(`${label} removes the entry's image but nothing outside the images directory`, (t) => {
@@ -1184,7 +1185,7 @@ for (const [label, make] of Object.entries({
       assert.equal(fs.existsSync(x), false);
     }
     const cleared = setup(1);
-    assert.equal(cleared.store.clear(), true, 'no entry remains');
+    assert.equal(cleared.store.clear(), null, 'the pinned alias remains, so delete all is refused like delete');
     assert.ok(fs.lstatSync(alias(cleared.h)));
 
     const { x, store } = setup(MAX_ITEMS - 2);
@@ -1278,7 +1279,7 @@ const edits = {
   unpin: [(store) => store.togglePin('p')?.pinned === false, (store) => !store.getById('p').pinned],
   move: [(store) => store.movePinned('p', 'down'), (store) => contents(store)[1] === 'p'],
   prune: [(store) => store.pruneOlderThan(3) === 1, (store) => store.getById('a') === null],
-  clear: [(store) => store.clear(), (store) => store.list().length === 0],
+  clear: [(store) => store.clear() !== null, (store) => store.list().every((item) => item.pinned)],
 };
 for (const [name, [edit, applied]] of Object.entries(edits)) {
   test(`${name} whose flush failed is applied and reported so; the flush is retried`, (t) => {
@@ -1385,7 +1386,7 @@ test('saves never delete images no entry refers to', (t) => {
   const store = h.open();
   add(store, 'x');
   assert.equal(store.delete('a'), true);
-  assert.equal(store.clear(), true);
+  assert.notEqual(store.clear(), null);
   assert.equal(fs.readFileSync(orphan, 'utf8'), 'orphaned');
   assert.deepEqual(h.state.unlinked, []);
 });
@@ -1409,7 +1410,7 @@ test('pinned order is recency-independent and pins are never pruned', (t) => {
   assert.deepEqual(contents(h.open()), ['c', 'b']);
 });
 
-test('lookup, search, and change notification', (t) => {
+test('lookup and change notification', (t) => {
   const h = fixture(t, { history: [text('a', 'Hello World', 1)] });
   const store = h.open();
   store.load();
@@ -1420,13 +1421,139 @@ test('lookup, search, and change notification', (t) => {
   copy.content = 'mutated';
   assert.equal(store.getById('a').content, 'Hello World');
   assert.equal(store.getById('missing'), null);
-  assert.deepEqual(store.search('hello').map((i) => i.id), ['a']);
   assert.equal(changes, 0, 'reads do not signal');
   assert.equal(add(store, 'x').saved, true);
   assert.equal(changes, 1);
   stop();
   store.delete('a');
   assert.equal(changes, 1);
+});
+
+test('delete all keeps pinned entries and their images', (t) => {
+  const h = fixture(t);
+  const store = h.open();
+  store.addImage(png());
+  const kept = store.list()[0];
+  store.togglePin(kept.id);
+  store.addImage(png());
+  const dropped = store.list().find((item) => item.id !== kept.id);
+  add(store, 'text');
+  assert.deepEqual(new Set(store.clear()).size, 2);
+  assert.deepEqual(h.disk().map((item) => item.id), [kept.id]);
+  assert.equal(fs.existsSync(kept.content), true);
+  assert.equal(fs.existsSync(dropped.content), false);
+  assert.deepEqual(store.clear(), [], 'nothing left to remove is not a failure');
+});
+
+/** A monitor over a simulated macOS pasteboard, with the native change count unless `counted` is false. */
+function monitorFixture(t, { counted = true } = {}) {
+  const h = fixture(t);
+  const board = { count: 0, text: '', image: null, formats: ['text/plain'], file: null, reads: 0 };
+  const clipboard = {
+    readText: () => { board.reads++; return board.text; },
+    writeText: (value) => { Object.assign(board, { count: board.count + 1, text: value, image: null, formats: ['text/plain'], file: null }); },
+    availableFormats: () => { board.reads++; return board.image ? ['public.png'] : board.formats; },
+    read: () => { board.reads++; return ''; },
+    readBuffer: (format) => { board.reads++; return (format === 'public.png' && board.image) || Buffer.alloc(0); },
+    readImage: () => { board.reads++; return { isEmpty: () => !board.image, getSize: () => ({ width: 1, height: 1 }), toPNG: () => board.image }; },
+  };
+  const electron = { app: { getPath: () => h.userData }, clipboard, nativeImage: { createFromPath: () => ({ isEmpty: () => true }) } };
+  const execFileSync = (command) => { board.reads++; return command.endsWith('osascript') ? board.file ?? '' : ''; };
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  const manager = loadModule('clipboard-manager', (specifier) => {
+    if (specifier === './clipboard-history-store') return storeModule;
+    if (specifier.endsWith('native_helpers.node') && counted) return { getPasteboardChangeCount: () => board.count };
+    const allowed = { electron, fs, path, crypto, child_process: { execFileSync } };
+    if (allowed[specifier]) return allowed[specifier];
+    throw new Error('not available in this test');
+  });
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  manager.startClipboardMonitor();
+  t.after(() => manager.stopClipboardMonitor());
+  const set = (next) => Object.assign(board, { count: board.count + 1, text: '', image: null, formats: ['text/plain'], file: null }, next);
+  return {
+    h, manager, board, clipboard, set,
+    copy: (next) => { set(next); t.mock.timers.tick(1000); },
+    poll: () => t.mock.timers.tick(1000),
+    readOffset: (offset) => queryModule.readClipboardOffset(manager.getClipboardHistoryStore().list(), offset),
+    contents: () => manager.getClipboardHistoryStore().list().map((item) => item.content),
+  };
+}
+const CONCEALED = ['org.nspasteboard.ConcealedType'];
+
+test('an offset read never captures text that is on the pasteboard for a moment', (t) => {
+  const m = monitorFixture(t);
+  m.copy({ text: 'earlier' });
+  m.copy({ text: 'password', formats: CONCEALED });
+  m.clipboard.writeText('pasted by an extension');
+  m.board.reads = 0;
+  for (const offset of [1, 2, 5]) m.readOffset(offset);
+  assert.equal(m.board.reads, 0, 'it does not look at the pasteboard at all');
+  m.clipboard.writeText('password');
+  m.poll();
+  assert.deepEqual(m.contents(), ['earlier']);
+});
+
+test('an offset read leaves nothing in the file path cache the monitor uses', (t) => {
+  const m = monitorFixture(t);
+  const secret = path.join(m.h.userData, 'secret', 'report.pdf');
+  fs.mkdirSync(path.dirname(secret));
+  fs.writeFileSync(secret, '');
+  const open = path.join(m.h.userData, 'report.pdf');
+  fs.writeFileSync(open, '');
+  m.set({ text: 'report.pdf', file: secret, formats: ['public.file-url', ...CONCEALED] });
+  m.readOffset(1);
+  m.copy({ text: 'report.pdf', file: open, formats: ['public.file-url'] });
+  assert.deepEqual(m.contents(), [open]);
+});
+
+for (const counted of [true, false]) {
+  test(`skipped sources never become entries (${counted ? 'with' : 'without'} the change count)`, (t) => {
+    const m = monitorFixture(t, { counted });
+    const file = path.join(m.h.userData, 'secret.pdf');
+    fs.writeFileSync(file, '');
+    m.copy({ text: 'secret', formats: CONCEALED });
+    m.copy({ file, formats: ['public.file-url', ...CONCEALED] });
+    m.manager.setClipboardAppBlacklist(['com.secret']);
+    m.clipboard.read = (format) => (format === 'org.nspasteboard.source' ? 'com.secret' : '');
+    m.copy({ text: 'secret 2' });
+    m.copy({ image: Buffer.from('raw bytes of an image') });
+    for (const offset of [1, 2, 3]) assert.equal(m.readOffset(offset), null);
+    m.poll();
+    assert.deepEqual(m.contents(), []);
+  });
+}
+
+test('an image that cannot be read is not reported as copied', (t) => {
+  const h = fixture(t);
+  const written = [];
+  let empty = true;
+  const electron = {
+    app: { getPath: () => h.userData },
+    clipboard: { readText: () => '', writeImage: (image) => written.push(image) },
+    nativeImage: { createFromPath: () => ({ isEmpty: () => empty }) },
+  };
+  const manager = loadModule('clipboard-manager', (specifier) => {
+    if (specifier === './clipboard-history-store') return storeModule;
+    const allowed = { electron, fs, path, crypto, child_process: { execFileSync: () => '' } };
+    if (allowed[specifier]) return allowed[specifier];
+    throw new Error('native addon is not available in this test');
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = manager.getClipboardHistoryStore();
+  store.addImage({ ...png(), format: 'svg' });
+  const { id } = store.list()[0];
+  assert.equal(manager.copyItemToClipboard(id), false);
+  assert.equal(written.length, 0);
+  empty = false;
+  assert.equal(manager.copyItemToClipboard(id), true);
+  assert.equal(written.length, 1);
+  store.addImage({ ...png(), format: 'gif' });
+  const gif = store.list()[0];
+  fs.truncateSync(gif.content);
+  assert.equal(manager.copyItemToClipboard(gif.id), false);
 });
 
 // ─── Pasteboard adapter ─────────────────────────────────────────────
@@ -1461,12 +1588,11 @@ test('the monitor captures and pastes text verbatim; a failed clear throws', (t)
   t.mock.timers.tick(1000);
   pasteboard = ' \n';
   t.mock.timers.tick(1000);
-  assert.deepEqual(manager.getClipboardHistory().map((i) => i.content), ['Foo', copied]);
+  assert.deepEqual(manager.getClipboardHistoryStore().list().map((i) => i.content), ['Foo', copied]);
   assert.equal(manager.copyItemToClipboard(h.disk()[1].id), true);
   assert.equal(pasteboard, copied);
   t.mock.timers.tick(2000);
-  assert.deepEqual(manager.searchClipboardHistory('foo').map((i) => i.content), ['Foo']);
-  assert.equal(manager.getClipboardHistory().length, 2);
+  assert.equal(manager.getClipboardHistoryStore().list().length, 2);
   // Text that merely begins with an existing path is not a file reference.
   const listing = `  ${h.userData}\nsecond line\r\n`;
   pasteboard = listing;
@@ -1524,10 +1650,9 @@ test('an image entry whose file is gone lists and loads without error, and is no
     if (allowed[specifier]) return allowed[specifier];
     throw new Error('native addon is not available in this test');
   });
-  assert.equal(manager.getClipboardHistory().length, 2);
+  assert.equal(manager.getClipboardHistoryStore().list().length, 2);
   fs.unlinkSync(imagePath); // As after a crash between removing the image and saving.
-  assert.equal(manager.getClipboardHistory().length, 2);
-  assert.equal(manager.searchClipboardHistory('text').length, 1);
+  assert.equal(manager.getClipboardHistoryStore().list().length, 2);
   assert.equal(manager.copyItemToClipboard('i'), false);
   assert.equal(pasteboardWrites, 0);
   assert.equal(manager.deleteClipboardItem('i'), true);

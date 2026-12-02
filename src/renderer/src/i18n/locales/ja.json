@@ -844,7 +844,22 @@
     "delete": "削除",
     "copy": "コピー",
     "paste": "ペースト",
-    "searchPlaceholder": "クリップボード履歴を検索..."
+    "searchPlaceholder": "クリップボード履歴を検索...",
+    "confirmDeleteAll": "クリップボードの項目をすべて削除しますか？ピン留めした項目は残ります。",
+    "notices": {
+      "itemGone": "この項目はもう存在しません。",
+      "pasteFailed": "ペーストできませんでした。内容はクリップボードにあります。",
+      "pasteRejected": "この項目をペーストできませんでした。",
+      "copyRejected": "この項目をコピーできませんでした。",
+      "editFailed": "変更を保存できませんでした。",
+      "editUnreadable": "履歴ファイルを読み込めないため、変更は行われませんでした。",
+      "unreadable": "履歴ファイルを読み込めないため、そのまま残しています。新しいコピーはSuperCmdの終了まで保持されます。",
+      "unsaved": "最近のコピーの一部はまだディスクに保存されていません。",
+      "loadFailed": "クリップボード履歴を読み込めませんでした。",
+      "itemChanged": "この項目は変更されました。確認してからもう一度お試しください。",
+      "editConflict": "履歴ファイルがSuperCmd以外で変更されたため、変更は行われませんでした。",
+      "conflict": "履歴ファイルがSuperCmd以外で変更されたため、そのまま残しています。新しいコピーはSuperCmdの再起動まで保持されます。"
+    }
   },
   "snippets": {
     "title": "スニペット",

@@ -87,7 +87,6 @@ export interface ClipboardHistoryStore {
   load(): void;
   list(): readonly ClipboardItem[];
   getById(id: string): ClipboardItem | null;
-  search(query: string): readonly ClipboardItem[];
   getStatus(): ClipboardStoreStatus;
   /** Called after items or status change. Returns an unsubscribe function. */
   onChange(listener: () => void): () => void;
@@ -108,7 +107,8 @@ export interface ClipboardHistoryStore {
   movePinned(id: string, direction: 'up' | 'down'): boolean;
   /** Returns how many unpinned entries older than `cutoff` (ms) were removed. */
   pruneOlderThan(cutoff: number): number;
-  clear(): boolean;
+  /** Removes every entry that is not pinned. Returns their ids if applied, else null. */
+  clear(): string[] | null;
   // Unless the state is `ready` every edit is refused, except deleting a capture
   // that exists only in memory.
 
@@ -686,13 +686,6 @@ export function createClipboardHistoryStore(options: {
       return item ? { ...item } : null;
     },
 
-    search(query) {
-      ensureLoaded();
-      if (!query) return items;
-      const lowerQuery = query.toLowerCase();
-      return items.filter((item) => isTextLike(item) && item.content.toLowerCase().includes(lowerQuery));
-    },
-
     getStatus() {
       ensureLoaded();
       return {
@@ -822,7 +815,8 @@ export function createClipboardHistoryStore(options: {
 
     clear() {
       ensureWritable();
-      return commitEdit([], true);
+      const removed = items.filter((item) => !item.pinned).map((item) => item.id);
+      return commitEdit(items.filter((item) => item.pinned), true) ? removed : null;
     },
 
   };
