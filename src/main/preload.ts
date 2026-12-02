@@ -28,6 +28,9 @@ function exposeToRenderer(name: string, value: any): void {
   }
 }
 
+// What this document has mounted, to answer main's memory samples with.
+let mountedViews: string[] = [];
+
 const electronAPI = {
   // ─── System Info ────────────────────────────────────────────────
   homeDir: _homeDir,
@@ -36,6 +39,14 @@ const electronAPI = {
   // ─── Lifecycle ──────────────────────────────────────────────────
   /** Signal main process that the renderer React app has mounted. */
   rendererReady: (): void => { ipcRenderer.send('renderer-ready'); },
+  /** Kinds of view currently mounted. Kept here until main takes a memory sample. */
+  setMemoryDiagnosticsViews: (views: string[]): void => {
+    // Extensions can call this too: never retain anything large. Main checks the
+    // allowlist; a sandboxed preload cannot import it.
+    const isShort = Array.isArray(views) && views.length <= 22
+      && views.every((view) => typeof view === 'string' && view.length <= 32);
+    mountedViews = isShort ? Array.from(views) : [];
+  },
 
   // ─── Calculator (SoulverCore) ───────────────────────────────────
   calculatorEvaluate: (expression: string): Promise<{
@@ -1020,4 +1031,34 @@ exposeToRenderer('electron', electronAPI);
   // Flag so the renderer can detect whether real Node is available without
   // having to catch on every call.
   exposeToRenderer('__scHasRealNode', Boolean(maybeRequire));
+}
+
+// ─── Local memory record ────────────────────────────────────────
+// Only the launcher runs without context isolation. It answers main's requests;
+// there is no timer here. Numbers only. Captured at load, before extension code
+// runs in this world and can replace these globals.
+if (!_contextIsolated) {
+  const proc = process as any;
+  let v8: any = null;
+  try { v8 = require('v8'); } catch {}
+  ipcRenderer.on('memory-diagnostics-request', (_event, id: number) => {
+    const figures: Record<string, number> = {};
+    try {
+      const heap = v8.getHeapStatistics();
+      figures.usedHeapBytes = heap.used_heap_size;
+      figures.totalHeapBytes = heap.total_heap_size;
+      figures.heapLimitBytes = heap.heap_size_limit;
+      figures.mallocedBytes = heap.malloced_memory;
+      figures.externalBytes = heap.external_memory;
+      figures.nativeContexts = heap.number_of_native_contexts;
+      figures.detachedContexts = heap.number_of_detached_contexts;
+    } catch {}
+    try {
+      // Electron reports KiB here.
+      const blink = proc.getBlinkMemoryInfo();
+      figures.blinkAllocatedBytes = blink.allocated * 1024;
+      figures.blinkTotalBytes = blink.total * 1024;
+    } catch {}
+    ipcRenderer.send('memory-diagnostics-answer', id, figures, mountedViews);
+  });
 }

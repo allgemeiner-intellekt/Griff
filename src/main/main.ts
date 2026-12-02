@@ -88,6 +88,7 @@ import {
   evaluateRendererCrash,
   RENDERER_RECOVERY_DELAY_MS,
 } from './renderer-recovery';
+import { startElectronMemoryDiagnostics } from './memory-diagnostics-electron';
 import {
   startClipboardMonitor,
   stopClipboardMonitor,
@@ -1078,6 +1079,7 @@ let pendingNoteJson: string | null = null;
 let canvasWindow: InstanceType<typeof BrowserWindow> | null = null;
 let pendingCanvasJson: string | null = null;
 let isVisible = false;
+let stopMemoryDiagnostics: () => void = () => {};
 let isAppQuitting = false;
 let suppressBlurHide = false; // When true, blur won't hide the window (used during file dialogs)
 let showWindowBlurGraceUntil = 0; // Timestamp until which blur-to-hide is suppressed after show (prevents flash-close)
@@ -14512,6 +14514,13 @@ if let tiff = image?.tiffRepresentation {
   // Disk data stays stale until discovery publishes a valid generation.
   initCommandsCache();
 
+  try {
+    stopMemoryDiagnostics = startElectronMemoryDiagnostics({
+      getLauncherWindow: () => mainWindow,
+      getNativeHelpers: getNativeHelpersAddon,
+    });
+  } catch {}
+
   createWindow();
 
   // All successful discoveries notify through the publication listener above.
@@ -14615,6 +14624,7 @@ app.on('will-quit', () => {
     windowManagerWorker = null;
   }
   clearAppUpdaterAutoCheckTimer();
+  stopMemoryDiagnostics();
 
   stopAllFnCommandWatchers();
   stopHyperKeyMonitor();
