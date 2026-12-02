@@ -12,6 +12,14 @@ on:
         description: Optional full commit SHA to guard against a moving branch
         type: string
         required: false
+      runner:
+        description: macOS runner selection (auto uses Avrea free quota first, then GitHub)
+        type: choice
+        default: auto
+        options:
+          - auto
+          - avrea
+          - github
   push:
     branches: [main]
     paths:
@@ -33,6 +41,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: personal-build-${{ github.ref }}-${{ github.event_name }}
@@ -43,6 +52,10 @@ jobs:
     if: github.repository == 'allgemeiner-intellekt/SuperCmd'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      macos_runner: ${{ steps.select_runner.outputs.macos_runner }}
+      runner_provider: ${{ steps.select_runner.outputs.runner_provider }}
+      runner_reason: ${{ steps.select_runner.outputs.runner_reason }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify source
@@ -62,6 +75,8 @@ jobs:
         run: npm ci --include=dev --ignore-scripts --force
       - name: Test portable behavior
         run: npm test
+      - name: Check translations
+        run: npm run check:i18n
       - name: Compile main process
         run: npm run build:main
       - name: Report renderer type diagnostics
@@ -79,14 +94,25 @@ jobs:
           retention-days: 14
       - name: Build renderer
         run: npm run build:renderer
+      - name: Select macOS runner
+        id: select_runner
+        env:
+          RUNNER_OVERRIDE: ${{ inputs.runner }}
+          RUNNER_MODE: ${{ vars.MACOS_RUNNER_MODE }}
+          AVREA_RUNNER_LABEL: ${{ vars.AVREA_MACOS_RUNNER }}
+          AVREA_MONTHLY_BUDGET_MINUTES: ${{ vars.AVREA_MACOS_BUDGET_MINUTES }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/select-macos-runner.mjs
 
   build:
+    needs: portable-checks
     if: github.repository == 'allgemeiner-intellekt/SuperCmd'
-    runs-on: macos-15
+    runs-on: ${{ needs.portable-checks.outputs.macos_runner || 'macos-15' }}
     timeout-minutes: 60
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       NODE_ENV: production
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
       - uses: actions/checkout@v4
 
@@ -96,6 +122,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           test -z "$EXPECTED_SHA" || test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          sw_vers
           swift --version
 
       - uses: actions/setup-node@v4
@@ -109,30 +136,12 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Check translations
-        run: npm run check:i18n
-
       - name: Compile main process
+        if: github.event_name == 'workflow_dispatch' && inputs.package
         run: npm run build:main
 
-      # Vite transpiles TypeScript without checking it. Keep existing renderer
-      # diagnostics visible while that debt is assessed; this is not a gate yet.
-      - name: Report renderer type diagnostics
-        id: renderer_types
-        continue-on-error: true
-        shell: bash
-        run: npm run check:renderer-types 2>&1 | tee renderer-types.log
-
-      - name: Upload renderer type diagnostics
-        if: always() && steps.renderer_types.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
-        with:
-          name: renderer-types-${{ github.sha }}
-          path: renderer-types.log
-          if-no-files-found: warn
-          retention-days: 14
-
       - name: Build renderer
+        if: github.event_name == 'workflow_dispatch' && inputs.package
         run: npm run build:renderer
 
       - name: Build native helpers
@@ -167,13 +176,15 @@ jobs:
         if: always()
         env:
           PACKAGE_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.package }}
-          RENDERER_TYPES_OUTCOME: ${{ steps.renderer_types.outcome }}
+          SELECTED_RUNNER: ${{ needs.portable-checks.outputs.macos_runner || 'macos-15' }}
+          RUNNER_PROVIDER: ${{ needs.portable-checks.outputs.runner_provider || 'github' }}
+          RUNNER_REASON: ${{ needs.portable-checks.outputs.runner_reason || 'default' }}
         run: |
           {
             echo "Source: $GITHUB_REPOSITORY @ $GITHUB_SHA"
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "macOS runner: $SELECTED_RUNNER ($RUNNER_PROVIDER — $RUNNER_REASON)"
             echo "Installer requested: $PACKAGE_REQUESTED"
-            echo "Renderer types (non-blocking diagnostic): $RENDERER_TYPES_OUTCOME"
             echo 'Installer artifacts are ad-hoc signed arm64 DMGs without notarization, retained for 30 days.'
-            echo 'An automatic push/PR run performs checks only; request an installer with Run workflow.'
+            echo 'An automatic push/PR run performs portable checks on Linux and native tests on macOS; request an installer with Run workflow.'
           } >> "$GITHUB_STEP_SUMMARY"

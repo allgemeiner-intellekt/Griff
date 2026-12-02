@@ -9,9 +9,15 @@ mkdirSync('dist/native', { recursive: true });
 
 const electronVersion = require('../node_modules/electron/package.json').version;
 const arch = process.arch;
+const deploymentTarget = process.env.MACOSX_DEPLOYMENT_TARGET || '13.0';
+const swiftArch = arch === 'arm64' ? 'arm64' : 'x86_64';
+const swiftTarget = `${swiftArch}-apple-macos${deploymentTarget}`;
 
 function run(cmd) {
-  execSync(cmd, { stdio: 'inherit' });
+  execSync(cmd, {
+    stdio: 'inherit',
+    env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: deploymentTarget },
+  });
 }
 
 const swift = [
@@ -45,7 +51,7 @@ const swift = [
 ];
 
 for (const [out, src, frameworks] of swift) {
-  run(`swiftc -O -o ${out} ${src} ${frameworks}`);
+  run(`swiftc -O -target ${swiftTarget} -o ${out} ${src} ${frameworks}`);
 }
 
 // Build native Node addon (native_helpers.node)
