@@ -104,11 +104,14 @@ export async function measureMonthlyAvreaMacosSeconds({
   let totalSeconds = 0;
 
   await mapConcurrent(relevantRuns, JOB_FETCH_CONCURRENCY, async (run) => {
-    const url = `${base}/repos/${repository}/actions/runs/${run.id}/jobs?per_page=100`;
-    const data = await fetchJson(url, token, fetchImpl);
-    const jobs = Array.isArray(data.jobs) ? data.jobs : [];
-    for (const job of jobs) {
-      totalSeconds += jobBilledSeconds(job, nowMs);
+    for (let jobPage = 1; jobPage <= MAX_RUN_PAGES; jobPage++) {
+      const url = `${base}/repos/${repository}/actions/runs/${run.id}/jobs?filter=all&per_page=100&page=${jobPage}`;
+      const data = await fetchJson(url, token, fetchImpl);
+      const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+      for (const job of jobs) {
+        totalSeconds += jobBilledSeconds(job, nowMs);
+      }
+      if (jobs.length < 100) break;
     }
   });
 
@@ -119,7 +122,8 @@ export async function selectMacosRunner(env = process.env, { fetchImpl = fetch, 
   const avreaRunner = (env.AVREA_RUNNER_LABEL || DEFAULT_AVREA_RUNNER).trim() || DEFAULT_AVREA_RUNNER;
   const githubRunner = (env.GITHUB_RUNNER_LABEL || DEFAULT_GITHUB_RUNNER).trim() || DEFAULT_GITHUB_RUNNER;
 
-  const parsedBudget = Number(env.AVREA_MONTHLY_BUDGET_MINUTES);
+  const rawBudget = String(env.AVREA_MONTHLY_BUDGET_MINUTES ?? '').trim();
+  const parsedBudget = rawBudget === '' ? NaN : Number(rawBudget);
   const budgetMinutes = Number.isFinite(parsedBudget) && parsedBudget >= 0
     ? parsedBudget
     : DEFAULT_BUDGET_MINUTES;

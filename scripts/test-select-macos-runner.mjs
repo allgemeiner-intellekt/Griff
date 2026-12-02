@@ -124,6 +124,41 @@ test('auto mode selects Avrea when monthly usage is under budget and falls back 
   assert.equal(over.runner, 'macos-15');
 });
 
+test('empty workflow variable uses default budget while explicit 0 opts out', async () => {
+  const seenUrls = [];
+  const fetchSpy = async (url) => {
+    seenUrls.push(url);
+    if (url.includes('/workflows/personal-build.yml/runs')) {
+      return { ok: true, status: 200, async json() { return { workflow_runs: [{ id: 202, status: 'completed' }] }; } };
+    }
+    if (url.includes('/runs/202/jobs')) {
+      return { ok: true, status: 200, async json() { return { jobs: [] }; } };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
+  };
+
+  const emptyVar = await selectMacosRunner(
+    {
+      GITHUB_REPOSITORY: 'allgemeiner-intellekt/SuperCmd',
+      AVREA_MONTHLY_BUDGET_MINUTES: '',
+    },
+    { fetchImpl: fetchSpy }
+  );
+  assert.equal(emptyVar.provider, 'avrea');
+  assert.equal(emptyVar.budgetMinutes, 135);
+  assert.ok(seenUrls.some((url) => url.includes('/runs/202/jobs?filter=all&per_page=100&page=1')));
+
+  const explicitZero = await selectMacosRunner(
+    {
+      GITHUB_REPOSITORY: 'allgemeiner-intellekt/SuperCmd',
+      AVREA_MONTHLY_BUDGET_MINUTES: '0',
+    },
+    { fetchImpl: fetchSpy }
+  );
+  assert.equal(explicitZero.provider, 'github');
+  assert.equal(explicitZero.runner, 'macos-15');
+});
+
 test('auto mode falls back safely to GitHub when GitHub API lookup fails', async () => {
   const failingFetch = makeMockFetch({
     '/workflows/personal-build.yml/runs': new Error('network down'),
