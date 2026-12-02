@@ -12,6 +12,7 @@ import type { Canvas } from '../types/electron';
 import ExtensionActionFooter from './components/ExtensionActionFooter';
 import IconCodeEditor from './icons/Snippet';
 import { useI18n } from './i18n';
+import { buildAppDeepLink } from '../../shared/app-identity';
 
 const canvasIconStyle = {
   '--nc-gradient-1-color-1': '#fcd34d',
@@ -194,7 +195,7 @@ const CanvasSearchInline: React.FC<CanvasSearchInlineProps> = ({ onClose }) => {
           icon: <Copy className="w-3.5 h-3.5" />,
           shortcut: ['⇧', '⌘', 'D'],
           execute: () => {
-            navigator.clipboard.writeText(`supercmd://canvas/${selectedCanvas.id}`);
+            navigator.clipboard.writeText(buildAppDeepLink('canvas', selectedCanvas.id));
           },
           section: 'actions',
         },
@@ -315,7 +316,7 @@ const CanvasSearchInline: React.FC<CanvasSearchInlineProps> = ({ onClose }) => {
 
       if (e.key === 'd' && e.metaKey && e.shiftKey && selectedCanvas) {
         e.preventDefault();
-        navigator.clipboard.writeText(`supercmd://canvas/${selectedCanvas.id}`);
+        navigator.clipboard.writeText(buildAppDeepLink('canvas', selectedCanvas.id));
         return;
       }
 

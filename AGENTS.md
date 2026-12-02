@@ -1,31 +1,32 @@
-# Maintaining SuperCmd
+# Maintaining Griff
 
-Personal fork for the owner's daily use. Treat source code, `package.json`, and
-`.github/workflows/personal-build.yml` as the source of truth.
+Griff is the owner's personal macOS launcher, independently maintained from
+SuperCmdLabs/SuperCmd. Upstream changes are not merged. Treat source code,
+`package.json`, and `.github/workflows/personal-build.yml` as the source of
+truth.
 
 ## Start here
 
-- Feature inventory, adding/changing/removing a feature, or evaluating upstream
-  changes: read [personal-requirements](.agents/skills/personal-requirements/SKILL.md)
-  (skip for ordinary bug fixes whose intended behavior is clear).
 - Compilation, tests, checks, packaging, or build artifacts: follow
   [cloud-build](.agents/skills/cloud-build/SKILL.md). Run on GitHub where
   possible and report the exact commit SHA.
 
 ## Behavior to preserve
 
-These invariants hold unless the owner explicitly changes them (including via a
-recorded decision in `personal-requirements`):
+These invariants hold unless the owner explicitly changes them:
 
-- Keep app identity, user-data location, settings, preferences, credentials,
-  installed extensions, and external integrations intact. Treat read failures as
+- Keep Griff's identity (name, bundle ID, URL schemes in
+  `src/shared/app-identity.ts` and `package.json`), user-data location,
+  settings, preferences, credentials, installed extensions, and external
+  integrations intact. Identifiers stored in user data (built-in owner
+  `supercmd`, command IDs) keep their old names. Treat read failures as
   failures, never as absent data.
 - Chinese IME composition: Enter confirms composition without launching; the
   following Enter launches normally. The input method owns candidate navigation
   and cancellation.
 - HyperKey: preserve the configured source key and tap behavior. Shortcut
   combinations insert no characters and ordinary typing resumes.
-- Extension compatibility: fix in SuperCmd, not in installed extension source.
+- Extension compatibility: fix in Griff, not in installed extension source.
   Keep the host React instance shared with extensions.
 - No-view commands stay silent and report progress through the existing status
   bridge.

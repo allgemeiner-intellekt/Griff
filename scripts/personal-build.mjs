@@ -5,9 +5,10 @@ import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, wri
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const repo = 'allgemeiner-intellekt/SuperCmd';
+const repo = 'allgemeiner-intellekt/Griff';
 const workflow = 'personal-build.yml';
-const help = `Personal SuperCmd cloud builds (requires authenticated gh):
+const INSTALLER_NAME = /^Griff-[A-Za-z0-9.+_-]+-arm64\.dmg$/;
+const help = `Personal Griff cloud builds (requires authenticated gh):
   node scripts/personal-build.mjs dispatch <branch-or-tag> [--checks-only] [--commit <full-sha>]
   node scripts/personal-build.mjs status <full-commit-sha>
   node scripts/personal-build.mjs download <run-id> <full-commit-sha> <empty-directory>
@@ -52,7 +53,7 @@ async function manifest(directory) {
   const id = runId(process.env.GITHUB_RUN_ID);
   const files = readdirSync(directory).filter((name) => name.endsWith('.dmg'));
   check(files.length > 0, 'No DMG found; build an installer first.');
-  check(files.every((name) => /^SuperCmd-[A-Za-z0-9.+_-]+-arm64\.dmg$/.test(name)), 'Unexpected DMG architecture or name.');
+  check(files.every((name) => INSTALLER_NAME.test(name)), 'Unexpected DMG architecture or name.');
   const checksums = {};
   for (const name of files) checksums[name] = await checksum(join(directory, name));
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -84,7 +85,7 @@ async function verify(directory, expectedSha, expectedRun) {
   check(data.files && Object.keys(data.files).length > 0, 'Manifest has no installers.');
   const lines = [];
   for (const [name, expected] of Object.entries(data.files)) {
-    check(basename(name) === name && /^SuperCmd-[A-Za-z0-9.+_-]+-arm64\.dmg$/.test(name), 'Unexpected installer filename.');
+    check(basename(name) === name && INSTALLER_NAME.test(name), 'Unexpected installer filename.');
     check(/^[a-f0-9]{64}$/.test(expected), 'Invalid SHA-256 in manifest.');
     check(await checksum(join(directory, name)) === expected, `Checksum mismatch: ${name}`);
     lines.push(`${expected}  ${name}\n`);
@@ -123,7 +124,7 @@ async function main() {
     const run = gh(['api', `repos/${repo}/actions/runs/${id}`], true);
     check(run.head_sha === commit && run.repository.full_name === repo && run.path === `.github/workflows/${workflow}`, 'Run does not match the requested source and workflow.');
     check(run.event === 'workflow_dispatch' && run.status === 'completed' && run.conclusion === 'success', 'Download requires a successful manual installer run.');
-    const artifactName = `supercmd-macos-arm64-${commit}`;
+    const artifactName = `griff-macos-arm64-${commit}`;
     const artifacts = gh(['api', `repos/${repo}/actions/runs/${id}/artifacts?per_page=100`], true).artifacts;
     check(artifacts.some((artifact) => artifact.name === artifactName && !artifact.expired), 'No retained installer artifact; this may be a checks-only run.');
     check(!existsSync(directory) || readdirSync(directory).length === 0, 'Download destination must be empty.');

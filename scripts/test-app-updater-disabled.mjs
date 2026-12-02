@@ -35,7 +35,7 @@ function configure(pkg, packaged = true) {
 
 test('personal package disables the updater before loading or registering network-capable code', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.supercmd.updatesEnabled, false);
+  assert.equal(pkg.griff.updatesEnabled, false);
   const result = configure(pkg);
   assert.deepEqual(result.loaded, []);
   assert.deepEqual(result.events, []);

@@ -1,4 +1,5 @@
 import { isRetiredSystemCommand } from '../shared/retired-commands';
+import { APP_NAME, buildAppDeepLink } from '../shared/app-identity';
 /**
  * Command Registry
  *
@@ -99,7 +100,7 @@ export interface CommandInfo {
     title?: string;
     data?: Array<{ title?: string; value?: string }>;
   }>;
-  /** SuperCmd deeplink (e.g. `supercmd://extensions/<owner>/<ext>/<cmd>`). Set for extension and script commands. */
+  /** App deeplink (e.g. `griff://extensions/<owner>/<ext>/<cmd>`). Set for extension and script commands. */
   deeplink?: string;
   /** Bundle path on disk (used for icon extraction) */
   _bundlePath?: string;
@@ -448,7 +449,7 @@ function canonicalSettingsTitle(title: string, bundleId?: string): string {
 
 function canonicalAppTitle(name: string): string {
   const key = name.toLowerCase().replace(/[^a-z0-9]+/g, '');
-  if (key === 'supercmd' || key === 'supercmd') return 'SuperCmd';
+  if (key === 'griff') return APP_NAME;
   return name;
 }
 
@@ -1313,14 +1314,14 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
     },
     {
       id: 'system-open-settings',
-      title: 'SuperCmd Settings',
-      keywords: ['settings', 'preferences', 'config', 'configuration', 'supercmd'],
+      title: 'Griff Settings',
+      keywords: ['settings', 'preferences', 'config', 'configuration', 'griff'],
       category: 'system',
     },
     {
       id: 'system-open-ai-settings',
-      title: 'SuperCmd AI',
-      keywords: ['ai', 'model', 'provider', 'openai', 'anthropic', 'gemini', 'ollama', 'supercmd'],
+      title: 'Griff AI',
+      keywords: ['ai', 'model', 'provider', 'openai', 'anthropic', 'gemini', 'ollama', 'griff'],
       category: 'system',
     },
 
@@ -1614,25 +1615,25 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
     },
     {
       id: 'system-open-extensions-settings',
-      title: 'SuperCmd Extensions',
-      keywords: ['extensions', 'store', 'community', 'hotkey', 'supercmd'],
+      title: 'Griff Extensions',
+      keywords: ['extensions', 'store', 'community', 'hotkey', 'griff'],
       category: 'system',
     },
     {
       id: 'system-open-extension-store',
       title: 'Extension Store',
-      keywords: ['extension', 'store', 'browse', 'install', 'community', 'marketplace', 'supercmd'],
+      keywords: ['extension', 'store', 'browse', 'install', 'community', 'marketplace', 'griff'],
       category: 'system',
     },
     {
       id: 'system-open-onboarding',
-      title: 'SuperCmd Onboarding',
-      keywords: ['welcome', 'onboarding', 'intro', 'setup', 'supercmd'],
+      title: 'Griff Onboarding',
+      keywords: ['welcome', 'onboarding', 'intro', 'setup', 'griff'],
       category: 'system',
     },
     {
       id: 'system-quit-launcher',
-      title: 'Quit SuperCmd',
+      title: 'Quit Griff',
       keywords: ['exit', 'close', 'quit', 'stop'],
       category: 'system',
     },
@@ -1757,7 +1758,7 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
     {
       id: 'system-check-for-updates',
       title: 'Check for Updates',
-      keywords: ['update', 'upgrade', 'version', 'download', 'install', 'supercmd'],
+      keywords: ['update', 'upgrade', 'version', 'download', 'install', 'griff'],
       category: 'system',
     },
     {
@@ -1847,8 +1848,8 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
       disabledByDefault: ext.disabledByDefault,
       commandArgumentDefinitions: ext.commandArgumentDefinitions || [],
       deeplink: ext.owner
-        ? `supercmd://extensions/${encodeURIComponent(ext.owner)}/${encodeURIComponent(ext.extName)}/${encodeURIComponent(ext.cmdName)}`
-        : `supercmd://extensions/${encodeURIComponent(ext.extName)}/${encodeURIComponent(ext.cmdName)}`,
+        ? buildAppDeepLink('extensions', ext.owner, ext.extName, ext.cmdName)
+        : buildAppDeepLink('extensions', ext.extName, ext.cmdName),
     }));
   } catch (e) {
     console.error('Failed to discover installed extensions:', e);
@@ -1878,7 +1879,7 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
         data: arg.data,
       })),
       deeplink: script.slug
-        ? `supercmd://script-commands/${encodeURIComponent(script.slug)}`
+        ? buildAppDeepLink('script-commands', script.slug)
         : undefined,
     }));
   } catch (e) {
@@ -1962,10 +1963,10 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
   // Assign a universal deeplink to any launcher command that doesn't already
   // have one (extensions + scripts keep their owner/slug-based schemes above).
   // This lets apps, settings, system, and quick-link commands be copied and
-  // re-invoked via `supercmd://commands/<id>`.
+  // re-invoked via `griff://commands/<id>`.
   for (const cmd of allCommands) {
     if (!cmd.deeplink && cmd.id) {
-      cmd.deeplink = `supercmd://commands/${encodeURIComponent(cmd.id)}`;
+      cmd.deeplink = buildAppDeepLink('commands', cmd.id);
     }
   }
 

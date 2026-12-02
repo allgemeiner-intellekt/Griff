@@ -1,7 +1,7 @@
 import { isRetiredSystemCommand } from '../shared/retired-commands';
 import { isRemovedAIModel } from '../shared/ai-models';
 /**
- * Main Process — SuperCmd
+ * Main Process — Griff
  *
  * Handles:
  * - Global shortcut registration (configurable)
@@ -227,12 +227,13 @@ import {
   previewRaycastConfigImport,
 } from './raycast-config-import';
 
-import { initialize as initAptabase, trackEvent } from "@aptabase/electron/main";
+import { APP_NAME, APP_BUNDLE_ID, APP_URL_SCHEMES } from '../shared/app-identity';
+import { isCommandDeepLink, isOAuthCallbackUrl, parseCommandDeepLink, parseResourceDeepLink } from './app-deeplinks';
 
 const electron = require('electron');
 const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, Menu, Tray, nativeImage, protocol, net, dialog, systemPreferences, clipboard: systemClipboard } = electron;
 try {
-  app.setName('SuperCmd');
+  app.setName(APP_NAME);
 } catch {}
 
 // ─── Native Binary Helpers ──────────────────────────────────────────
@@ -789,10 +790,13 @@ function isSelfManagedWindow(win: NodeWindowInfo | null | undefined): boolean {
     const exePath = app.getPath('exe');
     if (appPath === exePath) return true;
     if (appName && appPath.includes(`${appName}.app`)) return true;
-    if (appPath.includes('SuperCmd.app')) return true;
+    if (appPath.includes(`${APP_NAME}.app`)) return true;
+    // A known path that is not ours means another app's window.
+    return false;
   }
+  // No path reported: fall back to our own window titles ("Griff", "Griff Prompt", …).
   const title = String(win.title || '');
-  if (title.toLowerCase().includes('supercmd')) return true;
+  if (title === APP_NAME || title.startsWith(`${APP_NAME} `)) return true;
   return false;
 }
 
@@ -1762,7 +1766,7 @@ function moveWindowToCurrentAerospaceWorkspace(): void {
 
     // Find our window(s) by bundle-id
     const windowsRaw = String(
-      execFileSync('aerospace', ['list-windows', '--all', '--app-bundle-id', 'com.supercmd.app', '--format', '%{window-id} %{workspace}'], {
+      execFileSync('aerospace', ['list-windows', '--all', '--app-bundle-id', APP_BUNDLE_ID, '--format', '%{window-id} %{workspace}'], {
         timeout: 500,
         stdio: ['ignore', 'pipe', 'ignore'],
       }) || ''
@@ -2149,10 +2153,10 @@ async function executeNativeWindowAdjustByAction(
     const hintedAppPath = String(targetHint?.appPath || '').trim();
     const hintedWindowId = Math.trunc(Number(targetHint?.windowId));
     const hintedWorkArea = cloneWorkArea(targetHint?.workArea || null);
-    if (hintedBundleId && hintedBundleId !== 'com.supercmd.app' && hintedBundleId !== 'com.supercmd') {
+    if (hintedBundleId && hintedBundleId !== APP_BUNDLE_ID) {
       args.push('--bundle-id', hintedBundleId);
     }
-    if (hintedAppPath && !hintedAppPath.includes('/SuperCmd.app')) {
+    if (hintedAppPath && !hintedAppPath.includes(`/${APP_NAME}.app`)) {
       args.push('--app-path', hintedAppPath);
     }
     if (Number.isFinite(hintedWindowId) && hintedWindowId > 0) {
@@ -3122,7 +3126,7 @@ async function promptForHomeFolderAccess(): Promise<{ requested: boolean; select
     const hostWindow = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
     const result = await dialog.showOpenDialog(hostWindow, {
       title: 'Allow Home Folder Access',
-      message: 'Select your Home folder to let SuperCmd index files for Search Files.',
+      message: 'Select your Home folder to let Griff index files for Search Files.',
       defaultPath: homeDir,
       buttonLabel: 'Select Home Folder',
       properties: ['openDirectory', 'dontAddToRecent'],
@@ -3296,7 +3300,7 @@ async function requestOnboardingPermissionAccess(target: OnboardingPermissionTar
       canPrompt: true,
       error:
         promptResult.error ||
-        `${deniedMessage}Allow SuperCmd in System Settings -> Privacy & Security -> Files and Folders, then request again.`,
+        `${deniedMessage}Allow Griff in System Settings -> Privacy & Security -> Files and Folders, then request again.`,
     };
   }
 
@@ -3314,7 +3318,7 @@ async function requestOnboardingPermissionAccess(target: OnboardingPermissionTar
   }
 
   // Input Monitoring: first check whether access is already granted.
-  // If not, launch the helper detached so macOS can add SuperCmd to the
+  // If not, launch the helper detached so macOS can add Griff to the
   // Input Monitoring list and the user can manually enable it.
   const alreadyGranted = await checkInputMonitoringAccess();
   if (alreadyGranted) {
@@ -3342,7 +3346,7 @@ async function requestOnboardingPermissionAccess(target: OnboardingPermissionTar
     canPrompt: true,
     error: binaryPath
       ? undefined
-      : 'Could not prepare Input Monitoring helper. Open System Settings -> Privacy & Security -> Input Monitoring and add SuperCmd manually.',
+      : 'Could not prepare Input Monitoring helper. Open System Settings -> Privacy & Security -> Input Monitoring and add Griff manually.',
   };
 }
 let lastTypingCaretPoint: { x: number; y: number } | null = null;
@@ -4135,14 +4139,8 @@ function handleOAuthCallbackUrl(rawUrl: string): void {
   if (!rawUrl) return;
   console.log('[OAuth] handleOAuthCallbackUrl called with:', rawUrl);
   try {
+    if (!isOAuthCallbackUrl(rawUrl)) return;
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'supercmd:') return;
-    const isOAuthCallback =
-      (parsed.hostname === 'oauth' && parsed.pathname === '/callback') ||
-      parsed.pathname === '/oauth/callback' ||
-      (parsed.hostname === 'auth' && parsed.pathname === '/callback') ||
-      parsed.pathname === '/auth/callback';
-    if (!isOAuthCallback) return;
     // OAuth callback received: release temporary blur suppression immediately.
     clearOAuthBlurHideSuppression();
 
@@ -4189,35 +4187,26 @@ app.on('open-url', (event: any, url: string) => {
   event.preventDefault();
   console.log('[open-url] event received:', url);
 
-  // Handle note deeplinks: supercmd://notes/<note-id>
-  // Handle canvas deeplinks: supercmd://canvas/<canvas-id>
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === 'supercmd:' && parsed.hostname === 'notes') {
-      const noteId = parsed.pathname.replace(/^\//, '');
-      if (noteId) {
-        const note = getNoteById(noteId);
-        if (note) {
-          pendingNoteJson = JSON.stringify(note);
-          openNotesWindow('search');
-          return;
-        }
-      }
+  // Note and canvas deeplinks: griff://notes/<note-id>, griff://canvas/<canvas-id>
+  // (supercmd:// links saved before the rename resolve the same way).
+  const resource = parseResourceDeepLink(url);
+  if (resource?.type === 'note') {
+    const note = getNoteById(resource.noteId);
+    if (note) {
+      pendingNoteJson = JSON.stringify(note);
+      openNotesWindow('search');
+      return;
     }
-    if (parsed.protocol === 'supercmd:' && parsed.hostname === 'canvas') {
-      const canvasId = parsed.pathname.replace(/^\//, '');
-      if (canvasId) {
-        pendingCanvasJson = JSON.stringify({ id: canvasId });
-        openCanvasWindow('edit');
-        return;
-      }
-    }
-  } catch {
-    // not a valid URL, fall through to OAuth
+  }
+  if (resource?.type === 'canvas') {
+    pendingCanvasJson = JSON.stringify({ id: resource.canvasId });
+    openCanvasWindow('edit');
+    return;
   }
 
-  // Handle command-launch deeplinks: supercmd://extensions/<owner>/<ext>/<cmd>
-  // and supercmd://script-commands/<slug> (plus legacy raycast:// equivalents).
+  // Command-launch deeplinks: griff://extensions/<owner>/<ext>/<cmd>,
+  // griff://script-commands/<slug>, griff://commands/<id> (plus supercmd://
+  // and legacy raycast:// equivalents).
   if (isCommandDeepLink(url)) {
     void launchCommandDeepLink(url).catch((e) => {
       console.error(`[open-url] Failed to launch command deeplink: ${url}`, e);
@@ -4344,18 +4333,18 @@ function ensureAppTray(): void {
     if (process.platform === 'darwin' && iconInvisible) {
       appTray.setTitle('⌘');
     }
-    appTray.setToolTip('SuperCmd');
+    appTray.setToolTip('Griff');
     appTray.setContextMenu(
       Menu.buildFromTemplate([
         {
-          label: 'Open SuperCmd',
+          label: 'Open Griff',
           click: () => {
             void openLauncherFromUserEntry();
           },
         },
         { type: 'separator' },
         {
-          label: 'Quit SuperCmd',
+          label: 'Quit Griff',
           click: () => {
             app.quit();
           },
@@ -4399,30 +4388,6 @@ function loadWindowUrl(
   }
 }
 
-function parseJsonObjectParam(raw: string | null): Record<string, any> {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function parseScriptArgumentsFromQuery(parsed: URL): string[] {
-  const values = parsed.searchParams.getAll('arguments').map((v) => String(v || ''));
-  if (values.length > 0) return values;
-
-  const legacyObject = parseJsonObjectParam(parsed.searchParams.get('arguments'));
-  if (!legacyObject || Object.keys(legacyObject).length === 0) return [];
-
-  const out: string[] = [];
-  for (const value of Object.values(legacyObject)) {
-    out.push(String(value ?? ''));
-  }
-  return out;
-}
-
 function parseExtensionCommandPath(pathValue: string): { extensionName: string; commandName: string } | null {
   const raw = String(pathValue || '').trim();
   const separatorIndex = raw.indexOf('/');
@@ -4433,109 +4398,6 @@ function parseExtensionCommandPath(pathValue: string): { extensionName: string; 
   if (!extensionName || !commandName) return null;
 
   return { extensionName, commandName };
-}
-
-type ParsedCommandDeepLink =
-  | {
-      type: 'extension';
-      ownerOrAuthorName?: string;
-      extensionName: string;
-      commandName: string;
-      launchType?: string;
-      arguments: Record<string, any>;
-      fallbackText?: string | null;
-    }
-  | {
-      type: 'scriptCommand';
-      commandName: string;
-      arguments: string[];
-    }
-  | {
-      type: 'command';
-      commandId: string;
-    };
-
-/**
- * Parse `supercmd://extensions/...` / `supercmd://script-commands/...` deeplinks.
- * Also accepts the legacy `raycast://` scheme so extension authors that emit
- * Raycast-style URLs keep working.
- */
-function parseCommandDeepLink(url: string): ParsedCommandDeepLink | null {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'supercmd:' && parsed.protocol !== 'raycast:') return null;
-
-    const parts = parsed.pathname.split('/').filter(Boolean).map((v) => decodeURIComponent(v));
-
-    if (parsed.hostname === 'extensions') {
-      let ownerOrAuthorName = '';
-      let extensionName = '';
-      let commandName = '';
-
-      if (parts.length >= 3) {
-        ownerOrAuthorName = parts[0] || '';
-        extensionName = parts[1] || '';
-        commandName = parts.slice(2).join('/').trim();
-      } else if (parts.length >= 2) {
-        extensionName = parts[0] || '';
-        commandName = parts.slice(1).join('/').trim();
-      }
-
-      if (!extensionName || !commandName) return null;
-      return {
-        type: 'extension',
-        ownerOrAuthorName,
-        extensionName,
-        commandName,
-        launchType: parsed.searchParams.get('launchType') || undefined,
-        arguments: parseJsonObjectParam(parsed.searchParams.get('arguments')),
-        fallbackText: parsed.searchParams.get('fallbackText'),
-      };
-    }
-
-    if (parsed.hostname === 'script-commands') {
-      const commandName = parts.join('/').trim();
-      if (!commandName) return null;
-      return {
-        type: 'scriptCommand',
-        commandName,
-        arguments: parseScriptArgumentsFromQuery(parsed),
-      };
-    }
-
-    // `commands/<id>` is a SuperCmd-specific universal launcher — Raycast
-    // doesn't expose its internal command ids, so we only accept the
-    // `supercmd://` scheme here (not the legacy `raycast://` compat scheme).
-    if (parsed.hostname === 'commands' && parsed.protocol === 'supercmd:') {
-      const commandId = parts.join('/').trim();
-      if (!commandId) return null;
-      return {
-        type: 'command',
-        commandId,
-      };
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-}
-
-/**
- * True when the URL looks like a command-launch deeplink we can handle
- * (supercmd://extensions/..., supercmd://script-commands/..., or the
- * legacy raycast:// equivalents).
- */
-function isCommandDeepLink(url: string): boolean {
-  if (!url) return false;
-  if (url.startsWith('raycast://')) return true;
-  if (!url.startsWith('supercmd://')) return false;
-  try {
-    const host = new URL(url).hostname;
-    return host === 'extensions' || host === 'script-commands' || host === 'commands';
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -4798,8 +4660,8 @@ async function handleRendererRecoveryGiveUp(logMessage: string): Promise<void> {
       defaultId: 0,
       cancelId: 1,
       noLink: true,
-      title: 'SuperCmd needs to restart',
-      message: 'SuperCmd ran into a problem',
+      title: 'Griff needs to restart',
+      message: 'Griff ran into a problem',
       detail:
         'The launcher stopped responding and could not recover on its own. ' +
         'Relaunch to continue.',
@@ -4995,12 +4857,12 @@ function createWindow(): void {
         y: popupPos.y,
         title:
           detachedPopupName === DETACHED_PROMPT_WINDOW_NAME
-              ? 'SuperCmd Prompt'
+              ? 'Griff Prompt'
               : detachedPopupName === DETACHED_WINDOW_MANAGER_WINDOW_NAME
-                ? 'SuperCmd Window Manager'
+                ? 'Griff Window Manager'
               : detachedPopupName === DETACHED_MEMORY_STATUS_WINDOW_NAME
-                ? 'SuperCmd Status'
-              : 'SuperCmd',
+                ? 'Griff Status'
+              : 'Griff',
         frame: false,
         titleBarStyle: 'hidden',
         titleBarOverlay: false,
@@ -5022,7 +4884,7 @@ function createWindow(): void {
           detachedPopupName !== DETACHED_MEMORY_STATUS_WINDOW_NAME,
         skipTaskbar: true,
         alwaysOnTop: true,
-        // so that macOS does not activate the SuperCmd app (which would briefly
+        // so that macOS does not activate the Griff app (which would briefly
         // raise the settings window if it was previously opened).
         show: true,
         acceptFirstMouse: true,
@@ -5845,7 +5707,7 @@ function captureFrontmostAppContext(): void {
         info.match(/"name"\s*=\s*"([^"]*)"/i)?.[1]?.trim() ||
         '';
       const appPath = info.match(/"path"\s*=\s*"([^"]*)"/)?.[1]?.trim() || '';
-      if (bundleId !== 'com.supercmd.app' && bundleId !== 'com.supercmd' && name !== 'SuperCmd' && name !== 'Electron') {
+      if (bundleId !== APP_BUNDLE_ID && name !== APP_NAME && name !== 'Electron') {
         if (bundleId || name || appPath) {
           lastFrontmostApp = {
             name: name || (bundleId ? bundleId : 'Unknown'),
@@ -5880,7 +5742,7 @@ function captureFrontmostAppContext(): void {
     const result = execSync(`osascript -e '${script.replace(/'/g, "'\"'\"'")}'`, { encoding: 'utf-8' }).trim();
     markSystemEventsPermissionGranted();
     const [name, appPath, bundleId] = result.split('|||');
-    if (bundleId !== 'com.supercmd' && name !== 'SuperCmd' && name !== 'Electron') {
+    if (bundleId !== APP_BUNDLE_ID && name !== APP_NAME && name !== 'Electron') {
       lastFrontmostApp = { name, path: appPath, bundleId };
     }
   } catch {
@@ -6080,7 +5942,7 @@ async function showWindow(options?: { systemCommandId?: string }): Promise<void>
 function hideWindow(): void {
   if (!mainWindow) return;
   // Already hidden — calling mainWindow.hide() again on macOS triggers an
-  // NSWindow orderOut which can shift focus to another SuperCmd window (e.g.
+  // NSWindow orderOut which can shift focus to another Griff window (e.g.
   // the settings window), causing paste/keystroke events to land there instead
   // of the user's active app.
   if (!isVisible) return;
@@ -7234,7 +7096,7 @@ async function openLauncherAndRunSystemCommand(
       mainWindow?.webContents.send('run-system-command', commandId);
     }
     if (preserveFocusWhenHidden && !showLauncher) {
-      // Detached overlays can temporarily activate SuperCmd; restore the editor app.
+      // Detached overlays can temporarily activate Griff; restore the editor app.
       [50, 180, 360].forEach((delayMs) => {
         setTimeout(() => {
           if (isVisible) return;
@@ -7452,7 +7314,7 @@ async function confirmQuitAllApps(source: 'launcher' | 'hotkey' | 'widget'): Pro
     noLink: true,
     title,
     message: `${title}?`,
-    detail: 'This will ask all currently running apps to quit. Finder and SuperCmd stay open.',
+    detail: 'This will ask all currently running apps to quit. Finder and Griff stay open.',
     icon,
   };
 
@@ -7787,7 +7649,7 @@ async function runCommandById(commandId: string, source: 'launcher' | 'hotkey' |
     return await openLauncherAndRunSystemCommand(commandId, {
       showWindow: false,
       mode: launcherMode === 'onboarding' ? 'onboarding' : 'default',
-      // Keep focus in SuperCmd only for the panel command: detached window manager
+      // Keep focus in Griff only for the panel command: detached window manager
       // closes itself on blur. Preset commands should restore app focus normally.
       preserveFocusWhenHidden: commandId !== 'system-window-management',
     });
@@ -9000,7 +8862,7 @@ function ensureAppUpdaterConfigured(): void {
     return;
   }
 
-  if (readAppPackageJson()?.supercmd?.updatesEnabled === false) {
+  if (readAppPackageJson()?.griff?.updatesEnabled === false) {
     updateAppUpdaterStatus({
       state: 'unsupported',
       supported: false,
@@ -9579,8 +9441,6 @@ async function rebuildExtensions() {
   }
 }
 
-initAptabase("A-US-7660732429");
-
 // Register custom protocol for serving extension assets (images etc.)
 // Must be called before app.whenReady()
 protocol.registerSchemesAsPrivileged([
@@ -9609,8 +9469,9 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 app.whenReady().then(async () => {
-  trackEvent("app_started");
-  app.setAsDefaultProtocolClient('supercmd');
+  for (const scheme of APP_URL_SCHEMES) {
+    app.setAsDefaultProtocolClient(scheme);
+  }
   scrubInternalClipboardProbe('app startup');
   // Warm the worker so the first window-management action does not race spawn.
   setTimeout(() => { ensureWindowManagerWorker(); }, 0);
@@ -11453,7 +11314,7 @@ app.whenReady().then(async () => {
           parsed.toString(),
           {
             headers: {
-              'User-Agent': 'SuperCmd/1.0 (+https://github.com/raycast/extensions)',
+              'User-Agent': 'Griff/1.0 (+https://github.com/raycast/extensions)',
               Accept: '*/*',
             },
           },
@@ -11660,7 +11521,7 @@ return appURL's |path|() as text`,
     }
 
     if (!systemEventsPermissionConfirmed) {
-      return { name: 'SuperCmd', path: '', bundleId: 'com.supercmd' };
+      return { name: APP_NAME, path: '', bundleId: APP_BUNDLE_ID };
     }
 
     try {
@@ -11679,7 +11540,7 @@ return appURL's |path|() as text`,
       const [name, appPath, bundleId] = result.split('|||');
       return { name, path: appPath, bundleId };
     } catch (e) {
-      return { name: 'SuperCmd', path: '', bundleId: 'com.supercmd' };
+      return { name: APP_NAME, path: '', bundleId: APP_BUNDLE_ID };
     }
   });
 
@@ -12167,7 +12028,7 @@ return appURL's |path|() as text`,
     async (_event: any, name: string) => {
       const success = await installExtension(name);
       if (!success) {
-        throw new Error(`Failed to install extension "${name}". Check SuperCmd main-process logs for details.`);
+        throw new Error(`Failed to install extension "${name}". Check Griff main-process logs for details.`);
       }
       // The catalog publication listener notifies the launcher after refresh.
       invalidateCache();
@@ -13175,7 +13036,7 @@ if let tiff = image?.tiffRepresentation {
   });
 
   // Paste a file (image/GIF) into the previously focused app.
-  // Writes file data to clipboard, hides SuperCmd, and simulates Cmd+V,
+  // Writes file data to clipboard, hides Griff, and simulates Cmd+V,
   // then restores the previous clipboard contents.
   ipcMain.handle('paste-file', async (_event: any, filePath: string) => {
     const fs = require('fs') as typeof import('fs');
@@ -14225,7 +14086,7 @@ if let tiff = image?.tiffRepresentation {
       const result = await dialog.showOpenDialog(getDialogParentWindow(event), {
         properties: ['openDirectory', 'createDirectory', 'dontAddToRecent'],
         buttonLabel: 'Choose',
-        message: 'Choose a folder to store SuperCmd settings',
+        message: 'Choose a folder to store Griff settings',
         defaultPath: app.getPath('home'),
       });
       if (result.canceled) return null;
@@ -14567,7 +14428,7 @@ if let tiff = image?.tiffRepresentation {
   registerCommandHotkeys(settings.commandHotkeys);
   registerDevToolsShortcut();
 
-  // Fallback: when another SuperCmd window gains focus (e.g. Settings),
+  // Fallback: when another Griff window gains focus (e.g. Settings),
   // close the launcher in default mode even if a native blur event was missed.
   app.on('browser-window-focus', (_event: any, focusedWindow: InstanceType<typeof BrowserWindow>) => {
     if (!mainWindow || !isVisible) return;
@@ -14597,8 +14458,8 @@ if let tiff = image?.tiffRepresentation {
 
   app.on('activate', () => {
     // During onboarding the window is shown but may lose visual focus to a system
-    // permission dialog (e.g. "SuperCmd wants access to control System Events").
-    // When the user dismisses the dialog, macOS activates SuperCmd and we get this
+    // permission dialog (e.g. "Griff wants access to control System Events").
+    // When the user dismisses the dialog, macOS activates Griff and we get this
     // event. Bring the onboarding window back to the front so setup can continue.
     if (isVisible && launcherMode === 'onboarding' && mainWindow && !mainWindow.isDestroyed()) {
       try { app.focus({ steal: true }); } catch {}

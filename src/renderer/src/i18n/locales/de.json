@@ -86,19 +86,19 @@
       "loading": "Loading settings...",
       "launcherShortcut": {
         "title": "Launcher Shortcut",
-        "description": "Set the global shortcut to open and close SuperCmd.",
+        "description": "Set the global shortcut to open and close Griff.",
         "updated": "Shortcut updated",
         "failed": "Failed. Shortcut may be used by another app."
       },
       "startAtLogin": {
         "title": "Start at Login",
-        "description": "Automatically launch SuperCmd when you log in.",
+        "description": "Automatically launch Griff when you log in.",
         "enabled": "Enabled",
         "disabled": "Disabled"
       },
       "language": {
         "title": "Sprache",
-        "description": "Wählen Sie die Anzeigesprache für SuperCmd",
+        "description": "Wählen Sie die Anzeigesprache für Griff",
         "system": "System folgen",
         "en": "English",
         "zh-Hans": "简体中文",
@@ -177,7 +177,7 @@
       "about": {
         "title": "About",
         "description": "Version information.",
-        "version": "SuperCmd v{version}"
+        "version": "Griff v{version}"
       },
       "autoQuit": {
         "title": "Auto-Beenden",
@@ -264,7 +264,7 @@
       },
       "hotkeyUpdated": "Tastenkombination aktualisiert.",
       "hotkeyRemoved": "Tastenkombination entfernt.",
-      "hotkeyDuplicate": "Tastenkombination wird bereits von einem anderen SuperCmd-Befehl verwendet.",
+      "hotkeyDuplicate": "Tastenkombination wird bereits von einem anderen Griff-Befehl verwendet.",
       "hotkeyUnavailable": "Tastenkombination nicht verfuegbar. Sie wird moeglicherweise von macOS oder einer anderen App verwendet."
     },
     "extensions": {
@@ -272,8 +272,8 @@
       "loading": "Loading extension settings...",
       "builtIn": {
         "superCmd": {
-          "title": "SuperCmd",
-          "description": "Integrierte SuperCmd-Befehle"
+          "title": "Griff",
+          "description": "Integrierte Griff-Befehle"
         },
         "scriptCommands": {
           "title": "Skriptbefehle",
@@ -349,7 +349,7 @@
       "noPreferences": "No preferences",
       "clipboardBlacklist": {
         "title": "Ignorierte Anwendungen",
-        "description": "Zwischenablage-Inhalte, die kopiert werden, während eine dieser Apps im Vordergrund ist, werden nicht in der Zwischenablage-Historie von SuperCmd gespeichert.",
+        "description": "Zwischenablage-Inhalte, die kopiert werden, während eine dieser Apps im Vordergrund ist, werden nicht in der Zwischenablage-Historie von Griff gespeichert.",
         "add": "Anwendung hinzufügen",
         "remove": "Entfernen",
         "empty": "Keine Anwendungen auf der Sperrliste. Kopien aus allen Apps werden im Verlauf gespeichert.",
@@ -382,7 +382,7 @@
       },
       "appSearchScope": {
         "title": "App-Suchbereich",
-        "description": "Verzeichnisse, in denen SuperCmd nach installierten Apps sucht, um sie im Launcher anzuzeigen.",
+        "description": "Verzeichnisse, in denen Griff nach installierten Apps sucht, um sie im Launcher anzuzeigen.",
         "add": "Verzeichnis hinzufügen",
         "remove": "Entfernen",
         "empty": "Keine Verzeichnisse hinzugefügt. Standard-Systemverzeichnisse werden verwendet.",
@@ -390,7 +390,7 @@
         "removed": "Verzeichnis aus dem Suchbereich entfernt.",
         "duplicate": "Verzeichnis bereits in der Liste.",
         "failed": "Suchbereich konnte nicht aktualisiert werden.",
-        "restartHint": "Starten Sie SuperCmd neu, damit Verzeichnisänderungen wirksam werden."
+        "restartHint": "Starten Sie Griff neu, damit Verzeichnisänderungen wirksam werden."
       },
       "emojiPicker": {
         "enabled": "Emoji-Auswahl aktivieren",
@@ -449,7 +449,7 @@
       },
       "menuBarIcon": {
         "title": "Menüleistensymbol",
-        "description": "Das SuperCmd-Symbol in der macOS-Menüleiste anzeigen.",
+        "description": "Das Griff-Symbol in der macOS-Menüleiste anzeigen.",
         "label": "Menüleistensymbol anzeigen"
       },
       "navigationStyle": {
@@ -462,7 +462,7 @@
       },
       "popToRootSearch": {
         "title": "Zur Stammsuche zurückkehren",
-        "description": "Wenn Sie SuperCmd erneut öffnen, kehren Sie nach dieser Verzögerung zur Stammsuche zurück. Andernfalls bleibt die zuvor geöffnete Erweiterung oder Ansicht erhalten.",
+        "description": "Wenn Sie Griff erneut öffnen, kehren Sie nach dieser Verzögerung zur Stammsuche zurück. Andernfalls bleibt die zuvor geöffnete Erweiterung oder Ansicht erhalten.",
         "option": {
           "immediately": "Sofort",
           "5s": "Nach 5 Sekunden",
@@ -524,7 +524,7 @@
           "noneAdded": "Noch keine Browserprofile hinzugefügt",
           "profileRowDetail": "Verlauf: {historyCount} URLs · Lesezeichen: {bookmarkCount} · Tabs: {tabCount}",
           "profileSupportNote": "Profilunterstützung umfasst derzeit nur Chromium-Browser. Safari und Firefox werden später unterstützt.",
-          "enabledProfiles": "{count} Profil(e) für den SuperCmd-Browserverlauf aktiviert.",
+          "enabledProfiles": "{count} Profil(e) für den Griff-Browserverlauf aktiviert.",
           "defaultProfile": "Standard"
         },
         "importedData": {
@@ -561,7 +561,7 @@
         },
         "alphaWarning": {
           "title": "Alpha-Browserintegration",
-          "description": "Die Browsersuche benötigt derzeit die SuperCmd-Browsererweiterung und unterstützt nur Chromium-basierte Browser. Firefox und Safari folgen später.",
+          "description": "Die Browsersuche benötigt derzeit die Griff-Browsererweiterung und unterstützt nur Chromium-basierte Browser. Firefox und Safari folgen später.",
           "devMode": "Um jetzt einen Browser zu verbinden, öffne die Erweiterungsseite des Browsers, aktiviere den Entwicklermodus, wähle dann „Entpackte Erweiterung laden“ und wähle den Ordner browser-extension aus.",
           "temporary": "(Dies ist vorübergehend, bis die Erweiterung im Store veröffentlicht ist.)"
         }
@@ -853,12 +853,12 @@
       "copyRejected": "Dieser Eintrag konnte nicht kopiert werden.",
       "editFailed": "Die Änderung konnte nicht gespeichert werden.",
       "editUnreadable": "Die Verlaufsdatei ist nicht lesbar; die Änderung wurde nicht vorgenommen.",
-      "unreadable": "Die Verlaufsdatei ist nicht lesbar und bleibt unverändert. Neue Kopien bleiben erhalten, bis SuperCmd beendet wird.",
+      "unreadable": "Die Verlaufsdatei ist nicht lesbar und bleibt unverändert. Neue Kopien bleiben erhalten, bis Griff beendet wird.",
       "unsaved": "Einige neuere Kopien sind noch nicht auf der Festplatte gespeichert.",
       "loadFailed": "Der Verlauf der Zwischenablage konnte nicht geladen werden.",
       "itemChanged": "Dieser Eintrag hat sich geändert. Prüfen Sie ihn und versuchen Sie es erneut.",
-      "editConflict": "Die Verlaufsdatei wurde außerhalb von SuperCmd geändert; die Änderung wurde nicht vorgenommen.",
-      "conflict": "Die Verlaufsdatei wurde außerhalb von SuperCmd geändert und bleibt unverändert. Neue Kopien bleiben bis zum Neustart von SuperCmd erhalten."
+      "editConflict": "Die Verlaufsdatei wurde außerhalb von Griff geändert; die Änderung wurde nicht vorgenommen.",
+      "conflict": "Die Verlaufsdatei wurde außerhalb von Griff geändert und bleibt unverändert. Neue Kopien bleiben bis zum Neustart von Griff erhalten."
     }
   },
   "snippets": {
@@ -943,7 +943,7 @@
     "previousDisplay": "Vorheriger Bildschirm"
   },
   "onboarding": {
-    "welcome": "Welcome to SuperCmd",
+    "welcome": "Welcome to Griff",
     "description": "Your productivity launcher for macOS",
     "getStarted": "Loslegen",
     "skip": "Überspringen",
@@ -977,13 +977,13 @@
         "inputMonitoringDescription": "Für HyperKey und globale Tastaturüberwachung erforderlich."
       },
       "permissionNotes": {
-        "homeFolder": "Select your Home folder when prompted, then enable SuperCmd under Files and Folders if needed.",
-        "inputMonitoring": "In Input Monitoring, click \"+\" at the bottom left and add SuperCmd from your Applications folder."
+        "homeFolder": "Select your Home folder when prompted, then enable Griff under Files and Folders if needed.",
+        "inputMonitoring": "In Input Monitoring, click \"+\" at the bottom left and add Griff from your Applications folder."
       },
       "final": {
-        "title": "Final step: start SuperCmd from anywhere",
-        "description": "Press your global shortcut now to start SuperCmd from any app.",
-        "nextStep": "Nächster Schritt: Lege in SuperCmd-Einstellungen → Erweiterungen einen Kurzbefehl für Inline AI Prompt fest."
+        "title": "Final step: start Griff from anywhere",
+        "description": "Press your global shortcut now to start Griff from any app.",
+        "nextStep": "Nächster Schritt: Lege in Griff-Einstellungen → Erweiterungen einen Kurzbefehl für Inline AI Prompt fest."
       },
       "setupDescription": "Richte den Launcher-Kurzbefehl und die Datenschutzberechtigungen ein.",
       "setupSummary": "Launcher-Kurzbefehl und Berechtigungen",
