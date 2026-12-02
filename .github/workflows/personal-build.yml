@@ -150,6 +150,10 @@ jobs:
 
       - name: Package ad-hoc signed Apple Silicon installer
         if: github.event_name == 'workflow_dispatch' && inputs.package
+        env:
+          # electron-builder 24 omits the leading "v" when ELECTRON_MIRROR is set,
+          # which 404s against Avrea's Electron binary cache proxy.
+          ELECTRON_MIRROR: ''
         run: npx --no-install electron-builder --mac dmg --arm64 --publish never
 
       - name: Verify macOS application identity
