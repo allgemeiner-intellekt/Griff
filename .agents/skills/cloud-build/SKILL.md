@@ -1,48 +1,59 @@
 ---
 name: cloud-build
-description: Compile, test, check, package, or retrieve GitHub build artifacts for the personal SuperCmd fork.
+description: Compile, test, check, package, or retrieve GitHub build artifacts for this personal SuperCmd fork.
 ---
 
 # Cloud build
 
-Run compilation, tests, checks, and packaging on GitHub where possible to avoid consuming local resources. Editing, commits, and pushes use the normal development workflow.
-
-## Distribution scope
-
-Build for Apple Silicon only; Intel is outside the current scope. The owner has
-no Apple Developer signing identity, triggers builds manually, installs manual
-downloads, and does not need automatic updates.
+Run compilation, tests, checks, and packaging on GitHub where possible to avoid
+consuming local resources.
 
 ## Entry points
 
-- Repository: `allgemeiner-intellekt/SuperCmd`; upstream: `SuperCmdLabs/SuperCmd`.
-- Workflow: [personal-build.yml](../../../.github/workflows/personal-build.yml). Manual dispatch controls whether to package an installer or run checks only. Pushes to `main` and pull requests run checks for the paths listed there.
-- Build and packaging commands, runner selection, and retention are authoritative in the workflow and `package.json`.
-- The workflow also runs portable tests and main/renderer builds on Linux with dependency lifecycle scripts disabled. That install uses `npm ci --force` because `electron-liquid-glass` is Darwin-only; the ordinary macOS install checks platform/dependency compatibility. macOS-only tests self-skip on Linux; use the separate arm64 job for platform evidence. Portable success does not replace the macOS check or installer build.
-- Artifact operations: [personal-build.mjs](../../../scripts/personal-build.mjs); use its `--help` for dispatch, status, and download usage. The helper checks the repository, selected commit, run result, and artifact provenance.
+- Repo: `allgemeiner-intellekt/SuperCmd` (upstream: `SuperCmdLabs/SuperCmd`).
+- Scope: Apple Silicon (`arm64`) only, ad-hoc signed without a Developer ID
+  certificate or notarization, manual installation and updates.
+- Workflow: [personal-build.yml](../../../.github/workflows/personal-build.yml).
+  Commands, trigger paths, macOS runner selection (`auto` uses Avrea free quota
+  first, then GitHub; overridable with `avrea` or `github`), and retention are
+  authoritative in the workflow and [package.json](../../../package.json).
+- Helper CLI: `node scripts/personal-build.mjs --help` for `dispatch`, `status`,
+  `download`, and `verify`.
 
-## Use a specific commit
+## Workflow
 
-Commit and push the intended changes to the fork. Dispatch the workflow for that branch or tag using `--commit <full-sha>` to check it matches the selected source. If the ref has advanced, use a branch or tag pointing to the requested commit rather than substituting a newer tip. Record the selected SHA and run URL. A workflow on a new branch becomes manually dispatchable after its workflow file exists on the default branch.
+1. Commit and push changes to the fork. Push and PR runs execute Linux
+   `portable-checks` and macOS `arm64` tests automatically for matched paths.
+2. For an installer DMG or exact branch-head verification, dispatch manually:
+   - CLI: `node scripts/personal-build.mjs dispatch <branch-or-tag> [--checks-only] --commit <full-sha>`
+   - Browser: [Personal macOS Build](https://github.com/allgemeiner-intellekt/SuperCmd/actions/workflows/personal-build.yml) → **Run workflow** with `package: true` and `expected_sha`.
+   - If the ref has moved, target a branch or tag at the exact commit rather than
+     substituting a newer tip. A new workflow file becomes dispatchable only
+     after it lands on `main`.
+3. Verify the run matches the exact commit SHA and record both the SHA and run
+   URL. A checks-only run does not produce an installer.
+4. For installer builds, download `supercmd-macos-arm64-<sha>` via
+   `personal-build.mjs download` and verify its manifest and `SHA256SUMS`.
+   Preserve verified installers separately if needed beyond workflow retention.
 
-Inspect the run associated with that exact SHA. A successful checks-only run is not an installer build. Download the installer artifact from a successful packaging run, then check its manifest and SHA-256 checksums. A similarly named artifact from another commit is not a substitute.
+## Invariants and gotchas
 
-The Actions page is the distribution entry point. Packages target macOS arm64, use an ad-hoc signature without a Developer ID certificate or notarization, retain the existing application identity/data directory, and use manual updates. Gatekeeper may require the owner's explicit approval; macOS permissions may need to be granted again after replacement. Installing or replacing the running application is a separate task.
-
-The `afterPack` hook [sign-macos.cjs](../../../scripts/sign-macos.cjs) seals the complete app with the existing entitlements and checks that the arm64 HyperKey monitor is present. `mac.identity: null` skips certificate signing; alone it leaves Electron's linker-only signature and can prevent TCC from recognizing the app as SuperCmd. Keep the hook and the workflow's strict signature/identity check together. Ad-hoc signing binds the bundle; the owner still grants macOS permissions through system UI.
-
-Use [Personal macOS Build](https://github.com/allgemeiner-intellekt/SuperCmd/actions/workflows/personal-build.yml) → **Run workflow** to request an installer in the browser. Download the `supercmd-macos-arm64-<commit>` artifact from the successful run. Retention is finite; preserve a verified installer separately if it must outlive the configured retention window.
-
-`package.json` opts out of in-app updates through `supercmd.updatesEnabled`; `ensureAppUpdaterConfigured` checks this before loading the updater. Publishing is also disabled. Keep these controls when changing packaging; `--publish never` alone does not disable runtime update checks.
-
-## Verification status
-
-Configured and enabled on the fork's default branch. Both skills pass the skill validator and their file references resolve; the workflow passes actionlint. The helper's status lookup and rejection of a mismatched selected commit were checked against the fork.
-
-[The 1.0.30 installer build](https://github.com/allgemeiner-intellekt/SuperCmd/actions/runs/41643684694) passed for `04be7bc68b4daebc3ca13566ae41a4f24c829ced`, including 51 tests, native compilation, ad-hoc signing, signature/identity and HyperKey artifact checks, packaging, and verified artifact retrieval. The tests include the real Swift event callback: combination events are consumed through key release, including repeats after Hyper is released first, while later ordinary typing passes through.
-
-The translation checker exited successfully but still reports two pre-existing Italian missing keys, `settings.ai.whisper.vocabulary` and `settings.extensions.appSearchScope`.
-
-Local 1.0.30 is installed with the existing identity, settings, and data preserved. The prior app and full user data were backed up under `~/Library/Application Support/SuperCmd-Maintenance-Backups/20261103-213709`. After the owner refreshed consent, the app reported Accessibility and Input Monitoring granted and in-app updates disabled. The native HyperKey monitor remained stable after a normal restart; the temporary diagnostic port was closed. The owner confirmed that shortcuts work without typing their characters into focused inputs. Chinese IME behavior has automated coverage; physical input-method acceptance still needs owner confirmation.
-
-Ad-hoc builds may require renewed macOS consent after an update; read the current process status and leave security switches to the owner. Preserve existing encrypted storage rather than clearing it to bypass authorization.
+- **Portable vs. macOS checks**: `portable-checks` runs on Linux with
+  `npm ci --ignore-scripts --force` so Darwin-only `electron-liquid-glass`
+  installs without running native scripts; macOS-only tests self-skip there.
+  Portable success never replaces the macOS `arm64` job. Note that
+  `build:renderer` (Vite) does not type-check TypeScript; `check:renderer-types`
+  runs non-blocking in `portable-checks` and uploads `renderer-types-linux-<sha>`.
+  PR workflows may test a merge commit rather than the branch head; use manual
+  dispatch with `--commit <full-sha>` when exact branch-head evidence is needed.
+- **Ad-hoc signing**: keep the `afterPack` hook
+  ([sign-macos.cjs](../../../scripts/sign-macos.cjs)) paired with the workflow's
+  `--verify` step. `mac.identity: null` alone leaves a linker-only signature
+  that breaks macOS TCC identity matching.
+- **In-app updates disabled**: keep `supercmd.updatesEnabled: false` in
+  `package.json` (`ensureAppUpdaterConfigured` checks it before loading the
+  updater; `--publish never` alone does not disable runtime checks).
+- **Local replacement**: installing or replacing the running app is a separate
+  task. Ad-hoc builds may require the owner to re-approve Gatekeeper or re-grant
+  macOS TCC permissions; leave security switches to the owner and keep existing
+  encrypted storage intact.

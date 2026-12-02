@@ -4,8 +4,7 @@
 
 依据：[issue #9](https://github.com/allgemeiner-intellekt/SuperCmd/issues/9) 及
 [PR #10](https://github.com/allgemeiner-intellekt/SuperCmd/pull/10)。#9 原计划保留
-Whisper 和 Read，所有者随后在 #10 中决定移除。技术细节见
-[architecture](../../../../docs/architecture.md)。
+Whisper 和 Read，所有者随后在 #10 中决定移除。
 
 ## OpenAI 和 Custom 以外的 AI 提供商
 

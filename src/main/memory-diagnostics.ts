@@ -1,6 +1,6 @@
-// Local record of process memory, for explaining growth after the fact. See
-// docs/memory-diagnostics.md. This module has no Electron references; clock,
-// timers, metrics and filesystem are injected (memory-diagnostics-electron.ts).
+// Local record of process memory, for explaining growth after the fact.
+// This module has no Electron references; clock, timers, metrics and filesystem
+// are injected (memory-diagnostics-electron.ts).
 //
 // Records hold numbers and allowlisted identifiers only. Nothing here may carry
 // user content, and nothing leaves the machine.
