@@ -85,9 +85,6 @@ function harness({ disk, files = new Map() } = {}) {
     child_process: { exec, execFile: unexpectedProcess, spawn: unexpectedProcess },
     './snippet-store': {},
     './settings-store': { loadSettings: () => settings, getSearchApplicationsScope: () => [] },
-    './extension-runner': { discoverInstalledExtensionCommands: () => [
-      { id: 'extension-hidden', title: 'Hidden', extName: 'test', cmdName: 'hidden', disabledByDefault: true },
-    ] },
     './script-command-runner': { discoverScriptCommands: () => [] },
     './command-catalog-cache': catalog,
     '../shared/retired-commands': retiredCommands,
@@ -132,7 +129,7 @@ test('Quick Link CRUD publishes before the renderer notification and preserves f
   await h.finishScan(0);
   const before = await initial;
   assert.equal(h.events.length, 1);
-  assert.ok(!before.some((command) => command.id === 'extension-hidden' || command.id === 'system-clipboard-manager'));
+  assert.ok(!before.some((command) => command.id === 'system-clipboard-manager'));
 
   const created = h.invoke('quicklink-create', { name: 'Docs', urlTemplate: 'https://example.com', icon: 'Book' });
   const createdId = `quicklink-${created.id}`;

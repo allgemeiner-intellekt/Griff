@@ -2,7 +2,6 @@
   "common": {
     "actions": "Azioni",
     "loading": "Caricamento...",
-    "noResults": "Nessun risultato",
     "search": "Cerca...",
     "save": "Salva",
     "saving": "Saving...",
@@ -10,8 +9,6 @@
     "close": "Chiudi",
     "continue": "Continua",
     "back": "Indietro",
-    "remove": "Rimuovi",
-    "add": "Aggiungi",
     "edit": "Modifica",
     "delete": "Elimina",
     "enable": "Abilita",
@@ -38,7 +35,6 @@
     "yes": "Sì",
     "no": "No",
     "submit": "Invia",
-    "browse": "Sfoglia",
     "choose": "Scegli",
     "change": "Cambia",
     "update": "Aggiorna",
@@ -57,7 +53,6 @@
     "custom": "Personalizzato",
     "other": "Altro",
     "all": "Tutti",
-    "required": "Obbligatorio",
     "optional": "Facoltativo",
     "preferences": "Preferenze",
     "settings": "Impostazioni",
@@ -297,20 +292,6 @@
         "enabled": "Abilitati",
         "disabled": "Disabilitati"
       },
-      "install": {
-        "button": "Installa estensione",
-        "fromStore": "Installa dallo Store",
-        "addFolder": "Aggiungi cartella",
-        "customScript": "Script personalizzato"
-      },
-      "customFolders": {
-        "title": "Cartelle personalizzate",
-        "empty": "Aggiungi una cartella da Installa estensione",
-        "remove": "Rimuovi"
-      },
-      "installExtension": "Installa estensione",
-      "installFromStore": "Installa dallo Store",
-      "addFolder": "Aggiungi cartella",
       "customScript": "Script personalizzato",
       "columns": {
         "name": "Nome",
@@ -324,10 +305,8 @@
         "apps": "App",
         "settings": "Impostazioni",
         "scripts": "Script",
-        "extension": "Estensione",
         "application": "Applicazione",
         "command": "Comando",
-        "menuBarCommand": "Comando della barra dei menu",
         "quickLink": "Collegamento rapido"
       },
       "alias": {
@@ -339,14 +318,8 @@
         "record": "Registra scorciatoia",
         "duplicateWithCommand": "Scorciatoia già usata da \"{name}\"."
       },
-      "preferences": {
-        "selectOption": "Seleziona un'opzione"
-      },
       "noResults": "Nessuna estensione corrispondente",
       "selectExtension": "Seleziona un'estensione",
-      "extensionPreferences": "Preferenze dell'estensione",
-      "commandPreferences": "Preferenze del comando",
-      "noPreferences": "Nessuna preferenza",
       "clipboardBlacklist": {
         "title": "Applicazioni ignorate",
         "description": "I contenuti copiati negli appunti mentre una di queste app è in primo piano non verranno salvati nella cronologia degli appunti di Griff.",
@@ -358,22 +331,8 @@
         "noApps": "Nessuna applicazione trovata"
       },
       "enabled": "Abilitato",
-      "logout": "Disconnetti",
-      "loggedIn": "Connesso a {name}",
       "uninstall": {
-        "title": "Disinstallare \"{name}\"?",
-        "description": "Questa estensione e i suoi comandi saranno rimossi da Griff.",
-        "cancel": "Annulla",
-        "confirm": "Disinstalla",
-        "uninstalling": "Disinstallazione in corso...",
-        "success": "\"{name}\" disinstallata.",
-        "failed": "Impossibile disinstallare \"{name}\"."
-      },
-      "folder": {
-        "added": "Cartella delle estensioni aggiunta.",
-        "removed": "Cartella delle estensioni rimossa.",
-        "failed": "Impossibile {action} la cartella delle estensioni.",
-        "duplicate": "Cartella già aggiunta."
+        "uninstalling": "Disinstallazione in corso..."
       },
       "scripts": {
         "opened": "Cartella degli script personalizzati aperta con uno script di esempio.",
@@ -664,8 +623,6 @@
       "actions": "Azioni",
       "pinCommand": "Fissa comando",
       "unpinCommand": "Rimuovi dalla lista fissa",
-      "pinExtension": "Fissa estensione",
-      "unpinExtension": "Rimuovi estensione dalla lista fissa",
       "disableCommand": "Disabilita comando",
       "moveUp": "Sposta su",
       "moveDown": "Sposta giù",
@@ -696,7 +653,6 @@
     },
     "badges": {
       "application": "Applicazione",
-      "extension": "Estensione",
       "script": "Script",
       "settings": "Impostazioni",
       "quickLink": "Collegamento rapido",
@@ -717,16 +673,6 @@
       "noOutput": "(Nessun output)"
     }
   },
-  "extension": {
-    "setup": {
-      "title": "Configura {name}",
-      "description": "Aggiungi le impostazioni richieste prima di eseguire questo comando.",
-      "arguments": "Argomenti",
-      "preferences": "Preferenze",
-      "continue": "Continua",
-      "selectOption": "Seleziona un'opzione"
-    }
-  },
   "cursorPrompt": {
     "placeholder": "Dì all'AI cosa fare con il testo selezionato...",
     "processing": "Elaborazione in corso...",
@@ -736,54 +682,6 @@
     "accept": "Accetta",
     "submit": "Invia",
     "enterToSubmit": "Invio"
-  },
-  "store": {
-    "title": "Store",
-    "community": "Community",
-    "searchPlaceholder": "Cerca estensioni...",
-    "installedFirst": "Le estensioni installate appaiono per prime.",
-    "refresh": "Aggiorna",
-    "loading": "Caricamento del catalogo delle estensioni...",
-    "noResults": "Nessuna estensione corrisponde alla tua ricerca",
-    "noExtensions": "Nessuna estensione disponibile",
-    "tryAgain": "Prova una query più breve, un'altra parola chiave o una corrispondenza parziale con parte del nome dell'estensione.",
-    "refreshCatalog": "Aggiorna il catalogo o riprova tra poco.",
-    "clearSearch": "Cancella ricerca",
-    "refreshButton": "Aggiorna catalogo",
-    "installed": "Installata",
-    "install": "Installa estensione",
-    "update": "Aggiorna estensione",
-    "uninstall": "Disinstalla estensione",
-    "openReadme": "Apri README",
-    "viewSource": "Visualizza sorgente",
-    "installing": "Installazione estensione",
-    "installedSuccess": "Estensione installata",
-    "installFailed": "Installazione non riuscita",
-    "tabs": {
-      "overview": "Panoramica",
-      "commands": "Comandi",
-      "screenshots": "Screenshot",
-      "team": "Team"
-    },
-    "sections": {
-      "description": "Descrizione",
-      "screenshots": "Screenshot",
-      "topCommands": "Comandi principali",
-      "categories": "Categorie",
-      "noDescription": "Nessuna descrizione fornita.",
-      "noScreenshots": "Nessuno screenshot dichiarato.",
-      "noScreenshotsAvailable": "Nessuno screenshot disponibile per questa estensione.",
-      "noCommands": "Nessun comando dichiarato.",
-      "moreCommands": "+{count} altri comandi",
-      "noContributors": "Nessun collaboratore dichiarato."
-    },
-    "actions": {
-      "title": "Azioni"
-    },
-    "errorBoundary": {
-      "title": "Si è verificato un errore durante il caricamento dello store delle estensioni.",
-      "retry": "Riprova"
-    }
   },
   "canvas": {
     "searchPlaceholder": "Cerca canvas...",

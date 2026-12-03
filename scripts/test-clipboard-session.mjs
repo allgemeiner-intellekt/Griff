@@ -14,12 +14,11 @@ const src = (file) => path.join(root, 'src', file);
 const { createClipboardHistoryStore } = await importBundle(src('main/clipboard-history-store.ts'));
 const { createClipboardSessions } = await importBundle(src('main/clipboard-session.ts'));
 const { createClipboardThumbnails } = await importBundle(src('main/clipboard-thumbnails.ts'));
-const { clipboardItemVersion, queryClipboardItems, readClipboardOffset, resolveClipboardItem } = await importBundle(src('main/clipboard-history-query.ts'));
+const { clipboardItemVersion, queryClipboardItems, resolveClipboardItem } = await importBundle(src('main/clipboard-history-query.ts'));
 const { shouldRepeatCommand, shouldRetryShow } = await importBundle(src('main/launcher-show.ts'));
 const { ClipboardListController, PAGE_SIZE } = await importTs(src('renderer/src/utils/clipboard-list-controller.ts'));
 const { resolveClipboardKey } = await importTs(src('renderer/src/utils/clipboard-keys.ts'));
 const { isImeComposing } = await importTs(src('renderer/src/utils/keyboard.ts'));
-const { readClipboardAtOffset } = await importTs(src('renderer/src/raycast-api/clipboard-offset.ts'));
 
 const realError = console.error;
 test.before(() => { console.error = () => {}; console.log = () => {}; });
@@ -950,17 +949,6 @@ test('a late reply to delete all confirms only what it removed', async (t) => {
   assert.equal(second.getState().selectedId, null, 'removed by something else after delete all was asked for');
 });
 
-test('equal timestamps keep the store order for offsets', async (t) => {
-  const pins = [0, 1].map((i) => entry(i, { pinned: true, pinnedOrder: i, timestamp: 5 }));
-  const h = harness(t, { history: [...pins, ...many(6).slice(2).map((item) => ({ ...item, timestamp: 5 }))] });
-  const order = () => Array.from({ length: 5 }, (_, i) => readClipboardOffset(h.store.list(), i + 1)?.text);
-  const listed = h.store.list().map((item) => item.content);
-  assert.deepEqual(order(), listed.slice(1));
-  h.store.movePinned('id-0000', 'down');
-  assert.deepEqual(order(), h.store.list().map((item) => item.content).slice(1));
-  assert.deepEqual(readClipboardOffset(h.store.list(), 99), null, 'no upper limit, but past the end is empty');
-});
-
 test('saving as snippet or file uses only the version the user acted on', () => {
   let item = entry(1, { content: '  old' });
   const version = clipboardItemVersion(item);
@@ -1019,37 +1007,6 @@ test('a history changed from outside refuses edits and keeps the rows usable', a
   assert.equal(await view.paste(), 'done', 'what is in memory can still be pasted');
 });
 
-// ─── 8. Raycast by-offset read ──────────────────────────────────────
-
-test('offsets count copies by recency and have no content out of range', () => {
-  const items = [
-    entry(90, { pinned: true, content: 'old pin' }),
-    ...many(3),
-    entry(3, { type: 'image', content: '/d/i.png', metadata: { filename: 'shot.png' } }),
-    entry(4, { type: 'file', content: '~/r.pdf', metadata: {} }),
-  ];
-  const read = (offset) => readClipboardOffset(items, offset);
-  assert.equal(read(0), null, 'the live clipboard is not read here');
-  assert.deepEqual(read(1), { text: 'entry 0001' });
-  assert.deepEqual(read(3), { text: 'shot.png', file: '/d/i.png' });
-  assert.deepEqual(read(4), { text: 'r.pdf', file: path.join(os.homedir(), 'r.pdf') });
-  assert.deepEqual(read(5), { text: 'old pin' });
-  assert.deepEqual(read(5), { text: 'old pin' });
-  for (const offset of [0, -1, 6, 99, 1.5, NaN, Infinity, '1', undefined, null]) assert.equal(read(offset), null, String(offset));
-  assert.equal(readClipboardOffset(items.slice(0, 2), 2), null);
-});
-
-test('only offset 0 or none reads the current clipboard; a failure never does', async () => {
-  const read = async (offset) => (offset === 1 ? { text: 'previous' } : null);
-  assert.equal(await readClipboardAtOffset(undefined, read), undefined);
-  assert.equal(await readClipboardAtOffset(0, read), undefined);
-  assert.deepEqual(await readClipboardAtOffset(1, read), { text: 'previous' });
-  assert.equal(await readClipboardAtOffset(6, read), null);
-  assert.equal(await readClipboardAtOffset(-1, read), null);
-  assert.equal(await readClipboardAtOffset(1, undefined), null);
-  assert.equal(await readClipboardAtOffset(1, async () => { throw new Error('ipc'); }), null);
-});
-
 // ─── Wiring and copy ────────────────────────────────────────────────
 
 test('every locale has the new copy, and nothing transfers the whole history', () => {
@@ -1062,7 +1019,7 @@ test('every locale has the new copy, and nothing transfers the whole history', (
     assert.notEqual(messages.confirmDeleteAll, en.confirmDeleteAll, file);
     for (const key of Object.keys(en.notices)) assert.notEqual(messages.notices[key], en.notices[key], `${file} ${key}`);
   }
-  for (const file of ['main/main.ts', 'main/preload.ts', 'renderer/types/electron.d.ts', 'renderer/src/ClipboardManager.tsx', 'renderer/src/raycast-api/index.tsx']) {
+  for (const file of ['main/main.ts', 'main/preload.ts', 'renderer/types/electron.d.ts', 'renderer/src/ClipboardManager.tsx']) {
     const source = fs.readFileSync(src(file), 'utf8');
     assert.doesNotMatch(source, /clipboard-get-history|clipboardGetHistory|clipboard-search|clipboardSearch/, file);
   }

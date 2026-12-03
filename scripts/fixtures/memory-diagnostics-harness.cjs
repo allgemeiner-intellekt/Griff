@@ -79,7 +79,7 @@ async function run() {
   });
   const records = {};
 
-  await win.loadURL(page('extension'));
+  await win.loadURL(page('script-output'));
   records.loaded = await nextSample();
   await contents.executeJavaScript("window.electron.setMemoryDiagnosticsViews(['x'.repeat(1e6)])");
   records.oversized = await nextSample();

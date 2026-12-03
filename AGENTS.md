@@ -17,17 +17,18 @@ These invariants hold unless the owner explicitly changes them:
 
 - Keep Griff's identity (name, bundle ID, URL schemes in
   `src/shared/app-identity.ts` and `package.json`), user-data location,
-  settings, preferences, credentials, installed extensions, and external
-  integrations intact. Identifiers stored in user data (built-in owner
-  `supercmd`, command IDs) keep their old names. Treat read failures as
+  settings, preferences, credentials, and external integrations intact.
+  Identifiers stored in user data (built-in owner `supercmd`, command IDs)
+  keep their old names. Data left by removed features (Raycast extensions,
+  retired AI integrations) stays on disk, unread. Treat read failures as
   failures, never as absent data.
 - Chinese IME composition: Enter confirms composition without launching; the
   following Enter launches normally. The input method owns candidate navigation
   and cancellation.
 - HyperKey: preserve the configured source key and tap behavior. Shortcut
   combinations insert no characters and ordinary typing resumes.
-- Extension compatibility: fix in Griff, not in installed extension source.
-  Keep the host React instance shared with extensions.
+- Griff has no extension runtime. Add features as native commands; script
+  commands (Raycast script-command format) are the only user-supplied commands.
 - No-view commands stay silent and report progress through the existing status
   bridge.
 
@@ -40,8 +41,6 @@ These invariants hold unless the owner explicitly changes them:
 - `App.tsx` composes hooks and routes views. Put state and effects in `hooks/`,
   rendering in `views/` or `components/`, and pure helpers in `utils/`. Keep
   resource creation and cleanup under one owner.
-- Implement Raycast behavior in focused modules under
-  `src/renderer/src/raycast-api/` and export through `index.tsx`.
 - For async work, define the cancellation owner, completion validity, and cache
   visibility; test overlapping operations.
 - Prefer a small interface that owns a real responsibility over pass-through

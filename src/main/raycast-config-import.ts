@@ -6,8 +6,6 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 import { getAiChatSnapshot, mergeAiChatSnapshot } from './ai-chat-store';
 import { getAvailableCommands, invalidateCache, type CommandInfo } from './commands';
-import { getExtensionPreferences, setExtensionPreferences } from './extension-preferences-store';
-import { getInstalledExtensionNames, installExtension } from './extension-registry';
 import { createNote, getAllNotes, updateNote } from './notes-store';
 import { createQuickLink, getAllQuickLinks } from './quicklink-store';
 import { discoverScriptCommands, invalidateScriptCommandsCache } from './script-command-runner';
@@ -133,8 +131,6 @@ export interface RaycastImportResult {
   quicklinks: RaycastImportBucketResult;
   snippets: RaycastImportBucketResult;
   notes: RaycastImportBucketResult;
-  extensions: RaycastImportBucketResult;
-  importedExtensionPreferenceExtensions: string[];
   unsupported: string[];
   warnings: string[];
 }
@@ -150,8 +146,6 @@ export interface RaycastImportSelections {
   quicklinks: boolean;
   snippets: boolean;
   notes: boolean;
-  extensions: boolean;
-  extensionPreferences: boolean;
 }
 
 export interface RaycastImportOptions {
@@ -177,8 +171,6 @@ export interface RaycastImportPreview {
     quicklinks: number;
     snippets: number;
     notes: number;
-    extensions: number;
-    extensionPreferences: number;
   };
   unsupported: string[];
   warnings: string[];
@@ -186,22 +178,18 @@ export interface RaycastImportPreview {
 
 export interface RaycastImportProgress {
   sessionId: string;
-  stage: 'starting' | 'category' | 'extension' | 'done';
+  stage: 'starting' | 'category' | 'done';
   category?: keyof RaycastImportSelections;
   message: string;
   completedSteps: number;
   totalSteps: number;
   currentItem?: number;
   totalItems?: number;
-  extensionName?: string;
-  downloadedBytes?: number;
-  totalBytes?: number;
 }
 
 const PASSWORD_PROMPT_TITLE = 'Import Raycast Backup';
 const PASSWORD_PROMPT_MESSAGE = 'Enter the password for the Raycast backup.';
 const PASSWORD_RETRY_MESSAGE = 'Password was not valid. Try again.';
-const RAYCAST_ROOT_SEARCH_PREFIX = 'extension_';
 const RAYCAST_SCRIPT_COMMAND_PREFIX = 'raycastScript_';
 const importSessions = new Map<string, { filePath: string; backup: RaycastBackup }>();
 
@@ -209,7 +197,6 @@ const RAYCAST_BUILTIN_COMMAND_ID_MAP: Record<string, string> = {
   builtin_command_clipboardHistory: 'system-clipboard-manager',
   builtin_command_createScriptCommand: 'system-create-script-command',
   builtin_command_developer_manageExtensions: 'system-open-extensions-settings',
-  builtin_command_extensionStore: 'system-open-extension-store',
   builtin_command_lockScreen: 'system-lock-screen',
   builtin_command_openCamera: 'system-camera',
   builtin_command_raycastNotes_ask: 'system-search-notes',
@@ -232,8 +219,6 @@ function createDefaultSelections(): RaycastImportSelections {
     quicklinks: true,
     snippets: true,
     notes: true,
-    extensions: true,
-    extensionPreferences: true,
   };
 }
 
@@ -495,18 +480,6 @@ function normalizeRaycastPath(rawPath: string): string {
   return path.resolve(trimmed);
 }
 
-function parseRaycastExtensionCommandKey(key: string): { extensionName: string; commandName: string } | null {
-  if (!key.startsWith(RAYCAST_ROOT_SEARCH_PREFIX)) return null;
-  const body = key.slice(RAYCAST_ROOT_SEARCH_PREFIX.length);
-  const separatorIndex = body.indexOf('.');
-  if (separatorIndex <= 0) return null;
-  const suffixIndex = body.indexOf('__', separatorIndex + 1);
-  const extensionName = body.slice(0, separatorIndex).trim();
-  const commandName = (suffixIndex >= 0 ? body.slice(separatorIndex + 1, suffixIndex) : body.slice(separatorIndex + 1)).trim();
-  if (!extensionName || !commandName) return null;
-  return { extensionName, commandName };
-}
-
 function resolveRaycastCommandId(
   item: RaycastRootSearchRecord | RaycastPinnedMenuItem,
   appCommandIdByPath: Map<string, string>,
@@ -517,11 +490,6 @@ function resolveRaycastCommandId(
   if (key) {
     const builtinId = RAYCAST_BUILTIN_COMMAND_ID_MAP[key];
     if (builtinId) return builtinId;
-
-    const extensionCommand = parseRaycastExtensionCommandKey(key);
-    if (extensionCommand) {
-      return `ext-${extensionCommand.extensionName}-${extensionCommand.commandName}`;
-    }
 
     if (key.startsWith(RAYCAST_SCRIPT_COMMAND_PREFIX)) {
       const scriptPath = normalizeRaycastPath(key.slice(RAYCAST_SCRIPT_COMMAND_PREFIX.length));
@@ -556,19 +524,15 @@ function buildImportPreview(data: RaycastBackup): string {
   const notes = Array.isArray(data.builtin_package_raycastNotes?.notes)
     ? data.builtin_package_raycastNotes?.notes?.length || 0
     : 0;
-  const extensions = Array.isArray(data.builtin_package_raycastExtensions?.extensions)
-    ? data.builtin_package_raycastExtensions?.extensions?.length || 0
-    : 0;
   const lines = [
     `Raycast version: ${String(data.raycast_version || 'unknown')}`,
     `AI chats: ${aiChats}`,
     `Quicklinks: ${quicklinks}`,
     `Snippets: ${snippets}`,
     `Notes: ${notes}`,
-    `Extensions: ${extensions}`,
     '',
     'This import will only bring over categories that Griff can map cleanly today.',
-    'It will skip clipboard history and MCP server config.',
+    'It will skip clipboard history, Raycast extensions, and MCP server config.',
   ];
   return lines.join('\n');
 }
@@ -585,11 +549,7 @@ function countPreviewStats(data: RaycastBackup): RaycastImportPreview['counts'] 
 
   return {
     settings: settingsCount,
-    disabledCommands:
-      (data.builtin_package_scriptCommands?.disabledCommands?.length || 0) +
-      (data.builtin_package_raycastExtensions?.extensions || []).reduce((count, extension) => (
-        count + (extension.commands || []).filter((command) => command?.enabled === false).length
-      ), 0),
+    disabledCommands: data.builtin_package_scriptCommands?.disabledCommands?.length || 0,
     scriptCommandFolders: data.builtin_package_scriptCommands?.scriptCommandsDirectories?.length || 0,
     commandHotkeys: rootSearchItems.filter((item) => Boolean(String(item?.hotkey || '').trim())).length,
     commandAliases: rootSearchItems.filter((item) => Boolean(normalizeAliasCandidate(item?.searchTerms))).length,
@@ -598,16 +558,13 @@ function countPreviewStats(data: RaycastBackup): RaycastImportPreview['counts'] 
     quicklinks: data.builtin_package_quicklinks?.quicklinks?.length || 0,
     snippets: data.builtin_package_snippets?.snippets?.length || 0,
     notes: data.builtin_package_raycastNotes?.notes?.length || 0,
-    extensions: data.builtin_package_raycastExtensions?.extensions?.length || 0,
-    extensionPreferences: (data.builtin_package_raycastExtensions?.extensions || []).filter((extension) => (
-      Array.isArray(extension.prefs) && extension.prefs.length > 0
-    )).length,
   };
 }
 
 function collectUnsupportedCategories(data: RaycastBackup): string[] {
   const unsupported: string[] = [];
   if ((data.builtin_package_clipboardHistory?.clipboardHistoryRecords?.length || 0) > 0) unsupported.push('clipboard history');
+  if ((data.builtin_package_raycastExtensions?.extensions?.length || 0) > 0) unsupported.push('Raycast extensions');
   if ((data.builtin_package_mcp?.mcpServers?.length || 0) > 0) unsupported.push('MCP servers');
   return unsupported;
 }
@@ -918,16 +875,6 @@ function applySettingsFromBackup(
 
   let disabledCommandsImported = 0;
   const disabledCommandIds = new Set<string>();
-  if (options.includeDisabledCommands) {
-    for (const extension of data.builtin_package_raycastExtensions?.extensions || []) {
-      const extensionName = String(extension?.name || '').trim();
-      if (!extensionName) continue;
-      for (const command of extension.commands || []) {
-        if (!command?.name || command.enabled !== false) continue;
-        disabledCommandIds.add(`ext-${extensionName}-${command.name}`);
-      }
-    }
-  }
 
   const importedScriptCommandFolders = Array.isArray(data.builtin_package_scriptCommands?.scriptCommandsDirectories)
     ? data.builtin_package_scriptCommands?.scriptCommandsDirectories
@@ -1275,132 +1222,7 @@ function importNotes(data: RaycastBackup, conflictMode: 'skip' | 'overwrite'): R
   return result;
 }
 
-async function importExtensions(
-  data: RaycastBackup,
-  warnings: string[],
-  onProgress?: (payload: {
-    message: string;
-    currentItem: number;
-    totalItems: number;
-    extensionName?: string;
-    downloadedBytes?: number;
-    totalBytes?: number;
-  }) => void
-): Promise<RaycastImportBucketResult> {
-  const source = Array.isArray(data.builtin_package_raycastExtensions?.extensions)
-    ? data.builtin_package_raycastExtensions?.extensions || []
-    : [];
-  const result = createBucketResult(source.length);
-  const installed = new Set((await getInstalledExtensionNames()).map((entry) => String(entry || '').trim()));
-
-  for (let index = 0; index < source.length; index += 1) {
-    const extension = source[index];
-    const extensionName = String(extension?.name || '').trim();
-    onProgress?.({
-      message: extensionName ? `Preparing extension ${extensionName}` : 'Preparing extension',
-      currentItem: index + 1,
-      totalItems: source.length,
-      extensionName: extensionName || undefined,
-    });
-    if (!extensionName) {
-      result.failed += 1;
-      continue;
-    }
-    if (installed.has(extensionName)) {
-      onProgress?.({
-        message: `${extensionName} already installed`,
-        currentItem: index + 1,
-        totalItems: source.length,
-        extensionName,
-      });
-      result.skipped += 1;
-      continue;
-    }
-    try {
-      onProgress?.({
-        message: `Installing ${extensionName}…`,
-        currentItem: index + 1,
-        totalItems: source.length,
-        extensionName,
-      });
-      const success = await installExtension(extensionName, {
-        onProgress: (payload) => {
-          onProgress?.({
-            message: payload.message,
-            currentItem: index + 1,
-            totalItems: source.length,
-            extensionName,
-            downloadedBytes: payload.downloadedBytes,
-            totalBytes: payload.totalBytes,
-          });
-        },
-      });
-      if (!success) {
-        result.failed += 1;
-        warnings.push(`Failed to install extension "${extensionName}".`);
-        onProgress?.({
-          message: `Failed to install ${extensionName}`,
-          currentItem: index + 1,
-          totalItems: source.length,
-          extensionName,
-        });
-        continue;
-      }
-      installed.add(extensionName);
-      result.imported += 1;
-      onProgress?.({
-        message: `Installed ${extensionName}`,
-        currentItem: index + 1,
-        totalItems: source.length,
-        extensionName,
-      });
-    } catch (error: any) {
-      result.failed += 1;
-      warnings.push(`Failed to install extension "${extensionName}": ${String(error?.message || error || 'unknown error')}`);
-      onProgress?.({
-        message: `Failed to install ${extensionName}`,
-        currentItem: index + 1,
-        totalItems: source.length,
-        extensionName,
-      });
-    }
-  }
-
-  return result;
-}
-
 type ImportProgressReporter = (payload: Omit<RaycastImportProgress, 'sessionId'>) => void;
-
-function importExtensionPreferences(data: RaycastBackup, conflictMode: 'skip' | 'overwrite'): string[] {
-  const importedExtensionNames = new Set<string>();
-  for (const extension of data.builtin_package_raycastExtensions?.extensions || []) {
-    const extensionName = String(extension?.name || '').trim();
-    if (!extensionName || !Array.isArray(extension.prefs) || extension.prefs.length === 0) continue;
-    const nextValues: Record<string, any> = {};
-    for (const pref of extension.prefs) {
-      const prefName = String(pref?.name || '').trim();
-      if (!prefName) continue;
-      if (!Object.prototype.hasOwnProperty.call(pref || {}, 'value')) continue;
-      nextValues[prefName] = (pref as any).value;
-    }
-    if (Object.keys(nextValues).length === 0) continue;
-    const currentValues = getExtensionPreferences(extensionName);
-    if (conflictMode === 'skip') {
-      for (const prefName of Object.keys(nextValues)) {
-        if (currentValues[prefName] !== undefined) {
-          delete nextValues[prefName];
-        }
-      }
-      if (Object.keys(nextValues).length === 0) continue;
-    }
-    setExtensionPreferences(extensionName, {
-      ...currentValues,
-      ...nextValues,
-    });
-    importedExtensionNames.add(extensionName);
-  }
-  return [...importedExtensionNames];
-}
 
 function createEmptyImportResult(partial?: Partial<RaycastImportResult>): RaycastImportResult {
   return {
@@ -1415,8 +1237,6 @@ function createEmptyImportResult(partial?: Partial<RaycastImportResult>): Raycas
     quicklinks: createBucketResult(),
     snippets: createBucketResult(),
     notes: createBucketResult(),
-    extensions: createBucketResult(),
-    importedExtensionPreferenceExtensions: [],
     unsupported: [],
     warnings: [],
     ...partial,
@@ -1438,8 +1258,6 @@ function createEmptyPreview(partial?: Partial<RaycastImportPreview>): RaycastImp
       quicklinks: 0,
       snippets: 0,
       notes: 0,
-      extensions: 0,
-      extensionPreferences: 0,
     },
     unsupported: [],
     warnings: [],
@@ -1549,8 +1367,6 @@ export async function executeRaycastConfigImport(
       Number(Boolean(options.selections.quicklinks)) +
       Number(Boolean(options.selections.snippets)) +
       Number(Boolean(options.selections.notes)) +
-      Number(Boolean(options.selections.extensions)) +
-      Number(Boolean(options.selections.extensionPreferences)) +
       Number(Boolean(options.selections.commandHotkeys)) +
       Number(Boolean(options.selections.commandAliases)) +
       Number(Boolean(options.selections.pinnedCommands))
@@ -1561,22 +1377,15 @@ export async function executeRaycastConfigImport(
     message: string,
     currentItem?: number,
     totalItems?: number,
-    extensionName?: string,
-    downloadedBytes?: number,
-    totalBytes?: number,
-    stage: RaycastImportProgress['stage'] = extensionName ? 'extension' : 'category'
   ) => {
     reportProgress?.({
-      stage,
+      stage: 'category',
       category,
       message,
       completedSteps,
       totalSteps,
       ...(currentItem !== undefined ? { currentItem } : {}),
       ...(totalItems !== undefined ? { totalItems } : {}),
-      ...(extensionName ? { extensionName } : {}),
-      ...(downloadedBytes !== undefined ? { downloadedBytes } : {}),
-      ...(totalBytes !== undefined ? { totalBytes } : {}),
     });
   };
   reportProgress?.({
@@ -1618,33 +1427,6 @@ export async function executeRaycastConfigImport(
   if (options.selections.notes) {
     completedSteps += 1;
     emitCategoryProgress('notes', `Imported ${notes.imported} notes`);
-  }
-
-  const extensions = options.selections.extensions
-    ? await importExtensions(backup, warnings, (payload) => {
-        emitCategoryProgress(
-          'extensions',
-          payload.message,
-          payload.currentItem,
-          payload.totalItems,
-          payload.extensionName,
-          payload.downloadedBytes,
-          payload.totalBytes,
-          'extension'
-        );
-      })
-    : createBucketResult(previewCounts.extensions);
-  if (options.selections.extensions) {
-    completedSteps += 1;
-    emitCategoryProgress('extensions', `Processed ${extensions.found} extensions`);
-  }
-
-  const importedExtensionPreferenceExtensions = options.selections.extensionPreferences
-    ? importExtensionPreferences(backup, options.conflictMode)
-    : [];
-  if (options.selections.extensionPreferences) {
-    completedSteps += 1;
-    emitCategoryProgress('extensionPreferences', `Imported prefs for ${importedExtensionPreferenceExtensions.length} extensions`);
   }
 
   const {
@@ -1692,8 +1474,6 @@ export async function executeRaycastConfigImport(
     quicklinks,
     snippets,
     notes,
-    extensions,
-    importedExtensionPreferenceExtensions,
     unsupported: collectUnsupportedCategories(backup),
     warnings,
   });

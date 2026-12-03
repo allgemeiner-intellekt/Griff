@@ -4,7 +4,7 @@
 </p>
 
 <h1 align="center"><b>Griff</b></h1>
-<h4 align="center">macOS Launcher + Raycast-Compatible Extensions + AI</h4>
+<h4 align="center">macOS Launcher + Script Commands + AI</h4>
 
 <p align="center">A personal launcher for daily Apple Silicon use, independently maintained from <a href="https://github.com/SuperCmdLabs/SuperCmd">SuperCmdLabs/SuperCmd</a> (MIT).</p>
 </div>
@@ -20,16 +20,18 @@ It started as a fork of SuperCmd and no longer tracks upstream:
   using ad-hoc signed `arm64` DMGs and manual updates (in-app auto-updates are disabled).
 - Built-in Whisper, Read aloud, Supermemory, and non-OpenAI/Custom AI providers
   are retired; existing user data and credentials on disk are retained.
+- Raycast extension support (store, installer, runtime, OAuth relay) is removed;
+  new features are added as native commands. Installed extension folders,
+  preferences, and tokens stay on disk but are no longer loaded.
 - For agent working rules and cloud build procedures, see [AGENTS.md](AGENTS.md).
 
 ## Key Features
 
-- **Raycast extension compatibility** — `@raycast/api` and `@raycast/utils` shims; install extensions from the Raycast catalog
-- **Raycast backup import** — import encrypted `.rayconfig` backups (settings, hotkeys, extensions, scripts, quicklinks, snippets, notes, and extension preferences)
+- **Raycast backup import** — import encrypted `.rayconfig` backups (settings, hotkeys, scripts, quicklinks, snippets, and notes)
 - **AI chat & cursor prompt** — inline AI actions at your cursor and in-launcher chat backed by OpenAI or Custom OpenAI-compatible providers
 - **Clipboard history** — persistent clipboard manager with `Cmd+1`–`9` quick-paste shortcuts
 - **Snippet expansion** — keyboard-triggered text snippets
-- **Quick links & script commands** — bookmark URLs and run custom shell/Python/Ruby scripts
+- **Quick links & script commands** — bookmark URLs and run Raycast-format shell/Python/Ruby scripts
 - **Notes & Canvas** — lightweight in-launcher notes and freeform drawing
 - **File search** — indexed file search with Unicode and protected-roots support
 - **Calendar/schedule** — view today's events from EventKit
@@ -70,7 +72,7 @@ Grant permissions as prompted or manually in **System Settings → Privacy & Sec
 | --- | --- | --- |
 | **Accessibility** | Window management, keystroke injection | Window tiling, snippet expansion |
 | **Input Monitoring** | Global hotkey detection (Fn shortcuts, launcher shortcut, HyperKey) | Core launcher functionality |
-| **Automation (AppleScript)** | Selected text capture, system automation | Inline AI prompt, extension actions |
+| **Automation (AppleScript)** | Selected text capture, system automation | Inline AI prompt |
 | **Calendars** | Reading today's events | Optional — schedule feature |
 
 Restart the app after granting permissions if a permission check does not refresh immediately.
@@ -81,10 +83,11 @@ Import encrypted Raycast `.rayconfig` backups from **Settings → General**. The
 importer decrypts backups locally after prompting for the backup password.
 
 - **Imported:** mapped settings, global launcher hotkey, command hotkeys,
-  quicklinks, snippets, notes, installed Raycast extensions, extension
-  preferences, script command folders, and disabled script/extension commands.
-- **Skipped or partial:** AI chats, clipboard history, MCP server config, and
-  Raycast aliases without a first-class field.
+  quicklinks, snippets, notes, script command folders, and disabled script
+  commands.
+- **Skipped or partial:** AI chats, clipboard history, Raycast extensions and
+  their preferences, MCP server config, and Raycast aliases without a
+  first-class field.
 
 ## AI Setup
 
@@ -105,9 +108,9 @@ credentials:
 
 ## Privacy
 
-Griff sends no usage analytics. The extension store, extension bundles and the
-Linear, Spotify and Jira OAuth relay still use the upstream backend
-`api.supercmd.sh` ([#25](https://github.com/allgemeiner-intellekt/Griff/issues/25)).
+Griff sends no usage analytics and no longer contacts the upstream extension
+backend `api.supercmd.sh`. Canvas still downloads its Excalidraw bundle from the
+upstream `supercmd-extensions` S3 bucket on first use.
 
 ## Development Setup
 
@@ -116,7 +119,6 @@ Linear, Spotify and Jira OAuth relay still use the upstream backend
 - **macOS** (required for Swift native helpers and packaging)
 - **Node.js 22+** and **npm**
 - **Xcode Command Line Tools** (`xcode-select --install` for `swiftc`)
-- **Homebrew** (used at runtime to resolve `git` and `npm` for extension installation)
 
 ### Clone and build
 
@@ -150,14 +152,12 @@ npm run package:unsigned     # Build unsigned arm64 DMG locally
 | `npm install` fails on native modules | Update Xcode Command Line Tools (`softwareupdate --install -a`) |
 | Hotkeys do not work | Grant **Input Monitoring** permission (not just Accessibility) and restart |
 | Window tiling or snippets do not work | Grant **Accessibility** permission |
-| Extensions fail to install | Ensure Homebrew is installed (`brew --version`) so `git` resolves |
 | `node-gyp` build errors | Confirm Node.js 22+ (`node -v`, arm64 on Apple Silicon) |
 | Native features missing in `npm run dev` | Run `npm run build:native` first |
 
 ## Technical References
 
-- Raycast API docs: https://developers.raycast.com/api-reference/
-- Raycast extension store: https://www.raycast.com/store
+- Raycast script command format: https://github.com/raycast/script-commands
 
 ## Upstream & License
 

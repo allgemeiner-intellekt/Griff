@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type React from 'react';
-import type { CommandInfo, ExtensionBundle } from '../../types/electron';
+import type { CommandInfo } from '../../types/electron';
 import type { MemoryFeedback } from '../utils/command-helpers';
 import type {
   ScriptCommandOutput,
@@ -13,14 +13,12 @@ import {
   BROWSER_SEARCH_OPEN_TABS_COMMAND_ID,
   type BrowserResultsViewScope,
 } from '../utils/browser-search-commands';
-import { LAST_EXT_KEY } from '../utils/constants';
 import { refreshThemeFromStorage, setForcedTheme } from '../utils/theme';
 
 export type UseLauncherWindowShownHandlerOptions = {
   hasPersistableView: boolean;
 
   directLaunchExpansionGuardUntilRef: React.MutableRefObject<number>;
-  pendingWindowShownQueryRef: React.MutableRefObject<string | null>;
   popToRootTimeoutMsRef: React.MutableRefObject<number>;
   lastWindowHiddenAtRef: React.MutableRefObject<number>;
   commandsRef: React.MutableRefObject<CommandInfo[]>;
@@ -28,7 +26,6 @@ export type UseLauncherWindowShownHandlerOptions = {
   inputRef: React.RefObject<HTMLInputElement>;
 
   expandLauncherForDirectLaunch: () => void;
-  requestPendingInlineArgumentFocus: () => void;
   exitAiMode: () => void;
   resetCursorPromptState: () => void;
 
@@ -57,7 +54,6 @@ export type UseLauncherWindowShownHandlerOptions = {
   setShowQuickLinkManager: React.Dispatch<React.SetStateAction<'search' | 'create' | null>>;
   setScriptCommandSetup: React.Dispatch<React.SetStateAction<ScriptCommandSetup | null>>;
   setScriptCommandOutput: React.Dispatch<React.SetStateAction<ScriptCommandOutput | null>>;
-  setExtensionView: React.Dispatch<React.SetStateAction<ExtensionBundle | null>>;
   setBrowserResultsViewQuery: React.Dispatch<React.SetStateAction<string | null>>;
   setShowSnippetManager: React.Dispatch<React.SetStateAction<'search' | 'create' | null>>;
   setShowFileSearch: React.Dispatch<React.SetStateAction<boolean>>;
@@ -71,8 +67,6 @@ export type UseLauncherWindowShownHandlerOptions = {
 
   setShowSchedule: React.Dispatch<React.SetStateAction<boolean>>;
 
-  setSearchQuery: React.Dispatch<React.SetStateAction<string>>;
-  setSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
   setIsCompactCollapsed: React.Dispatch<React.SetStateAction<boolean>>;
 
   refreshBrowserOpenTabs: () => void | Promise<void>;
@@ -86,7 +80,6 @@ export function useLauncherWindowShownHandler(
   const {
     hasPersistableView,
     directLaunchExpansionGuardUntilRef,
-    pendingWindowShownQueryRef,
     popToRootTimeoutMsRef,
     lastWindowHiddenAtRef,
     commandsRef,
@@ -94,7 +87,6 @@ export function useLauncherWindowShownHandler(
     inputRef,
 
     expandLauncherForDirectLaunch,
-    requestPendingInlineArgumentFocus,
     exitAiMode,
     resetCursorPromptState,
     fetchCommands,
@@ -121,7 +113,6 @@ export function useLauncherWindowShownHandler(
     setShowQuickLinkManager,
     setScriptCommandSetup,
     setScriptCommandOutput,
-    setExtensionView,
     setBrowserResultsViewQuery,
     setShowSnippetManager,
     setShowFileSearch,
@@ -135,8 +126,6 @@ export function useLauncherWindowShownHandler(
 
     setShowSchedule,
 
-    setSearchQuery,
-    setSelectedIndex,
     setIsCompactCollapsed,
     refreshBrowserOpenTabs,
     refreshBrowserEntries,
@@ -180,9 +169,7 @@ export function useLauncherWindowShownHandler(
         setMemoryActionLoading(false);
         setScriptCommandSetup(null);
         setScriptCommandOutput(null);
-        setExtensionView(null);
         setBrowserResultsViewQuery(null);
-        localStorage.removeItem(LAST_EXT_KEY);
         exitAiMode();
         if (!isOnboardingMode) {
           expandLauncherForDirectLaunch();
@@ -325,8 +312,6 @@ export function useLauncherWindowShownHandler(
           Date.now() - lastWindowHiddenAtRef.current > popToRootTimeoutMs));
 
       if (shouldResetOverlays) {
-        setExtensionView(null);
-        localStorage.removeItem(LAST_EXT_KEY);
         setShowActions(false);
         setContextMenu(null);
         setShowClipboardManager(false);
@@ -342,30 +327,15 @@ export function useLauncherWindowShownHandler(
 
       }
 
-      // If a persistable view (extension or internal view like Clipboard,
-      // Snippets, File Search, etc.) is open, keep it alive - don't reset.
+      // If a persistable internal view (Clipboard, Snippets, File Search,
+      // etc.) is open, keep it alive - don't reset.
       if (hasPersistableViewRef.current && !shouldResetOverlays) {
         setIsCompactCollapsed(false);
         void window.electron.resizeLauncherWindow(true);
         return;
       }
-      const pendingQuery = pendingWindowShownQueryRef.current;
-      pendingWindowShownQueryRef.current = null;
-      if (pendingQuery) {
-        setSearchQuery(pendingQuery);
-        setSelectedIndex(0);
-        requestPendingInlineArgumentFocus();
-      }
-      // When a pending query is pre-filled (e.g. hotkey-triggered no-view
-      // command with missing args), expand out of compact so results are
-      // immediately visible.
-      if (pendingQuery) {
-        exitAiMode();
-        expandLauncherForDirectLaunch();
-      } else {
-        setIsCompactCollapsed(true);
-        exitAiMode();
-      }
+      setIsCompactCollapsed(true);
+      exitAiMode();
       // Focus synchronously before any IO - a keystroke arriving back-to-back
       // with the show event must land on a focused input.
       inputRef.current?.focus();
@@ -411,26 +381,21 @@ export function useLauncherWindowShownHandler(
     openSchedule,
     openSnippetManager,
 
-    pendingWindowShownQueryRef,
     popToRootTimeoutMsRef,
     refreshBrowserEntries,
     refreshBrowserEntriesIfStale,
     refreshBrowserOpenTabs,
-    requestPendingInlineArgumentFocus,
     resetCursorPromptState,
     setAiAvailable,
     setBrowserHistoryProfileMenuOpen,
     setBrowserResultsViewQuery,
     setBrowserResultsViewScope,
     setContextMenu,
-    setExtensionView,
     setIsCompactCollapsed,
     setMemoryActionLoading,
     setMemoryFeedback,
     setScriptCommandOutput,
     setScriptCommandSetup,
-    setSearchQuery,
-    setSelectedIndex,
     setSelectedTextSnapshot,
     setShowActions,
     setShowCamera,

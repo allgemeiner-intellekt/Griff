@@ -1,8 +1,7 @@
-import type { CommandInfo, QuickLinkDynamicField } from '../../types/electron';
+import type { QuickLinkDynamicField } from '../../types/electron';
 
 export const MAX_RECENT_SECTION_ITEMS = 5;
 export const QUICK_LINK_COMMAND_PREFIX = 'quicklink-';
-export const MAX_INLINE_EXTENSION_ARGUMENTS = 3;
 export const MAX_INLINE_QUICK_LINK_ARGUMENTS = 3;
 export const DIRECT_LAUNCH_EXPANSION_GUARD_MS = 700;
 export const NOOP_ON_CLOSE = () => {};
@@ -45,19 +44,6 @@ export function normalizeQuickLinkDynamicFields(fields: QuickLinkDynamicField[])
     });
   }
   return Array.from(map.values());
-}
-
-export function getExtensionIdentityFromCommand(
-  command: CommandInfo | null | undefined
-): { extName: string; cmdName: string } | null {
-  if (!command || command.category !== 'extension' || !command.path) return null;
-  const rawPath = String(command.path || '').trim();
-  const separatorIndex = rawPath.indexOf('/');
-  if (separatorIndex <= 0 || separatorIndex >= rawPath.length - 1) return null;
-  const extName = rawPath.slice(0, separatorIndex).trim();
-  const cmdName = rawPath.slice(separatorIndex + 1).trim();
-  if (!extName || !cmdName) return null;
-  return { extName, cmdName };
 }
 
 export function isEditableElement(element: Element | null): boolean {

@@ -79,7 +79,6 @@ export type UseLauncherActionModelOptions = {
   copyCommandDeeplink: (command: CommandInfo) => void | Promise<void>;
   pinToggleForCommand: (command: CommandInfo) => void | Promise<void>;
   disableCommand: (command: CommandInfo) => void | Promise<void>;
-  uninstallExtensionCommand: (command: CommandInfo) => void | Promise<void>;
   movePinnedCommand: (command: CommandInfo, direction: 'up' | 'down') => void | Promise<void>;
 
   fetchCommands: (options?: { showLoading?: boolean }) => void | Promise<void>;
@@ -133,7 +132,6 @@ export function useLauncherActionModel(options: UseLauncherActionModelOptions): 
     copyCommandDeeplink,
     pinToggleForCommand,
     disableCommand,
-    uninstallExtensionCommand,
     movePinnedCommand,
     fetchCommands,
     openQuickLinkManager,
@@ -368,11 +366,7 @@ export function useLauncherActionModel(options: UseLauncherActionModelOptions): 
         },
         {
           id: 'pin',
-          title: isPinned
-            ? t(command.category === 'extension' ? 'launcher.actions.unpinExtension' : 'launcher.actions.unpinCommand')
-            : command.category === 'extension'
-              ? t('launcher.actions.pinExtension')
-              : t('launcher.actions.pinCommand'),
+          title: isPinned ? t('launcher.actions.unpinCommand') : t('launcher.actions.pinCommand'),
           shortcut: 'Cmd+Shift+P',
           icon: <Pin className="w-4 h-4" />,
           execute: () => pinToggleForCommand(command),
@@ -424,15 +418,6 @@ export function useLauncherActionModel(options: UseLauncherActionModelOptions): 
           execute: () => disableCommand(command),
         },
         {
-          id: 'uninstall',
-          title: 'Uninstall',
-          shortcut: 'Cmd+Delete',
-          style: 'destructive' as const,
-          enabled: command.category === 'extension',
-          icon: <Trash2 className="w-4 h-4" />,
-          execute: () => uninstallExtensionCommand(command),
-        },
-        {
           id: 'uninstall-app',
           title: t('launcher.actions.uninstallApplication'),
           shortcut: 'Ctrl+X',
@@ -466,7 +451,6 @@ export function useLauncherActionModel(options: UseLauncherActionModelOptions): 
       handleCommandExecute,
       pinToggleForCommand,
       disableCommand,
-      uninstallExtensionCommand,
       movePinnedCommand,
       openFileResultByPath,
       showFileResultDetailsByPath,

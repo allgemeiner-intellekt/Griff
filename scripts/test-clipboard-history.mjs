@@ -29,7 +29,6 @@ const storeModule = loadModule('clipboard-history-store', (specifier) => {
   const allowed = { fs, path, crypto };
   return allowed[specifier] ?? assert.fail(`unexpected dependency: ${specifier}`);
 });
-const queryModule = loadModule('clipboard-history-query', (specifier) => ({ os, path, crypto })[specifier] ?? assert.fail(specifier));
 const { createClipboardHistoryStore, MAX_ITEMS, MAX_TEXT_LENGTH, MAX_IMAGE_SIZE } = storeModule;
 
 // Failed saves and unreadable files log on purpose.
@@ -1477,37 +1476,10 @@ function monitorFixture(t, { counted = true } = {}) {
     h, manager, board, clipboard, set,
     copy: (next) => { set(next); t.mock.timers.tick(1000); },
     poll: () => t.mock.timers.tick(1000),
-    readOffset: (offset) => queryModule.readClipboardOffset(manager.getClipboardHistoryStore().list(), offset),
     contents: () => manager.getClipboardHistoryStore().list().map((item) => item.content),
   };
 }
 const CONCEALED = ['org.nspasteboard.ConcealedType'];
-
-test('an offset read never captures text that is on the pasteboard for a moment', (t) => {
-  const m = monitorFixture(t);
-  m.copy({ text: 'earlier' });
-  m.copy({ text: 'password', formats: CONCEALED });
-  m.clipboard.writeText('pasted by an extension');
-  m.board.reads = 0;
-  for (const offset of [1, 2, 5]) m.readOffset(offset);
-  assert.equal(m.board.reads, 0, 'it does not look at the pasteboard at all');
-  m.clipboard.writeText('password');
-  m.poll();
-  assert.deepEqual(m.contents(), ['earlier']);
-});
-
-test('an offset read leaves nothing in the file path cache the monitor uses', (t) => {
-  const m = monitorFixture(t);
-  const secret = path.join(m.h.userData, 'secret', 'report.pdf');
-  fs.mkdirSync(path.dirname(secret));
-  fs.writeFileSync(secret, '');
-  const open = path.join(m.h.userData, 'report.pdf');
-  fs.writeFileSync(open, '');
-  m.set({ text: 'report.pdf', file: secret, formats: ['public.file-url', ...CONCEALED] });
-  m.readOffset(1);
-  m.copy({ text: 'report.pdf', file: open, formats: ['public.file-url'] });
-  assert.deepEqual(m.contents(), [open]);
-});
 
 for (const counted of [true, false]) {
   test(`skipped sources never become entries (${counted ? 'with' : 'without'} the change count)`, (t) => {
@@ -1520,7 +1492,6 @@ for (const counted of [true, false]) {
     m.clipboard.read = (format) => (format === 'org.nspasteboard.source' ? 'com.secret' : '');
     m.copy({ text: 'secret 2' });
     m.copy({ image: Buffer.from('raw bytes of an image') });
-    for (const offset of [1, 2, 3]) assert.equal(m.readOffset(offset), null);
     m.poll();
     assert.deepEqual(m.contents(), []);
   });

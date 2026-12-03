@@ -27,7 +27,6 @@ function launcher() {
     controls = module.exports.useLauncherKeyboardControls({
       inputRef: { current: input },
       isLauncherModeActiveRef: { current: true },
-      inlineArgumentInputRefs: { current: [] },
       inlineQuickLinkInputRefs: { current: [] },
       displayCommands: [command],
       selectedCommand: command,
@@ -41,7 +40,6 @@ function launcher() {
       setSelectedIndex: (value) => calls.push(['selection', value]),
       startAiChat: () => calls.push(['ai']),
       aiAvailable: true,
-      selectedInlineExtensionArgumentDefinitions: [],
       selectedInlineQuickLinkDynamicFields: [],
     });
     return null;

@@ -2,7 +2,6 @@
   "common": {
     "actions": "操作",
     "loading": "載入中...",
-    "noResults": "沒有結果",
     "search": "搜尋...",
     "save": "儲存",
     "saving": "儲存中...",
@@ -10,8 +9,6 @@
     "close": "關閉",
     "continue": "繼續",
     "back": "返回",
-    "remove": "移除",
-    "add": "新增",
     "edit": "編輯",
     "delete": "刪除",
     "enable": "啟用",
@@ -38,7 +35,6 @@
     "yes": "是",
     "no": "否",
     "submit": "提交",
-    "browse": "瀏覽",
     "choose": "選擇",
     "change": "變更",
     "update": "更新",
@@ -57,7 +53,6 @@
     "custom": "自訂",
     "other": "其他",
     "all": "全部",
-    "required": "必填",
     "optional": "選填",
     "preferences": "偏好設定",
     "settings": "設定",
@@ -297,20 +292,6 @@
         "enabled": "已啟用",
         "disabled": "已停用"
       },
-      "install": {
-        "button": "安裝擴充功能",
-        "fromStore": "從商店安裝",
-        "addFolder": "新增資料夾",
-        "customScript": "自訂指令碼"
-      },
-      "customFolders": {
-        "title": "自訂資料夾",
-        "empty": "從安裝擴充功能中新增資料夾",
-        "remove": "移除"
-      },
-      "installExtension": "安裝擴充功能",
-      "installFromStore": "從商店安裝",
-      "addFolder": "新增資料夾",
       "customScript": "自訂指令碼",
       "columns": {
         "name": "名稱",
@@ -324,10 +305,8 @@
         "apps": "應用程式",
         "settings": "設定",
         "scripts": "指令碼",
-        "extension": "擴充功能",
         "application": "應用程式",
         "command": "指令",
-        "menuBarCommand": "選單列指令",
         "quickLink": "快速連結"
       },
       "alias": {
@@ -339,14 +318,8 @@
         "record": "錄製快捷鍵",
         "duplicateWithCommand": "熱鍵已被「{name}」使用。"
       },
-      "preferences": {
-        "selectOption": "選擇一個選項"
-      },
       "noResults": "沒有符合的擴充功能",
       "selectExtension": "選擇一個擴充功能",
-      "extensionPreferences": "擴充功能偏好設定",
-      "commandPreferences": "命令偏好設定",
-      "noPreferences": "沒有偏好設定",
       "clipboardBlacklist": {
         "title": "忽略的應用程式",
         "description": "當以下應用程式在最前景時，複製的內容不會儲存到 Griff 的剪貼簿歷史。",
@@ -358,22 +331,8 @@
         "noApps": "找不到應用程式"
       },
       "enabled": "已啟用",
-      "logout": "登出",
-      "loggedIn": "已登入 {name}",
       "uninstall": {
-        "title": "解除安裝 \"{name}\"？",
-        "description": "此擴充功能及其命令將從 Griff 中移除。",
-        "cancel": "取消",
-        "confirm": "解除安裝",
-        "uninstalling": "正在解除安裝...",
-        "success": "已解除安裝 \"{name}\"。",
-        "failed": "解除安裝 \"{name}\" 失敗。"
-      },
-      "folder": {
-        "added": "已新增擴充功能資料夾。",
-        "removed": "已移除擴充功能資料夾。",
-        "failed": "{action}擴充功能資料夾失敗。",
-        "duplicate": "資料夾已新增。"
+        "uninstalling": "正在解除安裝..."
       },
       "scripts": {
         "opened": "已開啟包含範例指令碼的自訂指令碼資料夾。",
@@ -676,8 +635,6 @@
       "actions": "操作",
       "pinCommand": "固定命令",
       "unpinCommand": "取消固定命令",
-      "pinExtension": "固定擴充功能",
-      "unpinExtension": "取消固定擴充功能",
       "disableCommand": "停用命令",
       "moveUp": "上移",
       "moveDown": "下移",
@@ -708,7 +665,6 @@
     },
     "badges": {
       "application": "應用程式",
-      "extension": "擴充功能",
       "script": "指令碼",
       "settings": "設定",
       "quickLink": "快速連結",
@@ -729,16 +685,6 @@
       "noOutput": "（無輸出）"
     }
   },
-  "extension": {
-    "setup": {
-      "title": "設定 {name}",
-      "description": "執行此命令前請新增必要的設定。",
-      "arguments": "參數",
-      "preferences": "偏好設定",
-      "continue": "繼續",
-      "selectOption": "選擇一個選項"
-    }
-  },
   "cursorPrompt": {
     "placeholder": "告訴 AI 如何處理選取的文字...",
     "processing": "處理中...",
@@ -748,54 +694,6 @@
     "accept": "接受",
     "submit": "提交",
     "enterToSubmit": "Enter"
-  },
-  "store": {
-    "title": "商店",
-    "community": "社群",
-    "searchPlaceholder": "搜尋擴充功能...",
-    "installedFirst": "已安裝的擴充功能優先顯示。",
-    "refresh": "重新整理",
-    "loading": "正在載入擴充功能目錄...",
-    "noResults": "沒有符合的擴充功能",
-    "noExtensions": "沒有可用的擴充功能",
-    "tryAgain": "嘗試更短的查詢、其他關鍵字，或使用擴充功能名稱的一部分進行模糊比對。",
-    "refreshCatalog": "重新整理目錄或稍後再試。",
-    "clearSearch": "清除搜尋",
-    "refreshButton": "重新整理目錄",
-    "installed": "已安裝",
-    "install": "安裝擴充功能",
-    "update": "更新擴充功能",
-    "uninstall": "解除安裝擴充功能",
-    "openReadme": "開啟 README",
-    "viewSource": "檢視原始碼",
-    "installing": "正在安裝擴充功能",
-    "installedSuccess": "擴充功能安裝成功",
-    "installFailed": "安裝失敗",
-    "tabs": {
-      "overview": "概覽",
-      "commands": "命令",
-      "screenshots": "截圖",
-      "team": "團隊"
-    },
-    "sections": {
-      "description": "描述",
-      "screenshots": "截圖",
-      "topCommands": "熱門命令",
-      "categories": "分類",
-      "noDescription": "沒有提供描述。",
-      "noScreenshots": "沒有宣告截圖。",
-      "noScreenshotsAvailable": "此擴充功能沒有可用的截圖。",
-      "noCommands": "沒有宣告命令。",
-      "moreCommands": "+{count} 個更多命令",
-      "noContributors": "沒有宣告貢獻者。"
-    },
-    "actions": {
-      "title": "操作"
-    },
-    "errorBoundary": {
-      "title": "加載擴充商店時出錯。",
-      "retry": "重試"
-    }
   },
   "canvas": {
     "searchPlaceholder": "搜尋畫布...",

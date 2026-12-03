@@ -94,7 +94,6 @@ export function isRootResultPromotionCandidate(candidate: RootSearchCandidate, q
   const focusedFilePathCandidate = isFocusedFilePathCandidate(candidate, query);
   const isCommandSubtype =
     candidate.subtype === 'system-command' ||
-    candidate.subtype === 'extension-command' ||
     candidate.subtype === 'script-command';
   // Commands are a small curated set, so a fuzzy/subsequence command match is
   // almost always intentional and should clear a lower bar than files/history

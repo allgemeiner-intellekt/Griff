@@ -26,9 +26,6 @@ import { getAvailableCommands, executeCommand, invalidateCache, initCommandsCach
 import {
   loadSettings,
   saveSettings,
-  setOAuthToken,
-  getOAuthToken,
-  removeOAuthToken,
   loadWindowState,
   saveWindowState,
   clearWindowState,
@@ -58,31 +55,11 @@ import {
   invalidateScriptCommandsCache,
 } from './script-command-runner';
 import {
-  getCatalog,
-  getExtensionScreenshotUrls,
-  getInstalledExtensionNames,
-  installExtension,
-  uninstallExtension,
-} from './extension-registry';
-import {
   deleteAiChatConversation,
   getAiChatSnapshot,
   mergeAiChatSnapshot,
   upsertAiChatConversation,
 } from './ai-chat-store';
-import {
-  getExtensionPreferences,
-  getExtensionPreferencesSnapshot,
-  mergeExtensionPreferencesSnapshot,
-  setExtensionPreferenceValue,
-  setExtensionPreferences,
-} from './extension-preferences-store';
-import {
-  searchExtensions,
-  getPopularExtensions,
-  getExtensionDetails,
-} from './extension-api';
-import { getExtensionBundle, buildAllCommands, discoverInstalledExtensionCommands, getInstalledExtensionsSettingsSchema } from './extension-runner';
 import {
   getRendererCrashState,
   evaluateRendererCrash,
@@ -104,7 +81,7 @@ import {
   getClipboardHistoryStore,
   renderClipboardThumbnail,
 } from './clipboard-manager';
-import { readClipboardOffset, resolveClipboardItem } from './clipboard-history-query';
+import { resolveClipboardItem } from './clipboard-history-query';
 import { shouldRepeatCommand, shouldRetryShow } from './launcher-show';
 import { createClipboardSessions } from './clipboard-session';
 import { createClipboardThumbnails } from './clipboard-thumbnails';
@@ -228,7 +205,7 @@ import {
 } from './raycast-config-import';
 
 import { APP_NAME, APP_BUNDLE_ID, APP_URL_SCHEMES } from '../shared/app-identity';
-import { isCommandDeepLink, isOAuthCallbackUrl, parseCommandDeepLink, parseResourceDeepLink } from './app-deeplinks';
+import { isCommandDeepLink, parseCommandDeepLink, parseResourceDeepLink } from './app-deeplinks';
 
 const electron = require('electron');
 const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, Menu, Tray, nativeImage, protocol, net, dialog, systemPreferences, clipboard: systemClipboard } = electron;
@@ -1079,10 +1056,7 @@ let memoryStatusHideTimer: NodeJS.Timeout | null = null;
 let memoryStatusFadeFinalizeTimer: NodeJS.Timeout | null = null;
 let memoryStatusRenderSeq = 0;
 let memoryStatusHideTimerSeq = 0;
-let confettiWindow: InstanceType<typeof BrowserWindow> | null = null;
-let confettiCloseTimer: NodeJS.Timeout | null = null;
 let settingsWindow: InstanceType<typeof BrowserWindow> | null = null;
-let extensionStoreWindow: InstanceType<typeof BrowserWindow> | null = null;
 let notesWindow: InstanceType<typeof BrowserWindow> | null = null;
 let pendingNoteJson: string | null = null;
 let canvasWindow: InstanceType<typeof BrowserWindow> | null = null;
@@ -1093,9 +1067,6 @@ let stopMemoryDiagnostics: () => void = () => {};
 let isAppQuitting = false;
 let suppressBlurHide = false; // When true, blur won't hide the window (used during file dialogs)
 let showWindowBlurGraceUntil = 0; // Timestamp until which blur-to-hide is suppressed after show (prevents flash-close)
-let oauthBlurHideSuppressionDepth = 0; // Keep launcher alive while OAuth browser flow is in progress
-let oauthBlurHideSuppressionTimer: NodeJS.Timeout | null = null;
-const OAUTH_BLUR_SUPPRESSION_TIMEOUT_MS = 3 * 60 * 1000;
 let currentShortcut = '';
 const DEVTOOLS_SHORTCUT = normalizeAccelerator('CommandOrControl+Option+I');
 let globalShortcutRegistrationState: {
@@ -1138,7 +1109,7 @@ function restoreOverlayMacActivationPolicyIfPossible(): void {
   if (process.platform !== 'darwin') return;
   if (isAppQuitting) return;
   if (launcherMode === 'onboarding') return;
-  if (settingsWindow || extensionStoreWindow || canvasWindow) return;
+  if (settingsWindow || canvasWindow) return;
   enterOverlayMacActivationPolicy();
 }
 
@@ -1415,155 +1386,6 @@ async function showMemoryStatusBar(
   }
 }
 
-function getConfettiWindowHtml(): string {
-  return `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
-    canvas { display: block; width: 100vw; height: 100vh; }
-  </style>
-</head>
-<body>
-  <canvas id="c"></canvas>
-  <script>
-    (function() {
-      const canvas = document.getElementById('c');
-      const ctx = canvas.getContext('2d');
-      const dpr = window.devicePixelRatio || 1;
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      canvas.width = Math.max(1, Math.floor(w * dpr));
-      canvas.height = Math.max(1, Math.floor(h * dpr));
-      canvas.style.width = w + 'px';
-      canvas.style.height = h + 'px';
-
-      const COLORS = ['#ff4d6d', '#ffd166', '#06d6a0', '#4cc9f0', '#f72585', '#b8f2e6', '#ffffff'];
-      const particles = [];
-      // Two bursts from lower-left and lower-right, plus a center shower
-      const bursts = [
-        { x: canvas.width * 0.15, y: canvas.height * 0.85, angle: -Math.PI * 0.30, spread: 0.9 },
-        { x: canvas.width * 0.85, y: canvas.height * 0.85, angle: -Math.PI * 0.70, spread: 0.9 },
-        { x: canvas.width * 0.50, y: canvas.height * 0.55, angle: -Math.PI * 0.50, spread: 1.1 },
-      ];
-      const gravity = 0.32 * dpr;
-      for (const b of bursts) {
-        const count = 110;
-        for (let i = 0; i < count; i++) {
-          const a = b.angle + (Math.random() - 0.5) * b.spread;
-          const speed = (9 + Math.random() * 12) * dpr;
-          particles.push({
-            x: b.x,
-            y: b.y,
-            vx: Math.cos(a) * speed,
-            vy: Math.sin(a) * speed,
-            size: (4 + Math.random() * 7) * dpr,
-            color: COLORS[Math.floor(Math.random() * COLORS.length)],
-            rot: Math.random() * Math.PI * 2,
-            rotSpeed: (Math.random() - 0.5) * 0.3,
-          });
-        }
-      }
-
-      const durationMs = 1800;
-      const start = performance.now();
-      function tick(now) {
-        const elapsed = now - start;
-        const t = Math.min(1, elapsed / durationMs);
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        for (const p of particles) {
-          p.x += p.vx;
-          p.y += p.vy;
-          p.vy += gravity;
-          p.vx *= 0.993;
-          p.rot += p.rotSpeed;
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot);
-          ctx.globalAlpha = 1 - t;
-          ctx.fillStyle = p.color;
-          ctx.fillRect(-p.size * 0.5, -p.size * 0.5, p.size, p.size * 0.62);
-          ctx.restore();
-        }
-        if (elapsed < durationMs) {
-          requestAnimationFrame(tick);
-        } else {
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-        }
-      }
-      requestAnimationFrame(tick);
-    })();
-  </script>
-</body>
-</html>`;
-}
-
-function closeConfettiWindow(): void {
-  if (confettiCloseTimer) {
-    clearTimeout(confettiCloseTimer);
-    confettiCloseTimer = null;
-  }
-  if (confettiWindow && !confettiWindow.isDestroyed()) {
-    try { confettiWindow.close(); } catch {}
-  }
-  confettiWindow = null;
-}
-
-async function showConfettiBurst(): Promise<void> {
-  try {
-    closeConfettiWindow();
-    const cursor = screen.getCursorScreenPoint();
-    const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
-    const { x, y, width, height } = display.bounds;
-    confettiWindow = new BrowserWindow({
-      x,
-      y,
-      width,
-      height,
-      frame: false,
-      transparent: true,
-      backgroundColor: '#00000000',
-      hasShadow: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      focusable: false,
-      show: false,
-      webPreferences: {
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-      },
-    });
-    disableWindowAnimation(confettiWindow);
-    try { confettiWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
-    try { confettiWindow.setIgnoreMouseEvents(true, { forward: true }); } catch {}
-    try { confettiWindow.setAlwaysOnTop(true, 'screen-saver'); } catch {}
-    const win = confettiWindow;
-    win.on('closed', () => {
-      if (confettiWindow === win) confettiWindow = null;
-    });
-    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(getConfettiWindowHtml())}`);
-    if (win.isDestroyed()) return;
-    try {
-      if (typeof (win as any).showInactive === 'function') (win as any).showInactive();
-      else win.show();
-    } catch {}
-    confettiCloseTimer = setTimeout(() => {
-      confettiCloseTimer = null;
-      closeConfettiWindow();
-    }, 2200);
-  } catch (error) {
-    console.warn('[Confetti] Failed to show confetti burst:', error);
-    closeConfettiWindow();
-  }
-}
-
 type AppUpdaterState =
   | 'idle'
   | 'unsupported'
@@ -1676,7 +1498,6 @@ function resolveAppIconDataUrl(appPath: string, size = 32): string | null {
 let launcherEntryFrontmostApp: FrontmostAppContext | null = null;
 const registeredHotkeys = new Map<string, string>(); // shortcut → commandId
 const activeAIRequests = new Map<string, AbortController>(); // requestId → controller
-const pendingOAuthCallbackUrls: string[] = [];
 let snippetExpanderProcess: any = null;
 let snippetExpanderStdoutBuffer = '';
 const snippetExpanderIntentionalKills = new WeakSet<object>();
@@ -1697,10 +1518,6 @@ let emojiPickerWindow: InstanceType<typeof BrowserWindow> | null = null;
 let emojiPickerCurrentQuery = '';
 let emojiPickerCurrentPrefixLen = 1;
 let emojiPickerSelectedIdx = 0;
-
-let nativeColorPickerPromise: Promise<any> | null = null;
-let keyboardLockProcess: any = null;
-let keyboardLockReleaseResolvers: Array<() => void> = [];
 
 const fnCommandWatcherProcesses = new Map<string, any>();
 const fnCommandWatcherStdoutBuffers = new Map<string, string>();
@@ -1790,43 +1607,6 @@ function moveWindowToCurrentAerospaceWorkspace(): void {
     }
     // Other errors (server not running, command failed) are transient — retry next time.
   }
-}
-
-function clearOAuthBlurHideSuppression(): void {
-  oauthBlurHideSuppressionDepth = 0;
-  if (oauthBlurHideSuppressionTimer) {
-    clearTimeout(oauthBlurHideSuppressionTimer);
-    oauthBlurHideSuppressionTimer = null;
-  }
-  setLauncherOverlayTopmost(true);
-}
-
-function setOAuthBlurHideSuppression(active: boolean): void {
-  if (active) {
-    oauthBlurHideSuppressionDepth += 1;
-    setLauncherOverlayTopmost(false);
-    try {
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) {
-        mainWindow.blur();
-      }
-    } catch {}
-  } else {
-    oauthBlurHideSuppressionDepth = Math.max(0, oauthBlurHideSuppressionDepth - 1);
-  }
-  if (oauthBlurHideSuppressionDepth > 0) {
-    if (oauthBlurHideSuppressionTimer) {
-      clearTimeout(oauthBlurHideSuppressionTimer);
-    }
-    oauthBlurHideSuppressionTimer = setTimeout(() => {
-      clearOAuthBlurHideSuppression();
-    }, OAUTH_BLUR_SUPPRESSION_TIMEOUT_MS);
-    return;
-  }
-  if (oauthBlurHideSuppressionTimer) {
-    clearTimeout(oauthBlurHideSuppressionTimer);
-    oauthBlurHideSuppressionTimer = null;
-  }
-  setLauncherOverlayTopmost(true);
 }
 
 let launcherMode: LauncherMode = 'default';
@@ -4135,54 +3915,6 @@ function ensureHotkeyHoldMonitorBinary(): string | null {
   }
 }
 
-function handleOAuthCallbackUrl(rawUrl: string): void {
-  if (!rawUrl) return;
-  console.log('[OAuth] handleOAuthCallbackUrl called with:', rawUrl);
-  try {
-    if (!isOAuthCallbackUrl(rawUrl)) return;
-    const parsed = new URL(rawUrl);
-    // OAuth callback received: release temporary blur suppression immediately.
-    clearOAuthBlurHideSuppression();
-
-    // Persist the token immediately so it survives window resets and app restarts.
-    const provider = parsed.searchParams.get('provider') || '';
-    const accessToken = parsed.searchParams.get('access_token') || '';
-    const tokenType = parsed.searchParams.get('token_type') || 'Bearer';
-    const expiresIn = parseInt(parsed.searchParams.get('expires_in') || '0', 10) || undefined;
-    const scope = parsed.searchParams.get('scope') || '';
-    if (provider && accessToken) {
-      console.log('[OAuth] Persisting token for provider:', provider);
-      setOAuthToken(provider, {
-        accessToken,
-        tokenType,
-        scope,
-        expiresIn,
-        obtainedAt: new Date().toISOString(),
-      });
-    }
-
-    if (!mainWindow) {
-      pendingOAuthCallbackUrls.push(rawUrl);
-      return;
-    }
-
-    // Focus the existing window without resetting app state —
-    // the extension view with the OAuth prompt must stay mounted.
-    // Set isVisible = true so that the app.on('activate') handler
-    // (triggered by macOS when the deep link brings the app forward)
-    // skips calling openLauncherFromUserEntry().
-    isVisible = true;
-    clipboardSessions.launcherShown();
-    if (!mainWindow.isVisible()) {
-      mainWindow.show();
-    }
-    mainWindow.focus();
-    mainWindow.webContents.send('oauth-callback', rawUrl);
-  } catch {
-    // ignore invalid URLs
-  }
-}
-
 app.on('open-url', (event: any, url: string) => {
   event.preventDefault();
   console.log('[open-url] event received:', url);
@@ -4204,22 +3936,18 @@ app.on('open-url', (event: any, url: string) => {
     return;
   }
 
-  // Command-launch deeplinks: griff://extensions/<owner>/<ext>/<cmd>,
-  // griff://script-commands/<slug>, griff://commands/<id> (plus supercmd://
-  // and legacy raycast:// equivalents).
+  // Command-launch deeplinks: griff://script-commands/<slug> and
+  // griff://commands/<id> (plus supercmd:// and, for script commands, legacy
+  // raycast:// equivalents).
   if (isCommandDeepLink(url)) {
     void launchCommandDeepLink(url).catch((e) => {
       console.error(`[open-url] Failed to launch command deeplink: ${url}`, e);
     });
-    return;
   }
-
-  handleOAuthCallbackUrl(url);
 });
 
 // ─── Menu Bar (Tray) Management ─────────────────────────────────────
 
-const menuBarTrays = new Map<string, InstanceType<typeof Tray>>();
 let appTray: InstanceType<typeof Tray> | null = null;
 
 function buildDefaultMacTrayTemplateIcon(): any | null {
@@ -4388,18 +4116,6 @@ function loadWindowUrl(
   }
 }
 
-function parseExtensionCommandPath(pathValue: string): { extensionName: string; commandName: string } | null {
-  const raw = String(pathValue || '').trim();
-  const separatorIndex = raw.indexOf('/');
-  if (separatorIndex <= 0 || separatorIndex >= raw.length - 1) return null;
-
-  const extensionName = raw.slice(0, separatorIndex).trim();
-  const commandName = raw.slice(separatorIndex + 1).trim();
-  if (!extensionName || !commandName) return null;
-
-  return { extensionName, commandName };
-}
-
 /**
  * Resolve a command-launch deeplink and dispatch it to the renderer.
  * Returns true on success, false if the URL is unsupported or the
@@ -4436,46 +4152,16 @@ async function launchCommandDeepLink(url: string): Promise<boolean> {
     }
   }
 
-  if (deepLink.type === 'command') {
-    try {
-      const commands = await getAvailableCommands();
-      const target = commands.find((c) => c.id === deepLink.commandId);
-      if (!target) {
-        console.warn(`Command deeplink target not found: ${deepLink.commandId}`);
-        return false;
-      }
-      return await runCommandById(deepLink.commandId, 'launcher');
-    } catch (e) {
-      console.error(`Failed to launch command deeplink: ${url}`, e);
+  try {
+    const commands = await getAvailableCommands();
+    const target = commands.find((c) => c.id === deepLink.commandId);
+    if (!target) {
+      console.warn(`Command deeplink target not found: ${deepLink.commandId}`);
       return false;
     }
-  }
-
-  try {
-    const bundle = await buildLaunchBundle({
-      extensionName: deepLink.extensionName,
-      commandName: deepLink.commandName,
-      args: deepLink.arguments,
-      type: deepLink.launchType || 'userInitiated',
-      fallbackText: deepLink.fallbackText || null,
-    });
-    await showWindow();
-    const payload = JSON.stringify({
-      bundle,
-      launchOptions: { type: bundle.launchType || 'userInitiated' },
-      source: {
-        commandMode: 'deeplink',
-        extensionName: bundle.extensionName,
-        commandName: bundle.commandName,
-      },
-    });
-    await mainWindow?.webContents.executeJavaScript(
-      `window.dispatchEvent(new CustomEvent('sc-launch-extension-bundle', { detail: ${payload} }));`,
-      true
-    );
-    return true;
+    return await runCommandById(deepLink.commandId, 'launcher');
   } catch (e) {
-    console.error(`Failed to launch extension deep link: ${url}`, e);
+    console.error(`Failed to launch command deeplink: ${url}`, e);
     return false;
   }
 }
@@ -4571,73 +4257,6 @@ async function openQuickLinkById(id: string, dynamicValues?: Record<string, stri
   return await openTargetWithApplication(resolvedTarget, quickLink.applicationName);
 }
 
-async function buildLaunchBundle(options: {
-  extensionName: string;
-  commandName: string;
-  args?: Record<string, any>;
-  type?: string;
-  fallbackText?: string | null;
-  context?: any;
-  sourceExtensionName?: string;
-  sourcePreferences?: Record<string, any>;
-}) {
-  const {
-    extensionName,
-    commandName,
-    args,
-    type,
-    fallbackText,
-    context,
-    sourceExtensionName,
-    sourcePreferences,
-  } = options;
-  const result = await getExtensionBundle(extensionName, commandName);
-  if (!result) {
-    throw new Error(`Command "${commandName}" not found in extension "${extensionName}"`);
-  }
-
-  const mergedPreferences: Record<string, any> = {
-    ...(result.preferences || {}),
-  };
-
-  if (
-    sourceExtensionName &&
-    sourceExtensionName === extensionName &&
-    sourcePreferences &&
-    typeof sourcePreferences === 'object'
-  ) {
-    for (const def of result.preferenceDefinitions || []) {
-      if (!def?.name || def.scope !== 'extension') continue;
-      if (sourcePreferences[def.name] !== undefined) {
-        mergedPreferences[def.name] = sourcePreferences[def.name];
-      }
-    }
-  }
-
-  return {
-    code: result.code,
-    title: result.title,
-    mode: result.mode,
-    extName: extensionName,
-    cmdName: commandName,
-    extensionName: result.extensionName,
-    extensionDisplayName: result.extensionDisplayName,
-    extensionIconDataUrl: result.extensionIconDataUrl,
-    commandName: result.commandName,
-    assetsPath: result.assetsPath,
-    supportPath: result.supportPath,
-    extensionPath: result.extensionPath,
-    owner: result.owner,
-    preferences: mergedPreferences,
-    preferenceDefinitions: result.preferenceDefinitions,
-    commandArgumentDefinitions: result.commandArgumentDefinitions,
-    launchArguments: args || {},
-    fallbackText: fallbackText ?? null,
-    launchContext: context,
-    launchType: type,
-  };
-}
-
 // ─── Launcher Window ────────────────────────────────────────────────
 
 // Set once the renderer has crashed past its reload budget, so the give-up
@@ -4723,20 +4342,13 @@ function createWindow(): void {
         }
       : {}),
     webPreferences: {
-      // Extensions (curated from Raycast store) execute inside this window's
-      // renderer. We enable Node so they can import real `node:*` built-ins
-      // (fs, crypto, child_process, stream, ...) instead of hand-rolled stubs.
+      // Node integration without context isolation is a leftover from the
+      // removed Raycast extension runtime, which ran extensions in this
+      // renderer. The preload and the memory diagnostics still assume this
+      // configuration; tightening it is a separate change.
       //
-      // contextIsolation MUST be false: with it on, `contextBridge` serializes
-      // values across worlds and does NOT support classes — so real Node
-      // classes like EventEmitter lose their prototype, breaking packages
-      // like signal-exit and anything that extends Node base classes.
-      //
-      // sandbox must also be false for Node to be available at all.
-      //
-      // Other windows (settings, notes, canvas, overlays, extension store)
-      // keep contextIsolation: true — they run only our own code and don't
-      // need Node in the renderer.
+      // Other windows (settings, notes, canvas, overlays) keep
+      // contextIsolation: true.
       nodeIntegration: true,
       contextIsolation: false,
       sandbox: false,
@@ -4949,19 +4561,9 @@ function createWindow(): void {
 
   loadWindowUrl(mainWindow, '/');
 
-  mainWindow.webContents.once('did-finish-load', () => {
-    if (pendingOAuthCallbackUrls.length > 0) {
-      const urls = pendingOAuthCallbackUrls.splice(0, pendingOAuthCallbackUrls.length);
-      for (const url of urls) {
-        mainWindow?.webContents.send('oauth-callback', url);
-      }
-    }
-  });
-
   // Recover from renderer-process death. The launcher window is created once
-  // and kept alive (hidden) for the whole session; the same renderer also runs
-  // every extension with full Node integration. If that renderer is killed
-  // (extension crash, OOM, or macOS reaping the backgrounded process), the
+  // and kept alive (hidden) for the whole session. If that renderer is killed
+  // (crash, OOM, or macOS reaping the backgrounded process), the
   // window has nothing to paint and shows blank on the next show(). Reload it
   // so the next open is functional instead of an empty panel.
   let rendererCrashState = getRendererCrashState();
@@ -5009,8 +4611,8 @@ function createWindow(): void {
     if (isVisible) return;
 
     // Share the same reload budget as render-process-gone. A renderer that
-    // wedges again on every reload (e.g. an extension that hangs the main
-    // thread on mount) would otherwise spin in an unbounded reload loop.
+    // wedges again on every reload (e.g. a view that hangs the main thread on
+    // mount) would otherwise spin in an unbounded reload loop.
     const decision = evaluateRendererCrash(rendererCrashState, 'unresponsive', Date.now());
     rendererCrashState = decision.nextState;
     if (!decision.reload) {
@@ -5039,7 +4641,6 @@ function createWindow(): void {
     if (
       isVisible &&
       !suppressBlurHide &&
-      oauthBlurHideSuppressionDepth === 0 &&
       launcherMode !== 'onboarding'
     ) {
       hideWindow();
@@ -5774,7 +5375,7 @@ async function showWindow(options?: { systemCommandId?: string }): Promise<void>
     } catch {}
   }
 
-  // When a sibling window from our own app (Settings, Extension Store, Notes,
+  // When a sibling window from our own app (Settings, Notes,
   // Canvas, etc.) is currently the key window, the launcher panel's
   // mainWindow.focus() alone is not enough to take key status away from a
   // regular activated window in the same app — so the search input never
@@ -5965,7 +5566,6 @@ function openPreferredDevTools(): boolean {
     focusedWindow,
     mainWindow,
     settingsWindow,
-    extensionStoreWindow,
     promptWindow,
   ];
   const seen = new Set<number>();
@@ -7413,11 +7013,6 @@ async function runCommandById(commandId: string, source: 'launcher' | 'hotkey' |
     if (source === 'launcher') hideWindow();
     return true;
   }
-  if (commandId === 'system-open-extension-store') {
-    openExtensionStoreWindow();
-    if (source === 'launcher') hideWindow();
-    return true;
-  }
   if (commandId === 'system-close-all-apps') {
     try {
       const confirmed = await confirmQuitAllApps(source);
@@ -7710,40 +7305,6 @@ async function runCommandById(commandId: string, source: 'launcher' | 'hotkey' |
 
   const allCommands = await getAvailableCommands();
   const command = allCommands.find((item) => item.id === commandId);
-  if (command?.category === 'extension' && command.path) {
-    const parsedPath = parseExtensionCommandPath(command.path);
-    if (!parsedPath) return false;
-    const { extensionName: extName, commandName: cmdName } = parsedPath;
-    try {
-      const bundle = await buildLaunchBundle({
-        extensionName: extName,
-        commandName: cmdName,
-        type: 'userInitiated',
-      });
-      // For hotkey-triggered no-view commands, capture the frontmost app NOW
-      // (before the event reaches the renderer) so that any subsequent
-      // pasteText / hideAndPaste() call has a fresh lastFrontmostApp value.
-      // showWindow() captures it inside, but for silent runs we never call it.
-      if (source === 'hotkey' && bundle.mode === 'no-view') {
-        captureFrontmostAppContext();
-      } else {
-        await showWindow();
-      }
-      return await dispatchRendererCustomEvent('sc-launch-extension-bundle', {
-        bundle,
-        launchOptions: { type: bundle.launchType || 'userInitiated' },
-        source: {
-          commandMode: source,
-          extensionName: bundle.extensionName,
-          commandName: bundle.commandName,
-        },
-      });
-    } catch (error) {
-      console.error(`Failed to launch extension command via hotkey: ${commandId}`, error);
-      return false;
-    }
-  }
-
   if (command?.category === 'script') {
     try {
       await showWindow();
@@ -7838,45 +7399,6 @@ type SettingsNavigationPayload = {
   tab: SettingsTabId;
   target?: SettingsPanelTarget;
 };
-
-function normalizeSettingsTabId(input: any): SettingsTabId | undefined {
-  if (input === 'general' || input === 'ai' || input === 'extensions' || input === 'advanced') return input;
-  return undefined;
-}
-
-function normalizeSettingsTarget(input: any): SettingsPanelTarget | undefined {
-  if (!input || typeof input !== 'object') return undefined;
-  const extensionName = typeof input.extensionName === 'string' ? input.extensionName.trim() : '';
-  const commandName = typeof input.commandName === 'string' ? input.commandName.trim() : '';
-  if (!extensionName && !commandName) return undefined;
-  return {
-    ...(extensionName ? { extensionName } : {}),
-    ...(commandName ? { commandName } : {}),
-  };
-}
-
-function resolveSettingsNavigationPayload(
-  input: any,
-  maybeTarget?: any
-): SettingsNavigationPayload | undefined {
-  if (typeof input === 'string') {
-    const tab = normalizeSettingsTabId(input);
-    if (!tab) return undefined;
-    return {
-      tab,
-      target: normalizeSettingsTarget(maybeTarget),
-    };
-  }
-  if (input && typeof input === 'object') {
-    const tab = normalizeSettingsTabId(input.tab);
-    if (!tab) return undefined;
-    return {
-      tab,
-      target: normalizeSettingsTarget(input.target),
-    };
-  }
-  return undefined;
-}
 
 function buildSettingsHash(payload?: SettingsNavigationPayload): string {
   if (!payload) return '/settings';
@@ -8393,71 +7915,6 @@ async function installCanvasLib(sender: any): Promise<void> {
   }
 }
 
-function openExtensionStoreWindow(): void {
-  enterRegularMacActivationPolicy();
-  if (extensionStoreWindow) {
-    extensionStoreWindow.show();
-    extensionStoreWindow.focus();
-    return;
-  }
-
-  const { x: displayX, y: displayY, width: displayWidth, height: displayHeight } = (() => {
-    if (mainWindow) {
-      const b = mainWindow.getBounds();
-      const center = {
-        x: b.x + Math.floor(b.width / 2),
-        y: b.y + Math.floor(b.height / 2),
-      };
-      return screen.getDisplayNearestPoint(center).workArea;
-    }
-    return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  })();
-  const storeWidth = 860;
-  const storeHeight = 600;
-  const storeX = displayX + Math.floor((displayWidth - storeWidth) / 2);
-  const storeY = displayY + Math.floor((displayHeight - storeHeight) / 2);
-  const useNativeLiquidGlass = shouldUseNativeLiquidGlass();
-
-  extensionStoreWindow = new BrowserWindow({
-    width: storeWidth,
-    height: storeHeight,
-    x: storeX,
-    y: storeY,
-    minWidth: 720,
-    minHeight: 480,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 16 },
-    transparent: true,
-    backgroundColor: '#00000000',
-    vibrancy: useNativeLiquidGlass ? false : 'hud',
-    visualEffectState: 'active',
-    hasShadow: true,
-    show: false,
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
-      preload: path.join(__dirname, 'preload.js'),
-    },
-  });
-  disableWindowAnimation(extensionStoreWindow);
-  applyLiquidGlassToWindow(extensionStoreWindow, {
-    cornerRadius: 14,
-    fallbackVibrancy: 'hud',
-  });
-  registerCloseWindowShortcut(extensionStoreWindow, { closeOnEscape: true });
-
-  loadWindowUrl(extensionStoreWindow, '/extension-store');
-
-  extensionStoreWindow.once('ready-to-show', () => {
-    extensionStoreWindow?.show();
-  });
-
-  extensionStoreWindow.on('closed', () => {
-    extensionStoreWindow = null;
-    restoreOverlayMacActivationPolicyIfPossible();
-  });
-}
-
 function getDialogParentWindow(event?: { sender?: any }): InstanceType<typeof BrowserWindow> | undefined {
   try {
     const sender = event?.sender;
@@ -8478,10 +7935,6 @@ function getDialogParentWindow(event?: { sender?: any }): InstanceType<typeof Br
     return settingsWindow;
   }
 
-  if (extensionStoreWindow && !extensionStoreWindow.isDestroyed()) {
-    return extensionStoreWindow;
-  }
-
   if (mainWindow && !mainWindow.isDestroyed()) {
     return mainWindow;
   }
@@ -8495,30 +7948,6 @@ function sendAppUpdaterStatusToRenderers(): void {
     if (window.isDestroyed()) continue;
     try {
       window.webContents.send('app-updater-status', payload);
-    } catch {}
-  }
-}
-
-function broadcastExtensionsUpdated(): void {
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (window.isDestroyed()) continue;
-    try {
-      window.webContents.send('extensions-updated');
-    } catch {}
-  }
-}
-
-// Sent in addition to `extensions-updated` so listeners that need to tear down
-// per-extension state (live menu-bar runners, background no-view runs, scheduled
-// interval refreshes) can target exactly the extension that was removed without
-// re-deriving it from a stale command list.
-function broadcastExtensionUninstalled(extensionName: string): void {
-  const name = String(extensionName || '').trim();
-  if (!name) return;
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (window.isDestroyed()) continue;
-    try {
-      window.webContents.send('extension-uninstalled', { extensionName: name });
     } catch {}
   }
 }
@@ -8540,17 +7969,6 @@ function invalidateAndRefreshCommands(): void {
   void refreshCommandsNow().catch((error) => {
     console.warn('[Commands] Mutation refresh failed:', error);
   });
-}
-
-function broadcastExtensionPreferencesUpdated(extensionName: string): void {
-  const normalized = String(extensionName || '').trim();
-  if (!normalized) return;
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (!window || window.isDestroyed()) continue;
-    try {
-      window.webContents.send('extension-preferences-updated', { extensionName: normalized });
-    } catch {}
-  }
 }
 
 function broadcastAiChatsUpdated(): void {
@@ -9417,31 +8835,7 @@ function registerDevToolsShortcut(): void {
 
 // ─── App Initialization ─────────────────────────────────────────────
 
-async function rebuildExtensions() {
-  const installed = Array.from(
-    new Set(getInstalledExtensionsSettingsSchema().map((schema) => schema.extName))
-  );
-  if (installed.length > 0) {
-    console.log(`Checking ${installed.length} installed extensions for rebuilds...`);
-    for (const name of installed) {
-      // We can't easily check if it needs rebuild here without fs access logic
-      // but buildAllCommands is fast enough if we just run it.
-      // Or we can rely on buildAllCommands to handle caching?
-      // For now, let's just trigger it. It will overwrite existing builds.
-      // This ensures we always have fresh builds on startup.
-      console.log(`Rebuilding extension: ${name}`);
-      try {
-        await buildAllCommands(name);
-      } catch (e) {
-        console.error(`Failed to rebuild ${name}:`, e);
-      }
-    }
-    console.log('Extensions rebuild complete.');
-    invalidateAndRefreshCommands();
-  }
-}
-
-// Register custom protocol for serving extension assets (images etc.)
+// Register custom protocols for app-served files (canvas library, clipboard images)
 // Must be called before app.whenReady()
 protocol.registerSchemesAsPrivileged([
   {
@@ -9518,9 +8912,9 @@ app.whenReady().then(async () => {
     console.warn('[main] Failed to install Referer fallback webRequest hook:', error);
   }
 
-  // Register the sc-asset:// protocol handler to serve extension asset files
+  // Register the sc-asset:// protocol handler to serve canvas library files
   protocol.handle('sc-asset', (request: any) => {
-    // URL format: sc-asset://ext-asset/path/to/file
+    // URL format: sc-asset://canvas-lib/path/to/file
     try {
       const url = new URL(request.url);
       // canvas-lib: serve files from the canvas-lib directory
@@ -9551,21 +8945,7 @@ app.whenReady().then(async () => {
         }
       }
 
-      if (url.hostname !== 'ext-asset') {
-        return new Response('Not Found', { status: 404 });
-      }
-
-      let filePath = decodeURIComponent(url.pathname || '');
-      if (process.platform === 'win32' && /^\/[a-zA-Z]:/.test(filePath)) {
-        filePath = filePath.slice(1);
-      }
-      if (!filePath) {
-        return new Response('Bad Request', { status: 400 });
-      }
-
-      const { pathToFileURL } = require('url');
-      // Convert via pathToFileURL so spaces/special chars are encoded correctly.
-      return net.fetch(pathToFileURL(filePath).toString());
+      return new Response('Not Found', { status: 404 });
     } catch {
       return new Response('Bad Request', { status: 400 });
     }
@@ -9678,14 +9058,6 @@ app.whenReady().then(async () => {
   }
   initQuickLinkStore();
 
-  // Rebuilding all extensions on every startup can stall app launch if one
-  // extension build hangs. Keep startup fast by default; allow opt-in.
-  if (process.env.SUPERCMD_REBUILD_EXTENSIONS_ON_STARTUP === '1') {
-    rebuildExtensions().catch(console.error);
-  } else {
-    console.log('Skipping startup extension rebuild (set SUPERCMD_REBUILD_EXTENSIONS_ON_STARTUP=1 to enable).');
-  }
-
   // ─── IPC: Launcher ──────────────────────────────────────────────
 
   ipcMain.handle('calculator-evaluate', async (_event: any, expression: string) => {
@@ -9766,20 +9138,12 @@ app.whenReady().then(async () => {
     hideWindow();
   });
 
-  ipcMain.handle('show-window', async () => {
-    await showWindow();
-  });
-
   ipcMain.handle('activate-last-frontmost-app', async () => {
     await activateLastFrontmostApp();
   });
 
   ipcMain.handle('no-view-status', (_event: Electron.IpcMainInvokeEvent, variant: 'processing' | 'success' | 'error', text: string) => {
     void showMemoryStatusBar(variant, String(text || ''));
-  });
-
-  ipcMain.handle('show-confetti', () => {
-    void showConfettiBurst();
   });
 
   ipcMain.handle('open-devtools', () => {
@@ -9832,208 +9196,6 @@ app.whenReady().then(async () => {
     broadcastSettingsToAllWindows(updated);
     return updated.rootSearchRanking;
   });
-
-  // ─── Synced Extension List Helpers ──────────────────────────────
-  // Keep settings.installedExtensions in sync with install/uninstall events.
-  // The list represents user install intent. Uninstall tombstones represent
-  // synced removal intent, so another Mac with a stale extension folder does
-  // not resurrect the extension globally on launch.
-
-  function addInstalledExtensionToSettings(name: string): void {
-    const trimmed = String(name || '').trim();
-    if (!trimmed) return;
-    const current = loadSettings();
-    const existing = current.installedExtensions || [];
-    const extensionUninstallTombstones = { ...(current.extensionUninstallTombstones || {}) };
-    const hadTombstone = Object.prototype.hasOwnProperty.call(extensionUninstallTombstones, trimmed);
-    if (hadTombstone) delete extensionUninstallTombstones[trimmed];
-    const installedExtensions = existing.includes(trimmed) ? existing : [...existing, trimmed];
-    if (existing.includes(trimmed) && !hadTombstone) return;
-    const updated = saveSettings({ installedExtensions, extensionUninstallTombstones });
-    broadcastSettingsToAllWindows(updated);
-  }
-
-  function removeInstalledExtensionFromSettings(name: string): void {
-    const trimmed = String(name || '').trim();
-    if (!trimmed) return;
-    const current = loadSettings();
-    const existing = current.installedExtensions || [];
-    const extensionUninstallTombstones = {
-      ...(current.extensionUninstallTombstones || {}),
-      [trimmed]: Date.now(),
-    };
-    const updated = saveSettings({
-      installedExtensions: existing.filter((entry) => entry !== trimmed),
-      extensionUninstallTombstones,
-    });
-    broadcastSettingsToAllWindows(updated);
-  }
-
-  /**
-   * On app launch only: reconcile the synced installedExtensions list with
-   * what's actually on disk.
-   *  - Filesystem-only extensions (the typical first-run state) are added
-   *    to settings.installedExtensions so the user's other Macs pick them
-   *    up.
-   *  - Filesystem-only extensions with synced uninstall tombstones are stale
-   *    local folders from another Mac and are removed locally, not re-added.
-   *  - Settings-only entries (delivered by cloud sync from another Mac)
-   *    are queued for background install. Surfaced via the memory status
-   *    bar; failures are logged but don't block.
-   */
-  let autoInstallInFlight = false;
-  async function autoInstallMissingExtensions(): Promise<void> {
-    if (autoInstallInFlight) return;
-    autoInstallInFlight = true;
-    try {
-      await runAutoInstallMissingExtensions();
-    } finally {
-      autoInstallInFlight = false;
-    }
-  }
-  async function runAutoInstallMissingExtensions(): Promise<void> {
-    let current: AppSettings;
-    try {
-      current = loadSettings();
-    } catch (e) {
-      console.warn('autoInstallMissingExtensions: loadSettings failed:', e);
-      return;
-    }
-    const onDisk = new Set<string>();
-    try {
-      for (const name of getInstalledExtensionNames()) onDisk.add(name);
-    } catch (e) {
-      console.warn('autoInstallMissingExtensions: filesystem scan failed:', e);
-      return;
-    }
-    const inSettings = new Set<string>(current.installedExtensions || []);
-    const uninstallTombstones = current.extensionUninstallTombstones || {};
-
-    // 1) Reconcile anything on disk that isn't yet in settings. Legacy
-    // filesystem-only installs are imported; tombstoned folders are stale.
-    const extra: string[] = [];
-    const stale: string[] = [];
-    for (const name of onDisk) {
-      if (inSettings.has(name)) continue;
-      if (Object.prototype.hasOwnProperty.call(uninstallTombstones, name)) {
-        stale.push(name);
-      } else {
-        extra.push(name);
-      }
-    }
-    if (stale.length > 0) {
-      console.log(`[auto-install] removing ${stale.length} tombstoned extension folder(s): ${stale.join(', ')}`);
-      let removedAny = false;
-      for (const name of stale) {
-        try {
-          const ok = await uninstallExtension(name);
-          if (ok) {
-            onDisk.delete(name);
-            removedAny = true;
-            broadcastExtensionUninstalled(name);
-          } else {
-            console.warn(`[auto-install] failed to remove tombstoned extension folder: ${name}`);
-          }
-        } catch (e) {
-          console.warn(`[auto-install] error removing tombstoned extension folder ${name}:`, e);
-        }
-      }
-      if (removedAny) {
-        invalidateAndRefreshCommands();
-        broadcastExtensionsUpdated();
-      }
-    }
-    if (extra.length > 0) {
-      const merged = [...(current.installedExtensions || []), ...extra];
-      const updated = saveSettings({ installedExtensions: merged });
-      broadcastSettingsToAllWindows(updated);
-    }
-
-    // 2) Install anything in settings that isn't on disk yet.
-    const missing: string[] = [];
-    for (const name of inSettings) {
-      if (!onDisk.has(name)) missing.push(name);
-    }
-    if (missing.length === 0) return;
-
-    console.log(`[auto-install] ${missing.length} extension(s) to install: ${missing.join(', ')}`);
-    let succeeded = 0;
-    for (const name of missing) {
-      try {
-        void showMemoryStatusBar('processing', `Installing ${name}…`);
-        const ok = await installExtension(name);
-        if (ok) {
-          succeeded += 1;
-          invalidateAndRefreshCommands();
-          broadcastExtensionsUpdated();
-        } else {
-          console.warn(`[auto-install] failed: ${name}`);
-          void showMemoryStatusBar('error', `Could not install ${name}`);
-        }
-      } catch (e) {
-        console.warn(`[auto-install] error installing ${name}:`, e);
-        void showMemoryStatusBar('error', `Could not install ${name}`);
-      }
-    }
-    if (succeeded > 0) {
-      void showMemoryStatusBar(
-        'success',
-        succeeded === missing.length
-          ? `Installed ${succeeded} extension${succeeded === 1 ? '' : 's'}`
-          : `Installed ${succeeded} of ${missing.length} extensions`
-      );
-    }
-  }
-
-  // ─── IPC: Extension Preferences (synced) ────────────────────────
-  // The renderer's persistExtensionPreferences/persistCommandArguments
-  // helpers continue to write to localStorage (synchronous read cache);
-  // these handlers mirror the values into the synced settings file so
-  // they propagate across Macs.
-
-  ipcMain.handle(
-    'save-extension-preferences',
-    async (
-      _event: any,
-      args: { extName: string; cmdName?: string; extPrefs?: Record<string, unknown>; cmdPrefs?: Record<string, unknown> }
-    ) => {
-      const extName = String(args?.extName || '').trim();
-      if (!extName) return loadSettings();
-      const cmdName = String(args?.cmdName || '').trim();
-      const current = loadSettings();
-      const extensionPreferences = { ...(current.extensionPreferences || {}) };
-      const extensionCommandPreferences = { ...(current.extensionCommandPreferences || {}) };
-      if (args?.extPrefs && typeof args.extPrefs === 'object') {
-        extensionPreferences[extName] = args.extPrefs;
-      }
-      if (cmdName && args?.cmdPrefs && typeof args.cmdPrefs === 'object') {
-        const key = `${extName}/${cmdName}`;
-        extensionCommandPreferences[key] = args.cmdPrefs;
-      }
-      const result = saveSettings({ extensionPreferences, extensionCommandPreferences });
-      broadcastSettingsToAllWindows(result);
-      return result;
-    }
-  );
-
-  ipcMain.handle(
-    'save-extension-command-arguments',
-    async (
-      _event: any,
-      args: { extName: string; cmdName: string; values: Record<string, unknown> }
-    ) => {
-      const extName = String(args?.extName || '').trim();
-      const cmdName = String(args?.cmdName || '').trim();
-      if (!extName || !cmdName) return loadSettings();
-      const current = loadSettings();
-      const extensionCommandArguments = { ...(current.extensionCommandArguments || {}) };
-      const key = `${extName}/${cmdName}`;
-      extensionCommandArguments[key] = (args?.values && typeof args.values === 'object') ? args.values : {};
-      const result = saveSettings({ extensionCommandArguments });
-      broadcastSettingsToAllWindows(result);
-      return result;
-    }
-  );
 
   ipcMain.handle('resize-launcher-window', (_event: any, expanded: boolean) => {
     if (!mainWindow) return;
@@ -10114,7 +9276,7 @@ app.whenReady().then(async () => {
   });
 
   function broadcastSettingsToAllWindows(result: AppSettings): void {
-    const windowsToNotify = [mainWindow, settingsWindow, extensionStoreWindow, promptWindow]
+    const windowsToNotify = [mainWindow, settingsWindow, promptWindow]
       .filter(Boolean) as Array<InstanceType<typeof BrowserWindow>>;
     for (const win of windowsToNotify) {
       if (win.isDestroyed()) continue;
@@ -10129,9 +9291,8 @@ app.whenReady().then(async () => {
   setSettingsBroadcaster(broadcastSettingsToAllWindows);
 
   // Re-run startup side effects when settings.json arrives from another
-  // Mac via cloud sync. Without this, synced hotkeys/extensions reach
-  // settings and the UI but the OS-level registrations never happen, so
-  // hotkeys do nothing and referenced extensions stay un-downloaded
+  // Mac via cloud sync. Without this, synced hotkeys reach settings and the
+  // UI but the OS-level registrations never happen, so hotkeys do nothing
   // until the next app launch.
   setExternalSettingsChangeHandler((reloaded) => {
     try {
@@ -10147,15 +9308,9 @@ app.whenReady().then(async () => {
     } catch (e) {
       console.warn('[settings-sync] command hotkeys re-register failed:', e);
     }
-    void autoInstallMissingExtensions();
   });
 
   startSettingsWatcher();
-
-  // Reconcile filesystem extensions vs the synced installedExtensions list,
-  // and install anything missing in the background. Also re-runs whenever
-  // an external sync writes settings.json (see setExternalSettingsChangeHandler).
-  void autoInstallMissingExtensions();
 
   ipcMain.handle(
     'save-settings',
@@ -10192,24 +9347,10 @@ app.whenReady().then(async () => {
               fallbackVibrancy: 'hud',
             });
           }
-          if (extensionStoreWindow && !extensionStoreWindow.isDestroyed()) {
-            applyLiquidGlassToWindow(extensionStoreWindow, {
-              cornerRadius: 14,
-              fallbackVibrancy: 'hud',
-            });
-          }
         }
       }
       if (patch.commandAliases !== undefined) {
         invalidateAndRefreshCommands();
-      }
-      if (patch.customExtensionFolders !== undefined) {
-        invalidateAndRefreshCommands();
-        try {
-          await rebuildExtensions();
-        } catch (error) {
-          console.error('Failed to rebuild extensions after updating custom folders:', error);
-        }
       }
       if (patch.scriptCommandFolders !== undefined) {
         invalidateScriptCommandsCache();
@@ -10268,14 +9409,11 @@ app.whenReady().then(async () => {
       if (!result.canceled) {
         invalidateScriptCommandsCache();
         invalidateAndRefreshCommands();
-        for (const extensionName of result.importedExtensionPreferenceExtensions || []) {
-          broadcastExtensionPreferencesUpdated(extensionName);
-        }
         if (result.aiChats.found > 0) {
           broadcastAiChatsUpdated();
         }
         const latestSettings = loadSettings();
-        const windowsToNotify = [mainWindow, settingsWindow, extensionStoreWindow, promptWindow]
+        const windowsToNotify = [mainWindow, settingsWindow, promptWindow]
           .filter(Boolean) as Array<InstanceType<typeof BrowserWindow>>;
         for (const win of windowsToNotify) {
           if (win.isDestroyed()) continue;
@@ -10315,14 +9453,11 @@ app.whenReady().then(async () => {
     if (!result.canceled) {
       invalidateScriptCommandsCache();
       invalidateAndRefreshCommands();
-      for (const extensionName of result.importedExtensionPreferenceExtensions || []) {
-        broadcastExtensionPreferencesUpdated(extensionName);
-      }
       if (result.aiChats.found > 0) {
         broadcastAiChatsUpdated();
       }
       const latestSettings = loadSettings();
-      const windowsToNotify = [mainWindow, settingsWindow, extensionStoreWindow, promptWindow]
+      const windowsToNotify = [mainWindow, settingsWindow, promptWindow]
         .filter(Boolean) as Array<InstanceType<typeof BrowserWindow>>;
       for (const win of windowsToNotify) {
         if (win.isDestroyed()) continue;
@@ -10332,10 +9467,6 @@ app.whenReady().then(async () => {
       }
     }
     return result;
-  });
-
-  ipcMain.handle('get-extension-preferences-snapshot', () => {
-    return getExtensionPreferencesSnapshot();
   });
 
   ipcMain.handle('get-ai-chat-snapshot', () => {
@@ -10361,40 +9492,6 @@ app.whenReady().then(async () => {
   ipcMain.handle('merge-ai-chat-snapshot', (_event: any, snapshot: any) => {
     const result = mergeAiChatSnapshot(snapshot);
     broadcastAiChatsUpdated();
-    return result;
-  });
-
-  ipcMain.handle('get-extension-preferences', (_event: any, extName: string, cmdName?: string) => {
-    return getExtensionPreferences(extName, cmdName);
-  });
-
-  ipcMain.handle(
-    'set-extension-preference',
-    (_event: any, extName: string, preferenceName: string, value: any, cmdName?: string) => {
-      const result = setExtensionPreferenceValue(extName, preferenceName, value, cmdName);
-      broadcastExtensionPreferencesUpdated(extName);
-      return result;
-    }
-  );
-
-  ipcMain.handle(
-    'set-extension-preferences',
-    (_event: any, extName: string, values: Record<string, any>, cmdName?: string) => {
-      const result = setExtensionPreferences(extName, values, cmdName);
-      broadcastExtensionPreferencesUpdated(extName);
-      return result;
-    }
-  );
-
-  ipcMain.handle('merge-extension-preferences-snapshot', (_event: any, snapshot: any) => {
-    const result = mergeExtensionPreferencesSnapshot(snapshot);
-    for (const extensionName of Object.keys(snapshot?.extensions || {})) {
-      broadcastExtensionPreferencesUpdated(extensionName);
-    }
-    for (const commandKey of Object.keys(snapshot?.commands || {})) {
-      const extensionName = String(commandKey || '').split('/')[0] || '';
-      if (extensionName) broadcastExtensionPreferencesUpdated(extensionName);
-    }
     return result;
   });
 
@@ -10571,23 +9668,6 @@ app.whenReady().then(async () => {
     }
   );
 
-  ipcMain.handle('open-settings', () => {
-    openSettingsWindow();
-  });
-
-  ipcMain.handle('open-settings-tab', (_event: any, payloadOrTab: any, maybeTarget?: any) => {
-    const payload = resolveSettingsNavigationPayload(payloadOrTab, maybeTarget);
-    if (!payload) {
-      openSettingsWindow({ tab: 'general' });
-      return;
-    }
-    openSettingsWindow(payload);
-  });
-
-  ipcMain.handle('open-extension-store-window', () => {
-    openExtensionStoreWindow();
-  });
-
   ipcMain.handle('open-custom-scripts-folder', async () => {
     try {
       const ensured = ensureSampleScriptCommand();
@@ -10609,33 +9689,7 @@ app.whenReady().then(async () => {
     }
   });
 
-  // ─── IPC: OAuth Token Store ──────────────────────────────────────
-
-  ipcMain.handle('oauth-get-token', (_event: any, provider: string) => {
-    return getOAuthToken(provider);
-  });
-
-  ipcMain.handle('oauth-set-token', (_event: any, provider: string, token: { accessToken: string; tokenType?: string; scope?: string; expiresIn?: number; obtainedAt: string }) => {
-    setOAuthToken(provider, token);
-  });
-
-  ipcMain.handle('oauth-remove-token', (_event: any, provider: string) => {
-    removeOAuthToken(provider);
-  });
-
-  ipcMain.handle('oauth-logout', (_event: any, provider: string) => {
-    removeOAuthToken(provider);
-    // Notify the main launcher window to clear the in-memory token and reset the extension view
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('oauth-logout', provider);
-    }
-  });
-
-  ipcMain.handle('oauth-set-flow-active', (_event: any, active: boolean) => {
-    setOAuthBlurHideSuppression(Boolean(active));
-  });
-
-  // ─── IPC: Open URL (for extensions) ─────────────────────────────
+  // ─── IPC: Open URL / Apps ───────────────────────────────────────
 
   ipcMain.handle('quit-app', async (_event: any, appPath: string, force?: boolean) => {
     if (!appPath) return false;
@@ -10670,49 +9724,7 @@ app.whenReady().then(async () => {
     return await openTargetWithApplication(rawTarget, appName);
   });
 
-  // ─── IPC: Extension Runner ───────────────────────────────────────
-
-  ipcMain.handle(
-    'run-extension',
-    async (_event: any, extName: string, cmdName: string) => {
-      try {
-        // Read the pre-built bundle (built at install time), or build on-demand
-        const result = await getExtensionBundle(extName, cmdName);
-        if (!result) {
-          return { error: `No pre-built bundle for ${extName}/${cmdName}. Try reinstalling the extension.` };
-        }
-        return {
-          code: result.code,
-          title: result.title,
-          mode: result.mode,
-          extName,
-          cmdName,
-          // Additional metadata for @raycast/api
-          extensionName: result.extensionName,
-          extensionDisplayName: result.extensionDisplayName,
-          extensionIconDataUrl: result.extensionIconDataUrl,
-          commandName: result.commandName,
-          assetsPath: result.assetsPath,
-          supportPath: result.supportPath,
-          extensionPath: result.extensionPath,
-          owner: result.owner,
-          preferences: result.preferences,
-          preferenceDefinitions: result.preferenceDefinitions,
-          commandArgumentDefinitions: result.commandArgumentDefinitions,
-        };
-      } catch (e: any) {
-        const errorMsg = e?.message || 'Unknown error';
-        const stack = e?.stack || '';
-        console.error(`run-extension error for ${extName}/${cmdName}:`, e);
-        const settings = loadSettings();
-        return {
-          error: settings.debugMode
-            ? `[${extName}/${cmdName}] ${errorMsg}\n\n${stack}`
-            : `Extension load failed: ${errorMsg}`,
-        };
-      }
-    }
-  );
+  // ─── IPC: Script Commands ────────────────────────────────────────
 
   // Run Raycast-style script command.
   ipcMain.handle(
@@ -10793,217 +9805,7 @@ app.whenReady().then(async () => {
     }
   );
 
-  // Get parsed extension manifest settings schema (preferences + commands)
-  ipcMain.handle('get-installed-extensions-settings-schema', () => {
-    return getInstalledExtensionsSettingsSchema();
-  });
-
-  // Launch command (for @raycast/api launchCommand)
-  ipcMain.handle(
-    'launch-command',
-    async (_event: any, options: any) => {
-      try {
-        const {
-          name,
-          type,
-          extensionName,
-          arguments: args,
-          context,
-          fallbackText,
-          sourceExtensionName,
-          sourcePreferences,
-        } = options;
-
-        // Determine which extension to launch
-        // For intra-extension launches, we'd need to track the current extension context
-        // For now, we require extensionName to be specified
-        if (!extensionName) {
-          throw new Error('extensionName is required for launchCommand. Intra-extension launches are not yet fully supported.');
-        }
-
-        const bundle = await buildLaunchBundle({
-          extensionName,
-          commandName: name,
-          args: args || {},
-          context,
-          fallbackText: fallbackText ?? null,
-          sourceExtensionName,
-          sourcePreferences,
-          type,
-        });
-
-        return {
-          success: true,
-          bundle
-        };
-      } catch (e: any) {
-        console.error('launch-command error:', e);
-        throw new Error(e?.message || 'Failed to launch command');
-      }
-    }
-  );
-
-  // Update command metadata (for @raycast/api updateCommandMetadata)
-  ipcMain.handle(
-    'update-command-metadata',
-    async (_event: any, commandId: string, metadata: { subtitle?: string | null }) => {
-      try {
-        // Store command metadata in settings
-        const settings = loadSettings();
-        if (!settings.commandMetadata) {
-          settings.commandMetadata = {};
-        }
-
-        if (metadata.subtitle === null) {
-          // Remove custom subtitle
-          delete settings.commandMetadata[commandId];
-        } else {
-          // Update subtitle
-          settings.commandMetadata[commandId] = { subtitle: metadata.subtitle };
-        }
-
-        saveSettings({ commandMetadata: settings.commandMetadata });
-
-        // Notify all windows to refresh command list
-        invalidateAndRefreshCommands();
-        return { success: true };
-      } catch (e: any) {
-        console.error('update-command-metadata error:', e);
-        throw new Error(e?.message || 'Failed to update command metadata');
-      }
-    }
-  );
-
-  // ─── IPC: Extension APIs (for @raycast/api compatibility) ────────
-
-  // HTTP request proxy (so extensions can make Node.js HTTP requests without CORS)
-  ipcMain.handle(
-    'http-request',
-    async (
-      _event: any,
-      options: {
-        url: string;
-        method?: string;
-        headers?: Record<string, string>;
-        body?: string;
-      }
-    ) => {
-      const http = require('http');
-      const https = require('https');
-      const { URL } = require('url');
-
-      // Rewrite Google Translate API to googleapis.com (no TKK token needed)
-      let requestUrl = options.url;
-      try {
-        const u = new URL(requestUrl);
-        if (u.hostname === 'translate.google.com' && u.pathname.startsWith('/translate_a/')) {
-          u.hostname = 'translate.googleapis.com';
-          u.searchParams.delete('tk');
-          requestUrl = u.toString();
-        }
-      } catch {}
-
-      const doRequest = (url: string, method: string, headers: Record<string, string>, body: string | undefined, redirectsLeft: number): Promise<any> => {
-        return new Promise((resolve) => {
-          try {
-            const parsedUrl = new URL(url);
-            const transport = parsedUrl.protocol === 'https:' ? https : http;
-
-            const reqOptions: any = {
-              hostname: parsedUrl.hostname,
-              port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
-              path: parsedUrl.pathname + parsedUrl.search,
-              method: method,
-              headers: {
-                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                ...headers,
-              },
-            };
-
-            const req = transport.request(reqOptions, (res: any) => {
-              // Follow redirects (301, 302, 303, 307, 308)
-              if (redirectsLeft > 0 && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-                res.resume(); // drain the response
-                const redirectUrl = new URL(res.headers.location, url).toString();
-                const redirectMethod = (res.statusCode === 303) ? 'GET' : method;
-                const redirectBody = (res.statusCode === 303) ? undefined : body;
-                resolve(doRequest(redirectUrl, redirectMethod, headers, redirectBody, redirectsLeft - 1));
-                return;
-              }
-
-              const chunks: Buffer[] = [];
-              res.on('data', (chunk: Buffer) => chunks.push(chunk));
-              res.on('end', () => {
-                const bodyBuffer = Buffer.concat(chunks);
-                const contentEncoding = String(res.headers['content-encoding'] || '').toLowerCase();
-                let decodedBuffer = bodyBuffer;
-                try {
-                  const zlib = require('zlib');
-                  if (contentEncoding.includes('br')) {
-                    decodedBuffer = zlib.brotliDecompressSync(bodyBuffer);
-                  } else if (contentEncoding.includes('gzip')) {
-                    decodedBuffer = zlib.gunzipSync(bodyBuffer);
-                  } else if (contentEncoding.includes('deflate')) {
-                    decodedBuffer = zlib.inflateSync(bodyBuffer);
-                  }
-                } catch {
-                  // If decompression fails, keep raw buffer to avoid hard-failing requests.
-                  decodedBuffer = bodyBuffer;
-                }
-                const responseHeaders: Record<string, string> = {};
-                for (const [key, val] of Object.entries(res.headers)) {
-                  responseHeaders[key] = Array.isArray(val) ? val.join(', ') : String(val);
-                }
-                resolve({
-                  status: res.statusCode,
-                  statusText: res.statusMessage || '',
-                  headers: responseHeaders,
-                  bodyText: decodedBuffer.toString('utf-8'),
-                  url: url,
-                });
-              });
-            });
-
-            req.on('error', (err: Error) => {
-              resolve({
-                status: 0,
-                statusText: err.message,
-                headers: {},
-                bodyText: '',
-                url: url,
-              });
-            });
-
-            req.setTimeout(30000, () => {
-              req.destroy();
-              resolve({
-                status: 0,
-                statusText: 'Request timed out',
-                headers: {},
-                bodyText: '',
-                url: url,
-              });
-            });
-
-            if (body) {
-              req.write(body);
-            }
-            req.end();
-          } catch (e: any) {
-            resolve({
-              status: 0,
-              statusText: e?.message || 'Request failed',
-              headers: {},
-              bodyText: '',
-              url: url,
-            });
-          }
-        });
-      };
-
-      return doRequest(requestUrl, (options.method || 'GET').toUpperCase(), options.headers || {}, options.body, 5);
-    }
-  );
+  // ─── IPC: Shell / Apps / AppleScript ────────────────────────────
 
   // Shell command execution
   ipcMain.handle(
@@ -11035,7 +9837,7 @@ app.whenReady().then(async () => {
 
           const execFileSync = require('child_process').execFileSync;
           const normalizedCommand = resolveExecutablePath(command);
-          // Augment PATH so extensions can find brew, npm, nvm, etc. even when
+          // Augment PATH so commands can find brew, npm, nvm, etc. even when
           // the app is launched from the Dock (where macOS strips the login PATH).
           const extraPaths = [
             '/opt/homebrew/bin', '/opt/homebrew/sbin',
@@ -11100,288 +9902,7 @@ app.whenReady().then(async () => {
     }
   );
 
-  // Streaming spawn — runs a process and pushes stdout/stderr chunks to the renderer in real-time.
-  // This is the generic fix for any extension that uses child_process.spawn with progressive output
-  // (e.g. speedtest CLI outputting JSON lines, ffmpeg progress, etc.)
-  {
-    const spawnedProcesses = new Map<number, any>();
-
-    ipcMain.handle(
-      'spawn-process',
-      (event: any, file: string, args: string[], options?: { shell?: boolean | string; env?: Record<string, string>; cwd?: string }) => {
-        const { spawn } = require('child_process');
-        const fs = require('fs');
-
-        const resolveExecutablePath = (input: string): string => {
-          if (!input || typeof input !== 'string') return input;
-          if (!input.startsWith('/')) return input;
-          if (fs.existsSync(input)) return input;
-          return input;
-        };
-
-        const extraPaths = [
-          '/opt/homebrew/bin', '/opt/homebrew/sbin',
-          '/usr/local/bin', '/usr/local/sbin',
-          '/usr/bin', '/usr/sbin', '/bin', '/sbin',
-        ];
-        const currentPath = (options?.env?.PATH ?? process.env.PATH ?? '');
-        const augmentedPath = [
-          ...extraPaths,
-          ...currentPath.split(':').filter(Boolean),
-        ].filter((v, i, a) => a.indexOf(v) === i).join(':');
-
-        const resolvedFile = resolveExecutablePath(file);
-        const spawnOpts: any = {
-          shell: options?.shell ?? false,
-          env: { ...process.env, ...options?.env, PATH: augmentedPath },
-          cwd: options?.cwd || process.cwd(),
-          detached: process.platform !== 'win32',
-        };
-
-        const proc = options?.shell
-          ? spawn([resolvedFile, ...(args || [])].join(' '), [], { ...spawnOpts, shell: true })
-          : spawn(resolvedFile, args || [], spawnOpts);
-
-        const pid: number = proc.pid ?? -1;
-        if (pid !== -1) spawnedProcesses.set(pid, proc);
-
-        const sender = event.sender;
-        const safeSend = (channel: string, ...sendArgs: any[]) => {
-          try { if (!sender.isDestroyed()) sender.send(channel, ...sendArgs); } catch {}
-        };
-        let finalized = false;
-        let sequence = 0;
-        const nextSeq = () => sequence++;
-        const safeSendSpawnEvent = (payload: Record<string, any>) => {
-          safeSend('spawn-event', payload);
-        };
-        const finalize = () => {
-          if (finalized) return false;
-          finalized = true;
-          return true;
-        };
-
-        proc.stdout?.on('data', (data: Buffer) => {
-          const bytes = new Uint8Array(data);
-          const seq = nextSeq();
-          safeSendSpawnEvent({ pid, seq, type: 'stdout', data: bytes });
-          // Legacy channels kept for compatibility with older renderer code.
-          safeSend('spawn-stdout', pid, bytes);
-        });
-        proc.stderr?.on('data', (data: Buffer) => {
-          const bytes = new Uint8Array(data);
-          const seq = nextSeq();
-          safeSendSpawnEvent({ pid, seq, type: 'stderr', data: bytes });
-          // Legacy channels kept for compatibility with older renderer code.
-          safeSend('spawn-stderr', pid, bytes);
-        });
-        proc.on('close', (code: number | null) => {
-          if (!finalize()) return;
-          spawnedProcesses.delete(pid);
-          const exitCode = code ?? 0;
-          const seq = nextSeq();
-          safeSendSpawnEvent({ pid, seq, type: 'exit', code: exitCode });
-          // Legacy channels kept for compatibility with older renderer code.
-          safeSend('spawn-exit', pid, exitCode);
-        });
-        proc.on('error', (err: Error) => {
-          if (!finalize()) return;
-          spawnedProcesses.delete(pid);
-          const message = err.message;
-          const seq = nextSeq();
-          safeSendSpawnEvent({ pid, seq, type: 'error', message });
-          // Legacy channels kept for compatibility with older renderer code.
-          safeSend('spawn-error', pid, message);
-        });
-
-        return { pid };
-      }
-    );
-
-    ipcMain.on('spawn-stdin', (_event: any, pid: number, data: Uint8Array | string, end?: boolean) => {
-      const proc = spawnedProcesses.get(pid);
-      if (!proc?.stdin) return;
-      try {
-        if (data != null && (typeof data === 'string' ? data.length > 0 : data.byteLength > 0)) {
-          proc.stdin.write(typeof data === 'string' ? data : Buffer.from(data));
-        }
-        if (end) proc.stdin.end();
-      } catch {}
-    });
-
-    ipcMain.handle('spawn-kill', (_event: any, pid: number, signal?: string | number) => {
-      const proc = spawnedProcesses.get(pid);
-      if (proc) {
-        const killSignal = signal ?? 'SIGTERM';
-        try {
-          if (process.platform !== 'win32' && typeof proc.pid === 'number' && proc.pid > 0) {
-            process.kill(-proc.pid, killSignal as NodeJS.Signals | number);
-          } else {
-            proc.kill(killSignal);
-          }
-        } catch {
-          try { proc.kill(killSignal); } catch {}
-        }
-        spawnedProcesses.delete(pid);
-      }
-    });
-  }
-
-  // Synchronous shell command execution (for extensions using execFileSync/execSync)
-  ipcMain.on(
-    'exec-command-sync',
-    (
-      event: any,
-      command: string,
-      args: string[],
-      options?: { shell?: boolean | string; input?: string; env?: Record<string, string>; cwd?: string }
-    ) => {
-      try {
-        const { spawnSync, execFileSync } = require('child_process');
-        const fs = require('fs');
-        const resolveExecutablePath = (input: string): string => {
-          if (!input || typeof input !== 'string') return input;
-          if (!input.includes('/') && !input.includes('\\')) return input;
-          if (!input.startsWith('/')) return input;
-          if (fs.existsSync(input)) return input;
-          try {
-            const base = input.split('/').filter(Boolean).pop() || '';
-            if (!base) return input;
-            const lookup = execFileSync('/bin/zsh', ['-lc', `command -v -- ${JSON.stringify(base)} 2>/dev/null || true`], { encoding: 'utf-8' }).trim();
-            if (lookup && fs.existsSync(lookup)) return lookup;
-          } catch {}
-          return input;
-        };
-        const normalizedCommand = resolveExecutablePath(command);
-        const extraPaths = [
-          '/opt/homebrew/bin', '/opt/homebrew/sbin',
-          '/usr/local/bin', '/usr/local/sbin',
-          '/usr/bin', '/usr/sbin', '/bin', '/sbin',
-        ];
-        const currentPath = (options?.env?.PATH ?? process.env.PATH ?? '');
-        const augmentedPath = [
-          ...extraPaths,
-          ...currentPath.split(':').filter(Boolean),
-        ].filter((v, i, a) => a.indexOf(v) === i).join(':');
-        const spawnOptions: any = {
-          shell: options?.shell ?? false,
-          env: { ...process.env, ...options?.env, PATH: augmentedPath },
-          cwd: options?.cwd || process.cwd(),
-          input: options?.input,
-          encoding: 'utf-8',
-          timeout: 60000, // 60 s for sync operations (longer ops should use async exec)
-        };
-
-        let result: any;
-        if (options?.shell) {
-          const fullCommand = [normalizedCommand, ...(args || [])].join(' ');
-          result = spawnSync(fullCommand, [], { ...spawnOptions, shell: true });
-        } else {
-          result = spawnSync(normalizedCommand, args || [], spawnOptions);
-        }
-
-        event.returnValue = {
-          stdout: result?.stdout || '',
-          stderr: result?.stderr || '',
-          exitCode: typeof result?.status === 'number' ? result.status : 0,
-        };
-      } catch (e: any) {
-        event.returnValue = {
-          stdout: '',
-          stderr: e?.message || 'Failed to execute command',
-          exitCode: 1,
-        };
-      }
-    }
-  );
-
-  // Download a URL to a binary buffer via Node.js (bypasses CORS — renderer fetch cannot
-  // download from CDNs that don't send CORS headers, but Node.js has no such restriction).
-  // Returns a Uint8Array which IPC transmits via structured clone without encoding overhead.
-  ipcMain.handle('http-download-binary', async (_event: any, url: string) => {
-    const https = require('https');
-    const http = require('http');
-    const { execFile } = require('child_process');
-    const REQUEST_TIMEOUT_MS = 30_000;
-
-    const downloadUrl = async (targetUrl: string, redirectCount = 0): Promise<Uint8Array> => {
-      if (redirectCount > 10) throw new Error('Too many redirects');
-      const parsed = new URL(targetUrl);
-
-      return new Promise((resolve, reject) => {
-        const client = parsed.protocol === 'https:' ? https : http;
-        const req = client.get(
-          parsed.toString(),
-          {
-            headers: {
-              'User-Agent': 'Griff/1.0 (+https://github.com/raycast/extensions)',
-              Accept: '*/*',
-            },
-          },
-          (res: any) => {
-            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-              res.resume();
-              const redirectUrl = new URL(res.headers.location, parsed).toString();
-              downloadUrl(redirectUrl, redirectCount + 1).then(resolve, reject);
-              return;
-            }
-            if (res.statusCode !== 200) {
-              res.resume();
-              reject(new Error(`HTTP ${res.statusCode}`));
-              return;
-            }
-            const chunks: Buffer[] = [];
-            res.on('data', (chunk: Buffer) => chunks.push(chunk));
-            res.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
-            res.on('error', reject);
-          }
-        );
-
-        req.setTimeout(REQUEST_TIMEOUT_MS, () => {
-          req.destroy(new Error(`Request timed out after ${REQUEST_TIMEOUT_MS}ms`));
-        });
-        req.on('error', reject);
-      });
-    };
-
-    const downloadWithCurlFallback = async (): Promise<Uint8Array> => {
-      try {
-        return await downloadUrl(url);
-      } catch (primaryErr: any) {
-        const curlOutput = await new Promise<Uint8Array>((resolve, reject) => {
-          execFile(
-            '/usr/bin/curl',
-            [
-              '-fsSL',
-              '--connect-timeout',
-              '10',
-              '--max-time',
-              '60',
-              url,
-            ],
-            { encoding: null, maxBuffer: 100 * 1024 * 1024 },
-            (err: Error | null, stdout: Buffer, stderr: Buffer | string) => {
-              if (err) {
-                const stderrText = typeof stderr === 'string' ? stderr : String(stderr || '');
-                reject(
-                  new Error(
-                    `HTTP download failed (${primaryErr?.message || 'unknown'}) and curl fallback failed (${stderrText || err.message})`
-                  )
-                );
-                return;
-              }
-              resolve(new Uint8Array(stdout));
-            }
-          );
-        });
-        return curlOutput;
-      }
-    };
-
-    return downloadWithCurlFallback();
-  });
-
-  // Write raw binary data to a real file path (extensions use this for CLI tool downloads)
+  // Write raw binary data to a real file path (used by the camera capture flow)
   ipcMain.handle('fs-write-binary-file', async (_event: any, filePath: string, data: Uint8Array) => {
     const fs = require('fs');
     const nodePath = require('path');
@@ -11674,17 +10195,6 @@ return appURL's |path|() as text`,
     }
   );
 
-  // Move to trash
-  ipcMain.handle('move-to-trash', async (_event: any, paths: string[]) => {
-    for (const p of paths) {
-      try {
-        await shell.trashItem(p);
-      } catch (e) {
-        console.error(`Failed to trash ${p}:`, e);
-      }
-    }
-  });
-
   // App uninstall: scan for remnants
   ipcMain.handle('app-uninstall-scan', async (_event: any, appPath: string) => {
     try {
@@ -11833,35 +10343,9 @@ return appURL's |path|() as text`,
     saveSettings({ autoQuitDefaultTimeoutSeconds: clamped } as Partial<AppSettings>);
   });
 
-  // File system operations for extensions
+  // File system operations
   const fs = require('fs');
   const fsPromises = require('fs/promises');
-
-  ipcMain.handle('read-file', async (_event: any, filePath: string) => {
-    try {
-      return await fsPromises.readFile(filePath, 'utf-8');
-    } catch (e) {
-      return '';
-    }
-  });
-
-  // Synchronous file read for extensions that use readFileSync (e.g. emoji picker)
-  ipcMain.on('read-file-sync', (event: any, filePath: string) => {
-    try {
-      event.returnValue = { data: fs.readFileSync(filePath, 'utf-8'), error: null };
-    } catch (e: any) {
-      event.returnValue = { data: null, error: e.message };
-    }
-  });
-
-  // Synchronous file-exists check
-  ipcMain.on('file-exists-sync', (event: any, filePath: string) => {
-    try {
-      event.returnValue = fs.existsSync(filePath);
-    } catch {
-      event.returnValue = false;
-    }
-  });
 
   // Synchronous stat check
   ipcMain.on('stat-sync', (event: any, filePath: string) => {
@@ -11914,23 +10398,6 @@ return appURL's |path|() as text`,
     }
   });
 
-  ipcMain.handle('file-exists', async (_event: any, filePath: string) => {
-    try {
-      await fsPromises.access(filePath);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-
-  ipcMain.handle('read-dir', async (_event: any, dirPath: string) => {
-    try {
-      return await fsPromises.readdir(dirPath);
-    } catch {
-      return [];
-    }
-  });
-
   ipcMain.handle('get-file-icon-data-url', async (_event: any, filePath: string, size = 20) => {
     try {
       const icon = await app.getFileIcon(filePath, { size: size <= 16 ? 'small' : size >= 64 ? 'large' : 'normal' });
@@ -11970,148 +10437,6 @@ return appURL's |path|() as text`,
     }
   });
 
-  // SQLite query execution (for extensions like cursor-recent-projects)
-  ipcMain.handle('run-sqlite-query', async (_event: any, dbPath: string, query: string) => {
-    const { execFile } = require('child_process');
-    const { promisify } = require('util');
-    const execFileAsync = promisify(execFile);
-    const fs = require('fs');
-
-    console.log('[SQLite] Query request:', { dbPath, query: query.substring(0, 100), dbExists: fs.existsSync(dbPath) });
-
-    try {
-      const { stdout, stderr } = await execFileAsync('sqlite3', ['-json', dbPath, query], { maxBuffer: 10 * 1024 * 1024 });
-
-      if (stderr) {
-        console.warn('[SQLite] Query stderr:', stderr);
-      }
-
-      console.log('[SQLite] Query stdout length:', stdout.length, 'first 200 chars:', stdout.substring(0, 200));
-
-      try {
-        const parsed = JSON.parse(stdout);
-        console.log('[SQLite] Successfully parsed JSON, result type:', Array.isArray(parsed) ? `array[${parsed.length}]` : typeof parsed);
-        return { data: parsed, error: null };
-      } catch (parseError: any) {
-        // If not JSON, return raw output
-        console.warn('[SQLite] Failed to parse JSON:', parseError.message, 'returning raw output');
-        return { data: stdout, error: null };
-      }
-    } catch (e: any) {
-      console.error('[SQLite] Query failed:', e.message, 'stderr:', e.stderr);
-      return { data: null, error: e.message || 'SQLite query failed' };
-    }
-  });
-
-  // ─── IPC: Store (Community Extensions) ──────────────────────────
-
-  ipcMain.handle(
-    'get-catalog',
-    async (_event: any, forceRefresh?: boolean) => {
-      return await getCatalog(forceRefresh ?? false);
-    }
-  );
-
-  ipcMain.handle(
-    'get-extension-screenshots',
-    async (_event: any, extensionName: string) => {
-      return await getExtensionScreenshotUrls(extensionName);
-    }
-  );
-
-  ipcMain.handle('get-installed-extension-names', () => {
-    return getInstalledExtensionNames();
-  });
-
-  ipcMain.handle(
-    'install-extension',
-    async (_event: any, name: string) => {
-      const success = await installExtension(name);
-      if (!success) {
-        throw new Error(`Failed to install extension "${name}". Check Griff main-process logs for details.`);
-      }
-      // The catalog publication listener notifies the launcher after refresh.
-      invalidateCache();
-      try { await refreshCommandsNow(); } catch (e) { console.warn('refreshCommandsNow after install failed:', e); }
-      broadcastExtensionsUpdated();
-      // Record the install in synced settings so the user's other Macs
-      // auto-install on their next launch.
-      addInstalledExtensionToSettings(name);
-      return true;
-    }
-  );
-
-  ipcMain.handle(
-    'uninstall-extension',
-    async (_event: any, name: string) => {
-      const success = await uninstallExtension(name);
-      if (success) {
-        // Wait for a valid publication, even if an older scan is in flight.
-        invalidateCache();
-        try { await refreshCommandsNow(); } catch (e) { console.warn('refreshCommandsNow after uninstall failed:', e); }
-        // Tell the launcher renderer to tear down any live runners (menu-bar
-        // tray, background no-view loop, interval re-runner) for this
-        // extension before its bundle keeps trying to re-mount itself.
-        broadcastExtensionUninstalled(name);
-        broadcastExtensionsUpdated();
-        // Record the uninstall in synced settings so other Macs don't
-        // re-install it on their next launch.
-        removeInstalledExtensionFromSettings(name);
-      }
-      return success;
-    }
-  );
-
-  ipcMain.handle(
-    'search-extensions',
-    async (_event: any, query: string, options?: { category?: string; limit?: number; offset?: number }) => {
-      try {
-        return await searchExtensions(query, options);
-      } catch (err: any) {
-        console.warn('search-extensions API failed, falling back to local catalog filter:', err?.message);
-        // Fallback: filter the cached catalog locally
-        const catalog = await getCatalog();
-        const q = (query || '').toLowerCase();
-        const filtered = catalog.filter(
-          (e) =>
-            e.name.toLowerCase().includes(q) ||
-            e.title.toLowerCase().includes(q) ||
-            e.description.toLowerCase().includes(q) ||
-            e.author.toLowerCase().includes(q)
-        );
-        const limit = options?.limit ?? 50;
-        const offset = options?.offset ?? 0;
-        return { results: filtered.slice(offset, offset + limit), total: filtered.length };
-      }
-    }
-  );
-
-  ipcMain.handle(
-    'get-popular-extensions',
-    async (_event: any, limit?: number) => {
-      try {
-        return await getPopularExtensions(limit);
-      } catch (err: any) {
-        console.warn('get-popular-extensions API failed, returning empty:', err?.message);
-        return [];
-      }
-    }
-  );
-
-  ipcMain.handle(
-    'get-extension-details',
-    async (_event: any, name: string) => {
-      try {
-        return await getExtensionDetails(name);
-      } catch (err: any) {
-        console.warn('get-extension-details API failed, falling back to catalog:', err?.message);
-        // Fallback: find in cached catalog
-        const catalog = await getCatalog();
-        return catalog.find((e) => e.name === name) ?? null;
-      }
-    }
-  );
-
   // ─── IPC: Clipboard Manager ─────────────────────────────────────
 
   ipcMain.handle('clipboard-session-open', (event: any, sessionId: string) => {
@@ -12128,10 +10453,6 @@ return appURL's |path|() as text`,
 
   ipcMain.handle('clipboard-session-item', (event: any, sessionId: string, id: string) => {
     return clipboardSessions.item(event.sender, sessionId, id);
-  });
-
-  ipcMain.handle('clipboard-read-offset', (_event: any, offset: number) => {
-    return readClipboardOffset(getClipboardHistoryStore().list(), offset);
   });
 
   ipcMain.handle('clipboard-clear-history', () => {
@@ -12267,7 +10588,7 @@ if let tiff = image?.tiffRepresentation {
     }
   }
 
-  // Focus-safe clipboard APIs for extension/runtime shims.
+  // Focus-safe clipboard APIs.
   ipcMain.handle('clipboard-write', (_event: any, payload: { text?: string; html?: string; file?: string }) => {
     try {
       const text = payload?.text || '';
@@ -12367,15 +10688,6 @@ if let tiff = image?.tiffRepresentation {
     } catch (error) {
       console.error('clipboard-write failed:', error);
       return false;
-    }
-  });
-
-  ipcMain.handle('clipboard-read-text', () => {
-    try {
-      return systemClipboard.readText() || '';
-    } catch (error) {
-      console.error('clipboard-read-text failed:', error);
-      return '';
     }
   });
 
@@ -13010,98 +11322,6 @@ if let tiff = image?.tiffRepresentation {
     return await openQuickLinkById(id, dynamicValues);
   });
 
-  ipcMain.handle('paste-text', async (_event: any, text: string) => {
-    const nextText = String(text || '');
-    if (!nextText) return false;
-
-    const previousClipboardText = systemClipboard.readText();
-    try {
-      systemClipboard.writeText(nextText);
-      let pasted = await hideAndPaste();
-      if (!pasted) {
-        await activateLastFrontmostApp();
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        pasted = await typeTextDirectly(nextText);
-      }
-      setTimeout(() => {
-        try {
-          systemClipboard.writeText(previousClipboardText);
-        } catch {}
-      }, 500);
-      return pasted;
-    } catch (error) {
-      console.error('paste-text failed:', error);
-      return false;
-    }
-  });
-
-  // Paste a file (image/GIF) into the previously focused app.
-  // Writes file data to clipboard, hides Griff, and simulates Cmd+V,
-  // then restores the previous clipboard contents.
-  ipcMain.handle('paste-file', async (_event: any, filePath: string) => {
-    const fs = require('fs') as typeof import('fs');
-    const normalizedFile = path.resolve(String(filePath || ''));
-    if (!normalizedFile || !fs.existsSync(normalizedFile)) return false;
-
-    // Save previous clipboard state to restore after pasting
-    const previousText = systemClipboard.readText();
-    const previousImage = systemClipboard.readImage();
-    const hadImage = !previousImage.isEmpty();
-
-    // Pause clipboard monitor so the temporary clipboard writes
-    // (file data → paste → restore) don't create duplicate history entries.
-    setClipboardMonitorEnabled(false);
-
-    try {
-      const ext = path.extname(normalizedFile).toLowerCase();
-      const IMAGE_EXTENSIONS: Record<string, string> = {
-        '.gif': 'com.compuserve.gif',
-        '.png': 'public.png',
-        '.jpg': 'public.jpeg',
-        '.jpeg': 'public.jpeg',
-        '.webp': 'org.webmproject.webp',
-      };
-      const imageUti = IMAGE_EXTENSIONS[ext];
-
-      if (ext === '.gif') {
-        writeGifToClipboard(normalizedFile);
-      } else if (imageUti) {
-        const rawData = fs.readFileSync(normalizedFile);
-        systemClipboard.clear();
-        systemClipboard.writeBuffer(imageUti, rawData);
-        const fallbackImage = nativeImage.createFromPath(normalizedFile);
-        if (!fallbackImage.isEmpty()) {
-          systemClipboard.writeBuffer('public.png', fallbackImage.toPNG());
-        }
-      } else {
-        const { execFileSync } = require('child_process') as typeof import('child_process');
-        const script = `set the clipboard to (POSIX file ${JSON.stringify(normalizedFile)})`;
-        execFileSync('osascript', ['-e', script], { stdio: 'ignore' });
-      }
-
-      const pasted = await hideAndPaste();
-
-      // Restore previous clipboard after a short delay, then re-enable monitor
-      setTimeout(() => {
-        try {
-          if (hadImage) {
-            systemClipboard.writeImage(previousImage);
-          } else {
-            systemClipboard.writeText(previousText);
-          }
-        } catch {}
-        // Re-enable after another short delay so the restore isn't picked up
-        setTimeout(() => setClipboardMonitorEnabled(true), 500);
-      }, 500);
-
-      return pasted;
-    } catch (error) {
-      console.error('paste-file failed:', error);
-      setClipboardMonitorEnabled(true);
-      return false;
-    }
-  });
-
   ipcMain.handle('type-text-live', async (_event: any, text: string) => {
     const nextText = String(text || '');
     if (!nextText) return false;
@@ -13622,75 +11842,6 @@ if let tiff = image?.tiffRepresentation {
     }
   });
 
-  ipcMain.handle('window-management-set-window-bounds', async (_event: any, options: any) => {
-    try {
-      const { id, bounds, desktopId } = options || {};
-      const normalizedId = String(id || '').trim();
-      if (!normalizedId) return false;
-      await ensureWindowManagerAccess();
-
-      let nextEntry: QueuedWindowMutation | null = null;
-      if (bounds === 'fullscreen') {
-        const { screen: electronScreen } = require('electron');
-        const display = electronScreen.getDisplayNearestPoint(electronScreen.getCursorScreenPoint());
-        const area =
-          normalizeWindowManagementDisplayWorkArea(display) ||
-          normalizeWindowManagementDisplayWorkArea(electronScreen.getPrimaryDisplay()) ||
-          normalizeWindowManagementArea(display?.workArea || electronScreen.getPrimaryDisplay().workArea);
-        nextEntry = {
-          id: normalizedId,
-          x: Math.round(Number(area?.x || 0)),
-          y: Math.round(Number(area?.y || 0)),
-          width: Math.max(1, Math.round(Number(area?.width || 1))),
-          height: Math.max(1, Math.round(Number(area?.height || 1))),
-        };
-      } else {
-        const position = bounds?.position || {};
-        const size = bounds?.size || {};
-
-        // If desktopId specifies a different display, offset position to that display.
-        let offsetX = 0;
-        let offsetY = 0;
-        if (desktopId) {
-          const { screen: electronScreen } = require('electron');
-          const displays = electronScreen.getAllDisplays();
-          const targetIndex = parseInt(desktopId, 10) - 1;
-          if (targetIndex >= 0 && targetIndex < displays.length) {
-            offsetX = displays[targetIndex].bounds.x;
-            offsetY = displays[targetIndex].bounds.y;
-          }
-        }
-
-        const win = await getNodeWindowById(normalizedId);
-        const currentBounds = win?.bounds || null;
-        const baseX = Number(currentBounds?.x ?? 0);
-        const baseY = Number(currentBounds?.y ?? 0);
-        const baseWidth = Number(currentBounds?.width ?? 400);
-        const baseHeight = Number(currentBounds?.height ?? 300);
-
-        const x = Number(position?.x ?? baseX) + offsetX;
-        const y = Number(position?.y ?? baseY) + offsetY;
-        const width = Number(size?.width ?? baseWidth);
-        const height = Number(size?.height ?? baseHeight);
-
-        if (![x, y, width, height].every((v) => Number.isFinite(v))) return false;
-        nextEntry = {
-          id: normalizedId,
-          x: Math.round(x),
-          y: Math.round(y),
-          width: Math.max(1, Math.round(width)),
-          height: Math.max(1, Math.round(height)),
-        };
-      }
-
-      if (!nextEntry) return false;
-      return await queueWindowMutations([nextEntry]);
-    } catch (error) {
-      console.error('Failed to set window bounds:', error);
-      return false;
-    }
-  });
-
   ipcMain.handle('window-management-set-window-layout', async (_event: any, items: WindowManagementLayoutItem[]) => {
     try {
       await ensureWindowManagerAccess();
@@ -13721,292 +11872,7 @@ if let tiff = image?.tiffRepresentation {
     }
   });
 
-  // ─── IPC: Native Color Picker ──────────────────────────────────
-
-  ipcMain.handle('native-pick-color', async () => {
-    if (nativeColorPickerPromise) {
-      return nativeColorPickerPromise;
-    }
-
-    nativeColorPickerPromise = (async () => {
-    const { execFile, execFileSync } = require('child_process');
-    const fsNative = require('fs');
-    const colorPickerPath = getNativeBinaryPath('color-picker');
-
-    // Build on demand in development when binary artifacts are missing.
-    if (!fsNative.existsSync(colorPickerPath)) {
-      try {
-        const sourceCandidates = [
-          path.join(app.getAppPath(), 'src', 'native', 'color-picker.swift'),
-          path.join(process.cwd(), 'src', 'native', 'color-picker.swift'),
-          path.join(__dirname, '..', '..', 'src', 'native', 'color-picker.swift'),
-        ];
-        const sourcePath = sourceCandidates.find((candidate: string) => fsNative.existsSync(candidate));
-        if (!sourcePath) {
-          console.warn('[ColorPicker] Binary and source file not found.');
-          return null;
-        }
-        fsNative.mkdirSync(path.dirname(colorPickerPath), { recursive: true });
-        execFileSync('swiftc', ['-O', '-o', colorPickerPath, sourcePath, '-framework', 'AppKit']);
-      } catch (error) {
-        console.error('[ColorPicker] Failed to compile native helper:', error);
-        return null;
-      }
-    }
-
-    // Keep the launcher open while the native picker is focused.
-    suppressBlurHide = true;
-    try {
-      const pickedColor = await new Promise((resolve) => {
-        execFile(colorPickerPath, (error: any, stdout: string) => {
-          if (error) {
-            console.error('Color picker failed:', error);
-            resolve(null);
-            return;
-          }
-
-          const trimmed = stdout.trim();
-          if (trimmed === 'null' || !trimmed) {
-            resolve(null);
-            return;
-          }
-
-          try {
-            const parsedColor = JSON.parse(trimmed);
-            if (!parsedColor || typeof parsedColor !== 'object') {
-              resolve(null);
-              return;
-            }
-
-            const toUnitRange = (value: unknown): number | null => {
-              const numeric = Number(value);
-              if (!Number.isFinite(numeric)) return null;
-              if (numeric > 1) {
-                const normalized = numeric / 255;
-                return Math.max(0, Math.min(1, normalized));
-              }
-              return Math.max(0, Math.min(1, numeric));
-            };
-
-            const red = toUnitRange((parsedColor as any).red);
-            const green = toUnitRange((parsedColor as any).green);
-            const blue = toUnitRange((parsedColor as any).blue);
-            const alpha = toUnitRange((parsedColor as any).alpha ?? 1);
-            if (red === null || green === null || blue === null || alpha === null) {
-              resolve(null);
-              return;
-            }
-
-            const colorSpace = typeof (parsedColor as any).colorSpace === 'string' && (parsedColor as any).colorSpace.trim()
-              ? String((parsedColor as any).colorSpace)
-              : 'srgb';
-
-            resolve({ red, green, blue, alpha, colorSpace });
-          } catch (e) {
-            console.error('Failed to parse color picker output:', e);
-            resolve(null);
-          }
-        });
-      });
-      return pickedColor;
-    } finally {
-      suppressBlurHide = false;
-    }
-    })();
-
-    try {
-      return await nativeColorPickerPromise;
-    } finally {
-      nativeColorPickerPromise = null;
-    }
-  });
-
-  // ─── IPC: Native Keyboard Lock (clean-keyboard extension bridge) ─
-
-  ipcMain.handle('keyboard-lock:start', async (_event: any, durationSec: number) => {
-    const fsNative = require('fs');
-    const { spawn, execFileSync } = require('child_process');
-    const binaryPath = getNativeBinaryPath('keyboard-lock');
-
-    // Build on demand in development when binary artifacts are missing.
-    if (!fsNative.existsSync(binaryPath)) {
-      try {
-        const sourceCandidates = [
-          path.join(app.getAppPath(), 'src', 'native', 'keyboard-lock.swift'),
-          path.join(process.cwd(), 'src', 'native', 'keyboard-lock.swift'),
-          path.join(__dirname, '..', '..', 'src', 'native', 'keyboard-lock.swift'),
-        ];
-        const sourcePath = sourceCandidates.find((candidate: string) => fsNative.existsSync(candidate));
-        if (!sourcePath) {
-          return { ok: false, error: 'keyboard-lock binary and source file not found' };
-        }
-        fsNative.mkdirSync(path.dirname(binaryPath), { recursive: true });
-        execFileSync('swiftc', ['-O', '-o', binaryPath, sourcePath, '-framework', 'CoreGraphics', '-framework', 'Foundation']);
-      } catch (error: any) {
-        console.error('[KeyboardLock] Failed to compile native helper:', error);
-        return { ok: false, error: String(error?.message || error) };
-      }
-    }
-
-    // If a previous lock is still running, stop it first.
-    if (keyboardLockProcess) {
-      try { keyboardLockProcess.stdin?.write('stop\n'); } catch {}
-      try { keyboardLockProcess.kill('SIGTERM'); } catch {}
-      keyboardLockProcess = null;
-    }
-
-    const safeDuration = Number.isFinite(durationSec) && durationSec > 0
-      ? Math.min(3600, Math.round(durationSec))
-      : 15;
-
-    return await new Promise<{ ok: boolean; error?: string }>((resolve) => {
-      let settled = false;
-      const child = spawn(binaryPath, [String(safeDuration)], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      keyboardLockProcess = child;
-
-      let stdoutBuffer = '';
-      let stderrBuffer = '';
-
-      child.stdout?.on('data', (chunk: Buffer) => {
-        stdoutBuffer += chunk.toString('utf8');
-        if (!settled && stdoutBuffer.includes('ready')) {
-          settled = true;
-          resolve({ ok: true });
-        }
-      });
-
-      child.stderr?.on('data', (chunk: Buffer) => {
-        stderrBuffer += chunk.toString('utf8');
-      });
-
-      child.on('exit', (code: number | null) => {
-        if (keyboardLockProcess === child) {
-          keyboardLockProcess = null;
-        }
-        // Wake any pending stop() callers.
-        const resolvers = keyboardLockReleaseResolvers.slice();
-        keyboardLockReleaseResolvers = [];
-        for (const fn of resolvers) {
-          try { fn(); } catch {}
-        }
-        if (!settled) {
-          settled = true;
-          const message = stderrBuffer.trim() || `keyboard-lock exited with code ${code}`;
-          resolve({ ok: false, error: message });
-        }
-      });
-
-      child.on('error', (error: Error) => {
-        if (!settled) {
-          settled = true;
-          resolve({ ok: false, error: error.message });
-        }
-      });
-    });
-  });
-
-  ipcMain.handle('keyboard-lock:stop', async () => {
-    const child = keyboardLockProcess;
-    if (!child) return { ok: true };
-
-    return await new Promise<{ ok: boolean }>((resolve) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        resolve({ ok: true });
-      };
-
-      keyboardLockReleaseResolvers.push(finish);
-
-      try {
-        child.stdin?.write('stop\n');
-      } catch {
-        // stdin may already be closed; SIGTERM as fallback below
-      }
-
-      // Belt-and-suspenders: if the child doesn't exit promptly, force it.
-      setTimeout(() => {
-        if (settled) return;
-        try { child.kill('SIGTERM'); } catch {}
-      }, 250);
-      setTimeout(() => {
-        if (settled) return;
-        try { child.kill('SIGKILL'); } catch {}
-        finish();
-      }, 1500);
-    });
-  });
-
-  // ─── IPC: Native Screen OCR (screenocr extension bridge) ─────────
-
-  ipcMain.handle('screen-ocr:run', async (_event: any, mode: 'recognize' | 'barcode', options: any) => {
-    const fsNative = require('fs');
-    const { execFile, execFileSync } = require('child_process');
-    const binaryPath = getNativeBinaryPath('screen-ocr');
-
-    if (!fsNative.existsSync(binaryPath)) {
-      try {
-        const sourceCandidates = [
-          path.join(app.getAppPath(), 'src', 'native', 'screen-ocr.swift'),
-          path.join(process.cwd(), 'src', 'native', 'screen-ocr.swift'),
-          path.join(__dirname, '..', '..', 'src', 'native', 'screen-ocr.swift'),
-        ];
-        const sourcePath = sourceCandidates.find((candidate: string) => fsNative.existsSync(candidate));
-        if (!sourcePath) {
-          return { ok: false, error: 'screen-ocr binary and source file not found' };
-        }
-        fsNative.mkdirSync(path.dirname(binaryPath), { recursive: true });
-        execFileSync('swiftc', [
-          '-O', '-o', binaryPath, sourcePath,
-          '-framework', 'AppKit',
-          '-framework', 'CoreGraphics',
-          '-framework', 'Foundation',
-          '-framework', 'Vision',
-        ]);
-      } catch (error: any) {
-        console.error('[ScreenOCR] Failed to compile native helper:', error);
-        return { ok: false, error: String(error?.message || error) };
-      }
-    }
-
-    if (mode !== 'recognize' && mode !== 'barcode') {
-      return { ok: false, error: `unknown mode '${mode}'` };
-    }
-
-    const optionsJson = JSON.stringify(options || {});
-
-    // Keep the launcher hidden while screencapture's interactive selection is up.
-    suppressBlurHide = true;
-    try {
-      return await new Promise<{ ok: boolean; text?: string; error?: string }>((resolve) => {
-        // Use a generous buffer — recognized OCR text can be large.
-        execFile(binaryPath, [mode, optionsJson], { maxBuffer: 8 * 1024 * 1024 }, (error: any, stdout: string, stderr: string) => {
-          if (error) {
-            resolve({ ok: false, error: stderr?.trim() || error.message });
-            return;
-          }
-          const trimmed = String(stdout || '').trim();
-          if (!trimmed) {
-            resolve({ ok: false, error: 'screen-ocr returned empty output' });
-            return;
-          }
-          try {
-            const parsed = JSON.parse(trimmed);
-            resolve(parsed);
-          } catch (e: any) {
-            resolve({ ok: false, error: `failed to parse screen-ocr output: ${e?.message || e}` });
-          }
-        });
-      });
-    } finally {
-      suppressBlurHide = false;
-    }
-  });
-
-  // ─── IPC: Native File Picker (for Form.FilePicker) ───────────────
+  // ─── IPC: Native File Picker ────────────────────────────────────
   ipcMain.handle(
     'pick-files',
     async (
@@ -14128,255 +11994,6 @@ if let tiff = image?.tiffRepresentation {
     return result;
   });
 
-  // ─── IPC: Menu Bar (Tray) Extensions ────────────────────────────
-
-  // Get all menu-bar extension bundles so the renderer can run them
-  ipcMain.handle('get-menubar-extensions', async () => {
-    const allCmds = discoverInstalledExtensionCommands();
-    const menuBarCmds = allCmds.filter((c) => c.mode === 'menu-bar');
-
-    const bundles: any[] = [];
-    for (const cmd of menuBarCmds) {
-      const bundle = await getExtensionBundle(cmd.extName, cmd.cmdName);
-      if (bundle) {
-        bundles.push({
-          code: bundle.code,
-          title: bundle.title,
-          mode: bundle.mode,
-          extName: cmd.extName,
-          cmdName: cmd.cmdName,
-          extensionName: bundle.extensionName,
-          extensionDisplayName: bundle.extensionDisplayName,
-          extensionIconDataUrl: bundle.extensionIconDataUrl,
-          commandName: bundle.commandName,
-          assetsPath: bundle.assetsPath,
-          supportPath: bundle.supportPath,
-          owner: bundle.owner,
-          preferences: bundle.preferences,
-          preferenceDefinitions: bundle.preferenceDefinitions,
-          commandArgumentDefinitions: bundle.commandArgumentDefinitions,
-        });
-      }
-    }
-    return bundles;
-  });
-
-  // Update / create a menu-bar Tray when the renderer sends menu structure
-  ipcMain.on('menubar-update', (_event: any, data: any) => {
-    const { extId, iconPath, iconDataUrl, iconEmoji, iconTemplate, iconBitmapScale, fallbackIconDataUrl, title, tooltip, items } = data;
-
-    let tray = menuBarTrays.get(extId);
-
-    const createNativeImageFromMenuIcon = (
-      payload: { pathValue?: string; dataUrlValue?: string; bitmapScale?: number },
-      size: number,
-    ) => {
-      try {
-        const fs = require('fs');
-        let image: any;
-        const dataUrlValue = String(payload?.dataUrlValue || '').trim();
-        const pathValue = String(payload?.pathValue || '').trim();
-        const requestedScale = Number(payload?.bitmapScale);
-        const bitmapScale = Number.isFinite(requestedScale) && requestedScale >= 1 ? requestedScale : 1;
-
-        if (dataUrlValue.startsWith('data:')) {
-          // For raster PNG data URLs that the renderer pre-rasterized at higher
-          // DPR (bitmapScale > 1), reconstruct via createFromBuffer with the
-          // matching scaleFactor so the Tray treats it as a retina rep instead
-          // of stretching a low-res bitmap.
-          const isRasterPng = dataUrlValue.startsWith('data:image/png');
-          if (isRasterPng && bitmapScale > 1) {
-            const commaIdx = dataUrlValue.indexOf(',');
-            const base64Body = commaIdx >= 0 ? dataUrlValue.slice(commaIdx + 1) : '';
-            const buf = base64Body ? Buffer.from(base64Body, 'base64') : null;
-            if (buf && buf.length > 0) {
-              image = nativeImage.createFromBuffer(buf, { scaleFactor: bitmapScale });
-            }
-          }
-          if (!image || image.isEmpty?.()) {
-            image = nativeImage.createFromDataURL(dataUrlValue);
-          }
-        } else {
-          if (!pathValue || !fs.existsSync(pathValue)) return null;
-          image = nativeImage.createFromPath(pathValue);
-          if ((!image || image.isEmpty()) && /\.svg$/i.test(pathValue)) {
-            const svg = fs.readFileSync(pathValue, 'utf8');
-            const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-            image = nativeImage.createFromDataURL(svgDataUrl);
-          }
-        }
-        if (!image || image.isEmpty()) return null;
-
-        // When the source already carries a retina backing (scaleFactor > 1),
-        // resizing to logical px would discard the @2x rep — keep it intact.
-        const currentSize = image.getSize?.() || { width: 0, height: 0 };
-        if (bitmapScale > 1 && currentSize.width === size && currentSize.height === size) {
-          return image;
-        }
-        return image.resize({ width: size, height: size, quality: 'best' });
-      } catch {
-        return null;
-      }
-    };
-
-    let lastResolvedTrayIconOk = false;
-    const hasEmojiIcon = typeof iconEmoji === 'string' && iconEmoji.trim().length > 0;
-    const resolveTrayIcon = () => {
-      const primaryImg = createNativeImageFromMenuIcon(
-        { pathValue: iconPath, dataUrlValue: iconDataUrl, bitmapScale: iconBitmapScale },
-        18,
-      );
-      const usingPrimary = Boolean(primaryImg);
-      // When the extension supplies an emoji as its tray icon (e.g. "🎉"), we render that
-      // emoji as the tray title and leave the tray image empty. Falling back to the
-      // extension's package icon here would produce two visuals side-by-side in one slot.
-      const img =
-        primaryImg ||
-        (hasEmojiIcon ? null : createNativeImageFromMenuIcon({ dataUrlValue: fallbackIconDataUrl }, 18));
-      lastResolvedTrayIconOk = Boolean(img);
-      if (img) {
-        // Raycast icon tokens are serialized as data URLs and should be template images
-        // so macOS can adapt them to menu bar foreground contrast.
-        const isGeneratedDataUrl = typeof iconDataUrl === 'string' && iconDataUrl.startsWith('data:');
-        // Keep template rendering for bitmap assets (classic menubar style).
-        // For SVG asset paths, preserve source appearance (e.g., explicit light/dark icon variants).
-        const isSvg = /\.svg$/i.test(iconPath || '');
-        const shouldTemplate =
-          !usingPrimary
-            ? false
-            : (
-                typeof iconTemplate === 'boolean'
-                  ? iconTemplate
-                  : (isGeneratedDataUrl ? true : !isSvg)
-              );
-        try {
-          img.setTemplateImage(shouldTemplate);
-        } catch {}
-        return img;
-      }
-      return nativeImage.createEmpty();
-    };
-
-    if (!tray) {
-      const icon = resolveTrayIcon();
-      tray = new Tray(icon);
-      menuBarTrays.set(extId, tray);
-    }
-
-    // Always refresh icon on update (first payload can be incomplete).
-    tray.setImage(resolveTrayIcon());
-
-    // Update title: if there's a text title, show it; if only emoji icon, show that
-    if (title) {
-      tray.setTitle(title);
-    } else if (iconEmoji) {
-      tray.setTitle(iconEmoji);
-    } else if (!lastResolvedTrayIconOk) {
-      // Keep tray visible even when extension provides neither icon nor title.
-      tray.setTitle('⏱');
-    } else {
-      tray.setTitle('');
-    }
-    if (tooltip) tray.setToolTip(tooltip);
-
-    // Build native menu from serialized items
-    const menuTemplate = buildMenuBarTemplate(items, extId);
-    const menu = Menu.buildFromTemplate(menuTemplate);
-    tray.setContextMenu(menu);
-  });
-
-  ipcMain.on('menubar-remove', (_event: any, data: any) => {
-    const extId = String(data?.extId || '').trim();
-    if (!extId) return;
-    const tray = menuBarTrays.get(extId);
-    if (!tray) return;
-    try {
-      tray.destroy();
-    } catch {}
-    menuBarTrays.delete(extId);
-  });
-
-  // Route native menu clicks back to the renderer
-  function buildMenuBarTemplate(items: any[], extId: string): any[] {
-    const resolveMenuItemIcon = (item: any) => {
-      const iconDataUrl = typeof item?.iconDataUrl === 'string' ? item.iconDataUrl.trim() : '';
-      const iconPath = typeof item?.iconPath === 'string' ? item.iconPath : '';
-      const explicitTemplate = typeof item?.iconTemplate === 'boolean' ? item.iconTemplate : undefined;
-      try {
-        let img: any;
-        if (iconDataUrl.startsWith('data:')) {
-          img = nativeImage.createFromDataURL(iconDataUrl);
-        } else {
-          if (!iconPath) return undefined;
-          const fs = require('fs');
-          if (!fs.existsSync(iconPath)) return undefined;
-          img = nativeImage.createFromPath(iconPath);
-          if ((!img || img.isEmpty()) && /\.svg$/i.test(iconPath)) {
-            const svg = fs.readFileSync(iconPath, 'utf8');
-            const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-            img = nativeImage.createFromDataURL(svgDataUrl);
-          }
-        }
-        if (!img || img.isEmpty()) return undefined;
-        const shouldTemplate =
-          explicitTemplate ?? (iconDataUrl.startsWith('data:image/svg+xml') ? true : false);
-        const resized = img.resize({ width: 16, height: 16 });
-        try {
-          resized.setTemplateImage(shouldTemplate);
-        } catch {}
-        return resized;
-      } catch {}
-      return undefined;
-    };
-
-    const labelWithEmoji = (item: any) => {
-      const title = String(item?.title || '');
-      const subtitle = String(item?.subtitle || '').trim();
-      const text = [title, subtitle].filter(Boolean).join(' ').trim();
-      const emoji = typeof item?.iconEmoji === 'string' ? item.iconEmoji.trim() : '';
-      if (!emoji || emoji === '•') return text || title;
-      if (!text) return emoji;
-      return `${emoji} ${text}`;
-    };
-
-    const template: any[] = [];
-    for (const item of items) {
-      switch (item.type) {
-        case 'separator':
-          template.push({ type: 'separator' as const });
-          break;
-        case 'label':
-          template.push({ label: item.title || '', enabled: false });
-          break;
-        case 'submenu':
-          const submenuIcon = resolveMenuItemIcon(item);
-          template.push({
-            label: labelWithEmoji(item),
-            ...(submenuIcon ? { icon: submenuIcon } : {}),
-            submenu: buildMenuBarTemplate(item.children || [], extId),
-          });
-          break;
-        case 'item':
-        default:
-          const menuItemIcon = resolveMenuItemIcon(item);
-          const disabled = Boolean(item?.disabled);
-          template.push({
-            label: labelWithEmoji(item),
-            ...(menuItemIcon ? { icon: menuItemIcon } : {}),
-            ...(disabled
-              ? { enabled: false }
-              : {
-                  click: () => {
-                    mainWindow?.webContents.send('menubar-item-click', { extId, itemId: item.id });
-                  },
-                }),
-          });
-          break;
-      }
-    }
-    return template;
-  }
-
   // ─── System Events permission probe ────────────────────────────
   // For returning users (onboarding already complete), do a deferred
   // background check to see if System Events permission was granted in a
@@ -14434,7 +12051,6 @@ if let tiff = image?.tiffRepresentation {
     if (!mainWindow || !isVisible) return;
     if (focusedWindow === mainWindow) return;
     if (suppressBlurHide) return;
-    if (oauthBlurHideSuppressionDepth > 0) return;
 
     if (launcherMode !== 'default') return;
     hideWindow();
@@ -14469,8 +12085,7 @@ if let tiff = image?.tiffRepresentation {
       return;
     }
 
-    // If the launcher is already visible (e.g. brought back by an OAuth
-    // callback deep link), don't reset it.
+    // If the launcher is already visible, don't reset it.
     if (isVisible) return;
 
     const visibleNonLauncherWindow = BrowserWindow
@@ -14533,9 +12148,4 @@ app.on('will-quit', () => {
     try { appTray.destroy(); } catch {}
     appTray = null;
   }
-  // Clean up trays
-  for (const [, tray] of menuBarTrays) {
-    tray.destroy();
-  }
-  menuBarTrays.clear();
 });

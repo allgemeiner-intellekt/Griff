@@ -133,7 +133,6 @@ export type UseLauncherCommandModelResult = {
 function inferCommandSubtype(command: CommandInfo): RootSearchSubtype {
   if (command.category === 'app') return 'app';
   if (getQuickLinkIdFromCommandId(command.id)) return 'quicklink';
-  if (command.category === 'extension') return 'extension-command';
   if (command.category === 'script') return 'script-command';
   return 'system-command';
 }

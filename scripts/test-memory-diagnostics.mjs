@@ -39,7 +39,7 @@ function harness(over = {}) {
   let clock = 0;
   const h = {
     files, timers, fail: {}, processes: [proc()],
-    launcher: { pid: 10, visible: false }, views: ['extension'],
+    launcher: { pid: 10, visible: false }, views: ['script-output'],
     heap: async () => ({ usedHeapBytes: 1 }),
     records: () => [PREVIOUS, FILE].flatMap((f) => (files.get(f) ?? '').split('\n').filter(Boolean).map((l) => JSON.parse(l))),
     async advance(ms) {
@@ -119,7 +119,7 @@ test('record holds the documented fields and nothing else', async () => {
   assert.deepEqual(h.records(), [{
     v: 1, at: new Date(1_700_000_030_000).toISOString(), reason: 'launch', appVersion: '1.0',
     appUptimeSec: 30, samplingForSec: 30,
-    launcher: { visible: false, views: ['extension'], viewMountedWhileHidden: true, missing: null },
+    launcher: { visible: false, views: ['script-output'], viewMountedWhileHidden: true, missing: null },
     processes: [
       { pid: 10, type: 'Tab', launcher: true, createdAt: 1, residentBytes: 5 * MiB, physFootprintBytes: 100 * MiB, peakPhysFootprintBytes: 120 * MiB },
       { pid: 11, type: 'Other', launcher: false, createdAt: 1, residentBytes: null, physFootprintBytes: null, peakPhysFootprintBytes: null },
@@ -447,7 +447,7 @@ test('live Electron: production adapter and preload', { skip: skipLive && 'Elect
   assert.equal(result.mode, 0o600);
   assert.equal(result.listening, 1);
   assert.equal(result.listeningAfterStop, 0);
-  assert.deepEqual(record.launcher, { visible: false, views: ['extension'], viewMountedWhileHidden: true, missing: null });
+  assert.deepEqual(record.launcher, { visible: false, views: ['script-output'], viewMountedWhileHidden: true, missing: null });
   const launcher = record.processes.find((p) => p.launcher);
   assert.equal(launcher.type, 'Tab');
   const browser = record.processes.find((p) => p.type === 'Browser');
@@ -459,7 +459,7 @@ test('live Electron: production adapter and preload', { skip: skipLive && 'Elect
   const seen = Object.fromEntries(Object.entries(result.records).map(([step, r]) =>
     [step, [r.launcher.views, r.launcher.missing, r.launcherHeap !== null]]));
   assert.deepEqual(seen, {
-    loaded: [['extension'], null, true],
+    loaded: [['script-output'], null, true],
     oversized: [null, 'not-mounted', true],
     reloaded: [['clipboard'], null, true],
     wedged: [null, 'no-answer', false],

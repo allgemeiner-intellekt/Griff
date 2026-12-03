@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BrainCircuit, Command, Download, FileArchive, FolderTree, Link2, Puzzle, ShieldAlert, Sparkles, StickyNote, Type, Wand2, X } from 'lucide-react';
+import { BrainCircuit, Command, Download, FileArchive, FolderTree, Link2, ShieldAlert, Sparkles, StickyNote, Type, Wand2, X } from 'lucide-react';
 import type { RaycastImportPreview, RaycastImportProgress, RaycastImportResult, RaycastImportSelections } from '../../types/electron';
 
 type SettingsRowProps = {
@@ -41,7 +41,7 @@ const IMPORT_CATEGORY_META: Array<{
   countKey: keyof RaycastImportPreview['counts'];
 }> = [
   { key: 'settings', title: 'App settings', description: 'Launcher mode, global hotkey, navigation style, and core mapped preferences.', icon: <Wand2 className="w-4 h-4" />, countKey: 'settings' },
-  { key: 'disabledCommands', title: 'Disabled commands', description: 'Extension and script command disabled state.', icon: <ShieldAlert className="w-4 h-4" />, countKey: 'disabledCommands' },
+  { key: 'disabledCommands', title: 'Disabled commands', description: 'Script command disabled state.', icon: <ShieldAlert className="w-4 h-4" />, countKey: 'disabledCommands' },
   { key: 'scriptCommandFolders', title: 'Script folders', description: 'Imported Raycast script-command directories.', icon: <FolderTree className="w-4 h-4" />, countKey: 'scriptCommandFolders' },
   { key: 'commandHotkeys', title: 'Command hotkeys', description: 'Per-command hotkeys mapped onto Griff commands.', icon: <Command className="w-4 h-4" />, countKey: 'commandHotkeys' },
   { key: 'commandAliases', title: 'Aliases', description: 'Best-effort alias migration from exported search terms.', icon: <Command className="w-4 h-4" />, countKey: 'commandAliases' },
@@ -50,8 +50,6 @@ const IMPORT_CATEGORY_META: Array<{
   { key: 'quicklinks', title: 'Quicklinks', description: 'Saved links and templates.', icon: <Link2 className="w-4 h-4" />, countKey: 'quicklinks' },
   { key: 'snippets', title: 'Snippets', description: 'Text expansions and snippet content.', icon: <Type className="w-4 h-4" />, countKey: 'snippets' },
   { key: 'notes', title: 'Notes', description: 'Raycast notes imported into Griff notes.', icon: <StickyNote className="w-4 h-4" />, countKey: 'notes' },
-  { key: 'extensions', title: 'Extensions', description: 'Install missing Raycast Store extensions.', icon: <Puzzle className="w-4 h-4" />, countKey: 'extensions' },
-  { key: 'extensionPreferences', title: 'Extension prefs', description: 'Mapped extension preference values for imported and installed extensions.', icon: <Puzzle className="w-4 h-4" />, countKey: 'extensionPreferences' },
 ];
 
 function getFileName(filePath: string): string {
@@ -59,16 +57,6 @@ function getFileName(filePath: string): string {
   if (!normalizedPath) return '';
   const segments = normalizedPath.split('/');
   return segments[segments.length - 1] || normalizedPath;
-}
-
-function formatBytes(bytes?: number): string {
-  const value = Number(bytes || 0);
-  if (!Number.isFinite(value) || value <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  const exponent = Math.min(units.length - 1, Math.floor(Math.log(value) / Math.log(1024)));
-  const scaled = value / Math.pow(1024, exponent);
-  const precision = scaled >= 100 || exponent === 0 ? 0 : 1;
-  return `${scaled.toFixed(precision)} ${units[exponent]}`;
 }
 
 function createRaycastImportErrorResult(error: unknown): RaycastImportResult {
@@ -84,8 +72,6 @@ function createRaycastImportErrorResult(error: unknown): RaycastImportResult {
     quicklinks: { found: 0, imported: 0, skipped: 0, failed: 1 },
     snippets: { found: 0, imported: 0, skipped: 0, failed: 0 },
     notes: { found: 0, imported: 0, skipped: 0, failed: 0 },
-    extensions: { found: 0, imported: 0, skipped: 0, failed: 0 },
-    importedExtensionPreferenceExtensions: [],
     unsupported: [],
     warnings: [String((error as any)?.message || error || 'Raycast import failed.')],
   };
@@ -167,9 +153,6 @@ const RaycastImportSection: React.FC = () => {
         )
       )
     : 0;
-  const raycastImportByteLabel = raycastImportProgress && raycastImportProgress.downloadedBytes !== undefined
-    ? `${formatBytes(raycastImportProgress.downloadedBytes)}${raycastImportProgress.totalBytes ? ` / ${formatBytes(raycastImportProgress.totalBytes)}` : ''}`
-    : '';
 
   return (
     <>
@@ -209,7 +192,6 @@ const RaycastImportSection: React.FC = () => {
                   `${raycastImportResult.quicklinks.imported}/${raycastImportResult.quicklinks.found} quicklinks`,
                   `${raycastImportResult.snippets.imported}/${raycastImportResult.snippets.found} snippets`,
                   `${raycastImportResult.notes.imported}/${raycastImportResult.notes.found} notes`,
-                  `${raycastImportResult.extensions.imported}/${raycastImportResult.extensions.found} extensions`,
                 ].filter(Boolean).join(' · ')}
               </p>
               {raycastImportResult.disabledCommandsImported > 0 ? (
@@ -413,7 +395,7 @@ const RaycastImportSection: React.FC = () => {
                       Importing
                     </div>
                     <h3 className="mt-2.5 text-[0.96rem] font-semibold text-white">
-                      {raycastImportProgress?.extensionName || 'Bringing data over'}
+                      Bringing data over
                     </h3>
                     <p className="mt-1 text-[0.72rem] leading-relaxed text-[rgba(214,224,237,0.72)]">
                       {raycastImportProgress?.message || 'Preparing import...'}
@@ -430,9 +412,6 @@ const RaycastImportSection: React.FC = () => {
                     <span>
                       Step {Math.min(raycastImportProgress?.completedSteps || 0, raycastImportProgress?.totalSteps || 0)} / {raycastImportProgress?.totalSteps || 0}
                     </span>
-                    {raycastImportProgress?.stage === 'extension' && raycastImportProgress?.extensionName ? (
-                      <span className="truncate text-right">{raycastImportProgress.extensionName}</span>
-                    ) : null}
                   </div>
                   <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-[rgba(255,255,255,0.08)]">
                     <div
@@ -440,30 +419,6 @@ const RaycastImportSection: React.FC = () => {
                       style={{ width: `${raycastImportOverallPercent}%` }}
                     />
                   </div>
-                  {raycastImportProgress?.stage === 'extension' ? (
-                    <div className="mt-3 rounded-xl border border-[rgba(255,255,255,0.08)] bg-[rgba(4,8,14,0.35)] px-3 py-2.5">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="truncate text-[0.73rem] font-medium text-white">
-                          {raycastImportProgress.extensionName || 'Extension'}
-                        </span>
-                        <span className="shrink-0 text-[0.7rem] text-cyan-200">
-                          {raycastImportByteLabel || 'Preparing...'}
-                        </span>
-                      </div>
-                      {raycastImportProgress.downloadedBytes !== undefined ? (
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[rgba(255,255,255,0.08)]">
-                          <div
-                            className="h-full rounded-full bg-[linear-gradient(90deg,#88e6ff,#33a8ff)] transition-all"
-                            style={{
-                              width: `${raycastImportProgress.totalBytes && raycastImportProgress.totalBytes > 0
-                                ? Math.max(2, Math.min(100, (raycastImportProgress.downloadedBytes / raycastImportProgress.totalBytes) * 100))
-                                : 18}%`,
-                            }}
-                          />
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
                 </div>
 
                 {raycastImportLog.length > 0 ? (
@@ -474,11 +429,6 @@ const RaycastImportSection: React.FC = () => {
                         <div key={`${entry.message}-${index}`} className="flex items-start justify-between gap-3 text-[0.69rem] leading-relaxed text-[rgba(214,224,237,0.76)]">
                           <span className="min-w-0 flex-1">
                             {entry.message}
-                            {entry.stage === 'extension' && entry.downloadedBytes !== undefined ? (
-                              <span className="text-[rgba(214,224,237,0.48)]">
-                                {` ${formatBytes(entry.downloadedBytes)}${entry.totalBytes ? ` / ${formatBytes(entry.totalBytes)}` : ''}`}
-                              </span>
-                            ) : null}
                           </span>
                           {entry.currentItem && entry.totalItems ? (
                             <span className="shrink-0 text-[rgba(214,224,237,0.48)]">{entry.currentItem}/{entry.totalItems}</span>

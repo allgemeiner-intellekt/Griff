@@ -124,10 +124,9 @@ function hookHarness() {
   const clock = fakeClock();
   const refs = [], effects = [], commits = [];
   let cursor = 0;
-  const calls = [], events = [];
-  const state = { active: true, missingPreferences: false, missingArguments: false, scriptMissingArguments: false, args: { text: 'current' } };
+  const calls = [];
+  const state = { scriptMissingArguments: false, args: { text: 'current' } };
   const api = {
-    runExtension: async (...args) => { calls.push(args); return { code: 'bundle', mode: 'no-view', extensionName: args[0], commandName: args[1] }; },
     runScriptCommand: async (args) => { calls.push(args); return { mode: 'inline' }; },
   };
   const dependencies = {
@@ -142,85 +141,83 @@ function hookHarness() {
     },
     '../utils/background-scheduler': { createBackgroundScheduler: (onError) => createBackgroundScheduler(onError, clock) },
     '../utils/command-helpers': { parseIntervalToMs: (value) => ({ '1m': 60, '1h': 3600, '2m': 120 })[value] },
-    '../utils/extension-preferences': {
+    '../utils/script-command-arguments': {
       readJsonObject: () => state.args,
       getScriptCmdArgsKey: (id) => id,
-      hydrateExtensionBundlePreferences: (bundle) => bundle,
-      getMissingRequiredPreferences: () => state.missingPreferences ? ['preference'] : [],
-      getMissingRequiredArguments: () => state.missingArguments ? ['argument'] : [],
       getMissingRequiredScriptArguments: () => state.scriptMissingArguments ? ['argument'] : [],
     },
   };
   const module = { exports: {} };
-  new Function('require', 'module', 'exports', 'window', 'CustomEvent', hookCode)(
+  new Function('require', 'module', 'exports', 'window', hookCode)(
     (name) => { assert.ok(dependencies[name], `unexpected dependency ${name}`); return dependencies[name]; },
     module, module.exports,
-    { electron: api, dispatchEvent: (event) => events.push(event) },
-    class { constructor(type, { detail }) { this.type = type; this.detail = detail; } },
+    { electron: api },
   );
   return {
-    clock, api, calls, events, state,
+    clock, api, calls, state,
     render(commands, fetchCommands = async () => {}) {
       cursor = 0;
-      module.exports.useBackgroundRefresh({ commands, fetchCommands, isMenuBarCommandActive: () => state.active });
+      module.exports.useBackgroundRefresh({ commands, fetchCommands });
       for (const commit of commits.splice(0)) commit();
     },
     unmount() { for (const effect of effects) effect?.cleanup?.(); effects.length = 0; },
   };
 }
-const extension = { id: 'extension', category: 'extension', mode: 'no-view', interval: '1h', path: 'example/run' };
 const script = { id: 'script', category: 'script', mode: 'inline', interval: '1m' };
+const hourlyScript = { id: 'hourly', category: 'script', mode: 'inline', interval: '1h' };
 
-test('an inline script refreshing the real hook cannot starve an hourly extension', async () => {
+test('a frequently refreshing inline script cannot starve an hourly one', async () => {
   const h = hookHarness();
-  const refresh = async () => { h.render([{ ...extension }, { ...script }], refresh); };
-  h.render([extension, script], refresh);
+  const refresh = async () => { h.render([{ ...hourlyScript }, { ...script }], refresh); };
+  h.render([hourlyScript, script], refresh);
   await h.clock.advance(3600);
-  assert.equal(h.calls.filter(Array.isArray).length, 1);
-  assert.equal(h.calls.filter((call) => !Array.isArray(call)).length, 60);
-  assert.equal(h.events.length, 1);
+  assert.equal(h.calls.filter((call) => call.commandId === 'hourly').length, 1);
+  assert.equal(h.calls.filter((call) => call.commandId === 'script').length, 60);
+  assert.ok(h.calls.every((call) => call.background === true));
   assert.equal(h.clock.allocations, 2);
-  assert.equal(h.events[0].detail.launchOptions.type, 'background');
   h.unmount();
 });
 
-test('hook skips inactive menu bars and missing preferences or arguments', async () => {
+test('hook only schedules inline scripts with an interval', async () => {
   const h = hookHarness();
-  h.render([{ ...extension, mode: 'menu-bar', interval: '1m' }, script]);
-  h.state.active = false;
+  h.render([
+    { ...script, id: 'full', mode: 'fullOutput' },
+    { ...script, id: 'no-interval', interval: undefined },
+    { ...script, id: 'app', category: 'app' },
+  ]);
+  await h.clock.advance(120);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.clock.size, 0);
+  h.unmount();
+});
+
+test('hook skips scripts with missing arguments and uses the latest stored arguments', async () => {
+  const h = hookHarness();
+  h.render([script]);
   h.state.scriptMissingArguments = true;
   await h.clock.advance(60);
   assert.equal(h.calls.length, 0);
-  h.state.active = true;
-  h.state.missingPreferences = true;
-  await h.clock.advance(60);
-  assert.equal(h.events.length, 0);
-  h.state.missingPreferences = false;
-  h.state.missingArguments = true;
-  await h.clock.advance(60);
-  assert.equal(h.events.length, 0);
-  h.state.missingArguments = false;
   h.state.scriptMissingArguments = false;
   h.state.args = { text: 'updated' };
   await h.clock.advance(60);
-  assert.equal(h.events.length, 1);
+  assert.equal(h.calls.length, 1);
   assert.deepEqual(h.calls.at(-1).arguments, { text: 'updated' });
   h.unmount();
 });
 
-test('hook removal, unmount and menu-bar hiding suppress late dispatch', async () => {
-  for (const change of ['remove', 'unmount', 'hide']) {
+test('hook removal and unmount suppress late refresh publication', async () => {
+  for (const change of ['remove', 'unmount']) {
     const h = hookHarness();
     const pending = deferred();
-    h.api.runExtension = () => pending.promise;
-    h.render([{ ...extension, mode: 'menu-bar', interval: '1m' }]);
+    let refreshes = 0;
+    h.api.runScriptCommand = () => pending.promise;
+    h.render([script], async () => { refreshes++; });
     await h.clock.advance(60);
-    if (change === 'remove') h.render([]);
+    if (change === 'remove') h.render([], async () => { refreshes++; });
     if (change === 'unmount') h.unmount();
-    if (change === 'hide') h.state.active = false;
-    pending.resolve({ code: 'late', mode: 'menu-bar' });
+    pending.resolve({ mode: 'inline' });
     await turn();
-    assert.equal(h.events.length, 0);
+    assert.equal(refreshes, 0);
     h.unmount();
   }
 });

@@ -2,22 +2,13 @@
  * Parsing for URLs macOS hands to Griff via `open-url`.
  *
  * Griff accepts its own scheme (`griff://`) and the scheme inherited from
- * SuperCmd (`supercmd://`) interchangeably. Command-launch links additionally
- * accept the legacy `raycast://` scheme used by Raycast extensions.
+ * SuperCmd (`supercmd://`) interchangeably. Script command links additionally
+ * accept the legacy `raycast://` scheme.
  */
 
 import { isAppUrlProtocol } from '../shared/app-identity';
 
 export type ParsedCommandDeepLink =
-  | {
-      type: 'extension';
-      ownerOrAuthorName?: string;
-      extensionName: string;
-      commandName: string;
-      launchType?: string;
-      arguments: Record<string, any>;
-      fallbackText?: string | null;
-    }
   | {
       type: 'scriptCommand';
       commandName: string;
@@ -79,10 +70,9 @@ export function parseResourceDeepLink(url: string): ParsedResourceDeepLink | nul
 }
 
 /**
- * Parse command-launch links:
- * `griff://extensions/<owner>/<ext>/<cmd>`, `griff://script-commands/<slug>`
- * and `griff://commands/<id>`, plus the `supercmd://` equivalents. The
- * `extensions` and `script-commands` forms also accept `raycast://`.
+ * Parse command-launch links: `griff://script-commands/<slug>` and
+ * `griff://commands/<id>`, plus the `supercmd://` equivalents. The
+ * `script-commands` form also accepts `raycast://`.
  */
 export function parseCommandDeepLink(url: string): ParsedCommandDeepLink | null {
   const parsed = tryParseUrl(url);
@@ -95,32 +85,6 @@ export function parseCommandDeepLink(url: string): ParsedCommandDeepLink | null 
     parts = parsed.pathname.split('/').filter(Boolean).map((v) => decodeURIComponent(v));
   } catch {
     return null;
-  }
-
-  if (parsed.hostname === 'extensions') {
-    let ownerOrAuthorName = '';
-    let extensionName = '';
-    let commandName = '';
-
-    if (parts.length >= 3) {
-      ownerOrAuthorName = parts[0] || '';
-      extensionName = parts[1] || '';
-      commandName = parts.slice(2).join('/').trim();
-    } else if (parts.length >= 2) {
-      extensionName = parts[0] || '';
-      commandName = parts.slice(1).join('/').trim();
-    }
-
-    if (!extensionName || !commandName) return null;
-    return {
-      type: 'extension',
-      ownerOrAuthorName,
-      extensionName,
-      commandName,
-      launchType: parsed.searchParams.get('launchType') || undefined,
-      arguments: parseJsonObjectParam(parsed.searchParams.get('arguments')),
-      fallbackText: parsed.searchParams.get('fallbackText'),
-    };
   }
 
   if (parsed.hostname === 'script-commands') {
@@ -154,17 +118,6 @@ export function isCommandDeepLink(url: string): boolean {
   if (parsed.protocol === 'raycast:') return true;
   if (!isAppUrlProtocol(parsed.protocol)) return false;
   const host = parsed.hostname;
-  return host === 'extensions' || host === 'script-commands' || host === 'commands';
+  return host === 'script-commands' || host === 'commands';
 }
 
-/** True for OAuth relay callbacks (`supercmd://oauth/callback` and variants). */
-export function isOAuthCallbackUrl(url: string): boolean {
-  const parsed = tryParseUrl(String(url || ''));
-  if (!parsed || !isAppUrlProtocol(parsed.protocol)) return false;
-  return (
-    (parsed.hostname === 'oauth' && parsed.pathname === '/callback') ||
-    parsed.pathname === '/oauth/callback' ||
-    (parsed.hostname === 'auth' && parsed.pathname === '/callback') ||
-    parsed.pathname === '/auth/callback'
-  );
-}

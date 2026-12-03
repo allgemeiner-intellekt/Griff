@@ -20,7 +20,6 @@ function loadRoot(): Promise<React.ComponentType> {
   if (hash.includes('/canvas')) return import('./CanvasApp').then((m) => m.default);
   if (hash.includes('/notes')) return import('./NotesApp').then((m) => m.default);
   if (hash.includes('/prompt')) return import('./PromptApp').then((m) => m.default);
-  if (hash.includes('/extension-store')) return import('./ExtensionStoreApp').then((m) => m.default);
   if (hash.includes('/settings')) return import('./SettingsApp').then((m) => m.default);
   return import('./App').then((m) => m.default);
 }

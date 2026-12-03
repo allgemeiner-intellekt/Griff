@@ -1,12 +1,11 @@
 import React from 'react';
 import { Sparkles, X } from 'lucide-react';
-import type { CommandInfo, QuickLinkDynamicField } from '../../types/electron';
+import type { QuickLinkDynamicField } from '../../types/electron';
 import InlineArgumentField, { InlineArgumentLeadingIcon, InlineArgumentOverflowBadge } from './InlineArgumentField';
 
 type LauncherSearchHeaderProps = {
   inlineArgumentLaneRef: React.RefObject<HTMLDivElement>;
   inlineArgumentClusterRef: React.RefObject<HTMLDivElement>;
-  inlineArgumentInputRefs: React.MutableRefObject<(HTMLInputElement | HTMLSelectElement | null)[]>;
   inlineQuickLinkInputRefs: React.MutableRefObject<(HTMLInputElement | null)[]>;
 
   inputRef: React.RefObject<HTMLInputElement>;
@@ -19,12 +18,6 @@ type LauncherSearchHeaderProps = {
 
   inlineArgumentStartPx: number | null;
   selectedInlineArgumentLeadingIcon: React.ReactNode;
-
-  selectedInlineExtensionArgumentDefinitions: CommandInfo['commandArgumentDefinitions'];
-  selectedInlineExtensionArgumentValues: Record<string, string>;
-  hasSelectedExtensionOverflowArguments: boolean;
-  selectedExtensionOverflowCount: number;
-  onInlineExtensionArgumentChange: (argumentName: string, value: string) => void;
 
   selectedQuickLinkId: string | null;
   selectedInlineQuickLinkDynamicFields: QuickLinkDynamicField[];
@@ -45,7 +38,6 @@ type LauncherSearchHeaderProps = {
 const LauncherSearchHeader: React.FC<LauncherSearchHeaderProps> = ({
   inlineArgumentLaneRef,
   inlineArgumentClusterRef,
-  inlineArgumentInputRefs,
   inlineQuickLinkInputRefs,
   inputRef,
   placeholder,
@@ -56,11 +48,6 @@ const LauncherSearchHeader: React.FC<LauncherSearchHeaderProps> = ({
   onKeyDown,
   inlineArgumentStartPx,
   selectedInlineArgumentLeadingIcon,
-  selectedInlineExtensionArgumentDefinitions,
-  selectedInlineExtensionArgumentValues,
-  hasSelectedExtensionOverflowArguments,
-  selectedExtensionOverflowCount,
-  onInlineExtensionArgumentChange,
   selectedQuickLinkId,
   selectedInlineQuickLinkDynamicFields,
   selectedInlineQuickLinkDynamicValues,
@@ -73,12 +60,10 @@ const LauncherSearchHeader: React.FC<LauncherSearchHeaderProps> = ({
   onAskAi,
   onClearSearch,
 }) => {
-  const extensionArgumentDefinitions = selectedInlineExtensionArgumentDefinitions || [];
   // Inline argument inputs render in the same lane as the autocomplete ghost
-  // overlay; showing both overlaps them. Suppress autocomplete while a command
-  // with inline arguments (extension args or quicklink dynamic fields) is active.
-  const hasInlineArguments =
-    extensionArgumentDefinitions.length > 0 || selectedInlineQuickLinkDynamicFields.length > 0;
+  // overlay; showing both overlaps them. Suppress autocomplete while a quick
+  // link with inline dynamic fields is active.
+  const hasInlineArguments = selectedInlineQuickLinkDynamicFields.length > 0;
 
   return (
     <div className="drag-region flex h-[60px] items-center gap-2 px-4 border-b border-[var(--ui-divider)]">
@@ -107,60 +92,7 @@ const LauncherSearchHeader: React.FC<LauncherSearchHeaderProps> = ({
             autoFocus
           />
         </div>
-        {extensionArgumentDefinitions.length > 0 ? (
-          <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center overflow-x-hidden overflow-y-visible">
-            <div
-              ref={inlineArgumentClusterRef}
-              className="pointer-events-auto inline-flex min-w-0 items-center gap-1"
-              style={{ marginLeft: inlineArgumentStartPx != null ? `${inlineArgumentStartPx}px` : '30%' }}
-            >
-              {selectedInlineArgumentLeadingIcon ? (
-                <InlineArgumentLeadingIcon>{selectedInlineArgumentLeadingIcon}</InlineArgumentLeadingIcon>
-              ) : null}
-              {extensionArgumentDefinitions.map((definition, index) => {
-                const value = selectedInlineExtensionArgumentValues[definition.name] || '';
-                const placeholder = definition.placeholder || definition.title || definition.name;
-                return (
-                  <InlineArgumentField
-                    key={`inline-arg-${definition.name}`}
-                    inputRef={(el) => {
-                      inlineArgumentInputRefs.current[index] = el;
-                    }}
-                    value={value}
-                    placeholder={placeholder}
-                    type={definition.type === 'dropdown' ? 'select' : definition.type === 'password' ? 'password' : 'text'}
-                    options={(definition.data || []).map((option) => ({
-                      value: String(option?.value || ''),
-                      label: String(option?.title || option?.value || ''),
-                    }))}
-                    onChange={(nextValue) => {
-                      onInlineExtensionArgumentChange(definition.name, nextValue);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Tab') {
-                        event.preventDefault();
-                        const total = extensionArgumentDefinitions.length;
-                        const nextIndex = event.shiftKey ? index - 1 : index + 1;
-                        if (nextIndex >= 0 && nextIndex < total) {
-                          inlineArgumentInputRefs.current[nextIndex]?.focus();
-                        } else {
-                          inputRef.current?.focus();
-                        }
-                        return;
-                      }
-                      onKeyDown(event);
-                    }}
-                  />
-                );
-              })}
-              {hasSelectedExtensionOverflowArguments ? (
-                <InlineArgumentOverflowBadge
-                  count={selectedExtensionOverflowCount}
-                />
-              ) : null}
-            </div>
-          </div>
-        ) : selectedInlineQuickLinkDynamicFields.length > 0 ? (
+        {selectedInlineQuickLinkDynamicFields.length > 0 ? (
           <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center overflow-x-hidden overflow-y-visible">
             <div
               ref={inlineArgumentClusterRef}

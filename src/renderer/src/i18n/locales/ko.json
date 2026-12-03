@@ -2,7 +2,6 @@
   "common": {
     "actions": "동작",
     "loading": "불러오는 중...",
-    "noResults": "결과 없음",
     "search": "검색...",
     "save": "저장",
     "saving": "저장 중...",
@@ -10,8 +9,6 @@
     "close": "닫기",
     "continue": "계속",
     "back": "뒤로",
-    "remove": "제거",
-    "add": "추가",
     "edit": "편집",
     "delete": "삭제",
     "enable": "활성화",
@@ -38,7 +35,6 @@
     "yes": "예",
     "no": "아니요",
     "submit": "제출",
-    "browse": "찾아보기",
     "choose": "선택",
     "change": "변경",
     "update": "업데이트",
@@ -57,7 +53,6 @@
     "custom": "사용자 지정",
     "other": "기타",
     "all": "전체",
-    "required": "필수",
     "optional": "선택",
     "preferences": "환경설정",
     "settings": "설정",
@@ -297,20 +292,6 @@
         "enabled": "활성화됨",
         "disabled": "비활성화됨"
       },
-      "install": {
-        "button": "확장 설치",
-        "fromStore": "스토어에서 설치",
-        "addFolder": "폴더 추가",
-        "customScript": "사용자 정의 스크립트"
-      },
-      "customFolders": {
-        "title": "사용자 정의 폴더",
-        "empty": "설치 확장에서 폴더 추가",
-        "remove": "제거"
-      },
-      "installExtension": "확장 설치",
-      "installFromStore": "스토어에서 설치",
-      "addFolder": "폴더 추가",
       "customScript": "사용자 정의 스크립트",
       "columns": {
         "name": "이름",
@@ -324,10 +305,8 @@
         "apps": "앱",
         "settings": "설정",
         "scripts": "스크립트",
-        "extension": "확장",
         "application": "애플리케이션",
         "command": "명령",
-        "menuBarCommand": "메뉴 표시줄 명령",
         "quickLink": "빠른 링크"
       },
       "alias": {
@@ -339,14 +318,8 @@
         "record": "단축키 기록",
         "duplicateWithCommand": "\"{name}\"이(가) 이미 사용하고 있는 단축키입니다."
       },
-      "preferences": {
-        "selectOption": "옵션을 선택하세요"
-      },
       "noResults": "일치하는 확장자가 없습니다.",
       "selectExtension": "확장 프로그램 선택",
-      "extensionPreferences": "확장 기본 설정",
-      "commandPreferences": "명령 기본 설정",
-      "noPreferences": "환경설정 없음",
       "clipboardBlacklist": {
         "title": "무시된 애플리케이션",
         "description": "아래 앱이 전면에 있을 때 복사된 내용은 Griff의 클립보드 기록에 저장되지 않습니다.",
@@ -358,22 +331,8 @@
         "noApps": "애플리케이션을 찾을 수 없습니다"
       },
       "enabled": "활성화됨",
-      "logout": "로그아웃",
-      "loggedIn": "{name}에 로그인했습니다.",
       "uninstall": {
-        "title": "\"{name}\"을(를) 제거하시겠습니까?",
-        "description": "이 확장 프로그램과 해당 명령은 Griff에서 제거됩니다.",
-        "cancel": "취소",
-        "confirm": "제거",
-        "uninstalling": "제거 중...",
-        "success": "\"{name}\"을(를) 제거했습니다.",
-        "failed": "\"{name}\"을(를) 제거하지 못했습니다."
-      },
-      "folder": {
-        "added": "확장 폴더가 추가되었습니다.",
-        "removed": "확장 폴더가 제거되었습니다.",
-        "failed": "{action} 확장 폴더에 실패했습니다.",
-        "duplicate": "폴더가 이미 추가되었습니다."
+        "uninstalling": "제거 중..."
       },
       "scripts": {
         "opened": "샘플 스크립트가 포함된 사용자 정의 스크립트 폴더를 열었습니다.",
@@ -676,8 +635,6 @@
       "actions": "동작",
       "pinCommand": "명령 고정",
       "unpinCommand": "명령 고정 해제",
-      "pinExtension": "확장 고정",
-      "unpinExtension": "확장 고정 해제",
       "disableCommand": "명령 비활성화",
       "moveUp": "위로 이동",
       "moveDown": "아래로 이동",
@@ -708,7 +665,6 @@
     },
     "badges": {
       "application": "애플리케이션",
-      "extension": "확장",
       "script": "스크립트",
       "settings": "설정",
       "quickLink": "빠른 링크",
@@ -729,16 +685,6 @@
       "noOutput": "(출력 없음)"
     }
   },
-  "extension": {
-    "setup": {
-      "title": "{name} 설정",
-      "description": "이 명령을 실행하기 전에 필수 설정을 추가하세요.",
-      "arguments": "인수",
-      "preferences": "환경설정",
-      "continue": "계속",
-      "selectOption": "옵션을 선택하세요"
-    }
-  },
   "cursorPrompt": {
     "placeholder": "AI에게 선택한 텍스트로 무엇을 할지 알려주세요...",
     "processing": "처리 중...",
@@ -748,54 +694,6 @@
     "accept": "수락",
     "submit": "제출",
     "enterToSubmit": "Enter"
-  },
-  "store": {
-    "title": "스토어",
-    "community": "커뮤니티",
-    "searchPlaceholder": "확장 검색...",
-    "installedFirst": "설치된 확장 프로그램이 먼저 나타납니다.",
-    "refresh": "새로고침",
-    "loading": "확장 카탈로그 로드 중...",
-    "noResults": "검색어와 일치하는 확장자가 없습니다.",
-    "noExtensions": "사용 가능한 확장 프로그램이 없습니다.",
-    "tryAgain": "다른 검색어로 다시 시도해 보세요.",
-    "refreshCatalog": "카탈로그를 새로 고치거나 잠시 후에 다시 시도하세요.",
-    "clearSearch": "검색 지우기",
-    "refreshButton": "카탈로그 새로 고침",
-    "installed": "설치됨",
-    "install": "확장 설치",
-    "update": "확장 프로그램 업데이트",
-    "uninstall": "확장 프로그램 제거",
-    "openReadme": "읽어보기 열기",
-    "viewSource": "소스 보기",
-    "installing": "확장 설치",
-    "installedSuccess": "확장 프로그램이 설치됨",
-    "installFailed": "설치 실패",
-    "tabs": {
-      "overview": "개요",
-      "commands": "명령",
-      "screenshots": "스크린샷",
-      "team": "팀"
-    },
-    "sections": {
-      "description": "설명",
-      "screenshots": "스크린샷",
-      "topCommands": "상위 명령",
-      "categories": "카테고리",
-      "noDescription": "설명이 제공되지 않았습니다.",
-      "noScreenshots": "선언된 스크린샷이 없습니다.",
-      "noScreenshotsAvailable": "이 확장 프로그램에 사용할 수 있는 스크린샷이 없습니다.",
-      "noCommands": "선언된 명령이 없습니다.",
-      "moreCommands": "+{count}개 추가 명령",
-      "noContributors": "선언된 기여자가 없습니다."
-    },
-    "actions": {
-      "title": "동작"
-    },
-    "errorBoundary": {
-      "title": "확장 스토어를 불러오는 중 문제가 발생했습니다.",
-      "retry": "다시 시도"
-    }
   },
   "canvas": {
     "searchPlaceholder": "캔버스 검색...",

@@ -1,8 +1,7 @@
 // The only view identifiers the local memory record may contain. They describe
-// which kind of view is mounted, never what it shows. Every extension is
-// recorded as 'extension'.
+// which kind of view is mounted, never what it shows.
 export const MEMORY_DIAGNOSTICS_VIEWS = [
-  'root', 'extension', 'extension-preferences', 'script-setup', 'script-output',
+  'root', 'script-setup', 'script-output',
   'clipboard', 'camera', 'schedule', 'cursor-prompt', 'web-search',
   'browser-results', 'notes-search', 'canvas-search', 'snippets', 'quick-links',
   'file-search', 'menu-item-search', 'ai-chat', 'app-uninstall', 'onboarding',

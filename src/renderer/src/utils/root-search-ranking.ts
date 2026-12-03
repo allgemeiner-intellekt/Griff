@@ -20,7 +20,6 @@ export type RootSearchSource =
 export type RootSearchSubtype =
   | 'app'
   | 'system-command'
-  | 'extension-command'
   | 'script-command'
   | 'quicklink'
   | 'file'
@@ -108,7 +107,6 @@ export const TIER_BOOST: Record<RootSearchSubtype, number> = {
   folder: 115,
   nickname: 145,
   quicklink: 105,
-  'extension-command': 85,
   'script-command': 85,
   'system-command': 75,
   'open-tab': 45,
