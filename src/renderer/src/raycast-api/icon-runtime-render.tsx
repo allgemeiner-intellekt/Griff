@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { isRaycastIconName, renderPhosphorIcon } from './icon-runtime-phosphor';
+import { isRaycastIconName, renderPhosphorIcon } from '../utils/phosphor-icons';
 import { isEmojiOrSymbol, renderTintedAssetIcon, resolveIconSrc, resolveTintColor } from './icon-runtime-assets';
 
 const fileIconCache = new Map<string, string | null>();

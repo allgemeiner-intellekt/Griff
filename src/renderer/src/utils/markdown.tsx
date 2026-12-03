@@ -1,6 +1,6 @@
 /**
- * raycast-api/detail-markdown.tsx
- * Purpose: Lightweight markdown renderer used by Detail and List.Item.Detail.
+ * utils/markdown.tsx
+ * Purpose: Lightweight markdown renderer shared by AI chat and extension Detail views.
  */
 
 import React, { useState } from 'react';

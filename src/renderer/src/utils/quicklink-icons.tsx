@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link2 } from 'lucide-react';
-import { renderPhosphorIcon } from '../raycast-api/icon-runtime-phosphor';
-import { RAYCAST_ICON_NAMES, type RaycastIconName } from '../raycast-api/raycast-icon-enum';
+import { renderPhosphorIcon } from './phosphor-icons';
+import { RAYCAST_ICON_NAMES, type RaycastIconName } from './raycast-icon-enum';
 
 type LucideIconComponent = React.ComponentType<{ className?: string; strokeWidth?: number }>;
 

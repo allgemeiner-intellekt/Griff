@@ -1,5 +1,5 @@
 /**
- * raycast-api/icon-runtime-phosphor.tsx
+ * utils/phosphor-icons.tsx
  * Purpose: Resolve Raycast icon keys to Phosphor icon components.
  */
 

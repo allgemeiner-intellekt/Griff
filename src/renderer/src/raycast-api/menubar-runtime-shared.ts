@@ -6,7 +6,7 @@
 import React, { createContext } from 'react';
 import { getMenuBarRuntimeDeps } from './menubar-runtime-config';
 import { resolveTintColor } from './icon-runtime-assets';
-import { renderPhosphorIconDataUrl, renderPhosphorIconDataUrlForNative } from './icon-runtime-phosphor';
+import { renderPhosphorIconDataUrl, renderPhosphorIconDataUrlForNative } from '../utils/phosphor-icons';
 
 export type MenuBarActionEvent = {
   type: 'left-click' | 'right-click';
