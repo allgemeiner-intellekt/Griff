@@ -1,7 +1,7 @@
 {
   "name": "griff",
-  "version": "1.0.0",
-  "description": "Griff: a personal macOS launcher with Raycast extension support, based on SuperCmd",
+  "version": "1.1.0",
+  "description": "Griff: a personal macOS launcher, based on SuperCmd",
   "author": "allgemeiner-intellekt (https://github.com/allgemeiner-intellekt)",
   "contributors": [
     "Shobhit Bhosure (https://x.com/nullbytes00)"
