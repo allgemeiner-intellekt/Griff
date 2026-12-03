@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
 
 async function importBundled(relativePath) {
   const result = await build({
@@ -23,7 +24,8 @@ const deeplinks = await importBundled('../src/main/app-deeplinks.ts');
 
 test('package identity is Griff and matches the runtime identity', () => {
   assert.equal(pkg.name, 'griff');
-  assert.equal(pkg.version, '1.0.0');
+  assert.equal(pkg.version, lock.version);
+  assert.equal(pkg.version, lock.packages[''].version);
   assert.equal(pkg.license, 'MIT');
   assert.equal(pkg.build.productName, identity.APP_NAME);
   assert.equal(pkg.build.appId, identity.APP_BUNDLE_ID);
@@ -40,7 +42,7 @@ test('installer is named Griff-<version>-arm64.dmg', () => {
     .replace('${version}', pkg.version)
     .replace('${arch}', 'arm64')
     .replace('${ext}', 'dmg');
-  assert.equal(name, 'Griff-1.0.0-arm64.dmg');
+  assert.equal(name, `Griff-${pkg.version}-arm64.dmg`);
 });
 
 test('no telemetry client is shipped', () => {
