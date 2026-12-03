@@ -13,7 +13,7 @@
 
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { ArrowLeft, Plus, ChevronLeft, ChevronRight, History, Trash2, Eraser, Sparkles, Copy, Check } from 'lucide-react';
-import { renderSimpleMarkdown } from '../raycast-api/detail-markdown';
+import { renderSimpleMarkdown } from '../utils/markdown';
 import type { AiMessage, AiConversation } from '../hooks/useAiChat';
 import ConfirmDeleteDialog from '../components/ConfirmDeleteDialog';
 import supercmdLogo from '../../../../supercmd.png';

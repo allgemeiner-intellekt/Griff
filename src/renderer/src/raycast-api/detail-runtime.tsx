@@ -5,7 +5,7 @@
 
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { normalizeScAssetUrl, resolveReadableTintColor, resolveTintColor, toScAssetUrl } from './icon-runtime-assets';
-import { renderSimpleMarkdown } from './detail-markdown';
+import { renderSimpleMarkdown } from '../utils/markdown';
 import { useI18n } from '../i18n';
 
 type ExtractedActionLike = {
