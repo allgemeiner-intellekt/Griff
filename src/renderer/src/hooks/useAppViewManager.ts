@@ -2,8 +2,7 @@
  * useAppViewManager.ts
  *
  * Central view-state machine for the launcher. Owns every boolean/object flag
- * that determines which screen is shown (extension, preference setup, script
- * command setup/output, clipboard, snippets, quick links, file search, cursor prompt,
+ * that determines which screen is shown (script command setup/output, clipboard, snippets, quick links, file search, cursor prompt,
  * camera, schedule, onboarding, AI mode).
  *
  * Key exports:
@@ -17,13 +16,7 @@
  */
 
 import { useState, useCallback, useRef } from 'react';
-import type { ExtensionBundle, CommandInfo } from '../../types/electron';
-
-export interface ExtensionPreferenceSetup {
-  bundle: ExtensionBundle;
-  values: Record<string, any>;
-  argumentValues: Record<string, any>;
-}
+import type { CommandInfo } from '../../types/electron';
 
 export interface ScriptCommandSetup {
   command: CommandInfo;
@@ -38,8 +31,6 @@ export interface ScriptCommandOutput {
 
 export interface AppViewManager {
   // View state
-  extensionView: ExtensionBundle | null;
-  extensionPreferenceSetup: ExtensionPreferenceSetup | null;
   scriptCommandSetup: ScriptCommandSetup | null;
   scriptCommandOutput: ScriptCommandOutput | null;
   showClipboardManager: boolean;
@@ -64,8 +55,6 @@ export interface AppViewManager {
   resetAllViews: () => void;
 
   // Transition functions (each resets other views first)
-  openExtensionView: (bundle: ExtensionBundle) => void;
-  openExtensionPreferenceSetup: (setup: ExtensionPreferenceSetup) => void;
   openScriptCommandSetup: (setup: ScriptCommandSetup) => void;
   openScriptCommandOutput: (output: ScriptCommandOutput) => void;
   openClipboardManager: (openedViaShortcut?: boolean) => void;
@@ -87,8 +76,6 @@ export interface AppViewManager {
   closeCurrentView: () => void;
 
   // Individual setters for partial updates (used when only one flag changes)
-  setExtensionView: React.Dispatch<React.SetStateAction<ExtensionBundle | null>>;
-  setExtensionPreferenceSetup: React.Dispatch<React.SetStateAction<ExtensionPreferenceSetup | null>>;
   setScriptCommandSetup: React.Dispatch<React.SetStateAction<ScriptCommandSetup | null>>;
   setScriptCommandOutput: React.Dispatch<React.SetStateAction<ScriptCommandOutput | null>>;
   setShowClipboardManager: React.Dispatch<React.SetStateAction<boolean>>;
@@ -111,8 +98,6 @@ export interface AppViewManager {
 }
 
 export function useAppViewManager(): AppViewManager {
-  const [extensionView, setExtensionView] = useState<ExtensionBundle | null>(null);
-  const [extensionPreferenceSetup, setExtensionPreferenceSetup] = useState<ExtensionPreferenceSetup | null>(null);
   const [scriptCommandSetup, setScriptCommandSetup] = useState<ScriptCommandSetup | null>(null);
   const [scriptCommandOutput, setScriptCommandOutput] = useState<ScriptCommandOutput | null>(null);
   const [showClipboardManager, setShowClipboardManager] = useState(false);
@@ -134,8 +119,6 @@ export function useAppViewManager(): AppViewManager {
   const [aiMode, setAiMode] = useState(false);
 
   const resetAllViews = useCallback(() => {
-    setExtensionView(null);
-    setExtensionPreferenceSetup(null);
     setScriptCommandSetup(null);
     setScriptCommandOutput(null);
     setShowClipboardManager(false);
@@ -156,16 +139,6 @@ export function useAppViewManager(): AppViewManager {
     setShowOnboarding(false);
     setAiMode(false);
   }, []);
-
-  const openExtensionView = useCallback((bundle: ExtensionBundle) => {
-    resetAllViews();
-    setExtensionView(bundle);
-  }, [resetAllViews]);
-
-  const openExtensionPreferenceSetup = useCallback((setup: ExtensionPreferenceSetup) => {
-    resetAllViews();
-    setExtensionPreferenceSetup(setup);
-  }, [resetAllViews]);
 
   const openScriptCommandSetup = useCallback((setup: ScriptCommandSetup) => {
     resetAllViews();
@@ -254,8 +227,6 @@ export function useAppViewManager(): AppViewManager {
   }, [resetAllViews]);
 
   return {
-    extensionView,
-    extensionPreferenceSetup,
     scriptCommandSetup,
     scriptCommandOutput,
     showClipboardManager,
@@ -278,8 +249,6 @@ export function useAppViewManager(): AppViewManager {
 
     resetAllViews,
 
-    openExtensionView,
-    openExtensionPreferenceSetup,
     openScriptCommandSetup,
     openScriptCommandOutput,
     openClipboardManager,
@@ -300,8 +269,6 @@ export function useAppViewManager(): AppViewManager {
     openAiMode,
     closeCurrentView,
 
-    setExtensionView,
-    setExtensionPreferenceSetup,
     setScriptCommandSetup,
     setScriptCommandOutput,
     setShowClipboardManager,

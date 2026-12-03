@@ -342,23 +342,6 @@ test('AI migration preserves plaintext and a malformed vault until the vault is 
   assert.equal(h.readVault().unrelated, opaqueEntry);
 });
 
-test('OAuth migration retains plaintext across failed retries and recovers after restart', (t) => {
-  const h = fixture(t, { encrypted: true });
-  const token = { accessToken: 'test-oauth-token', obtainedAt: '2026-01-01T00:00:00Z' };
-  const tokenPath = path.join(h.dir, 'oauth-tokens.json');
-  fs.writeFileSync(tokenPath, JSON.stringify({ provider: token }));
-  h.state.fault = 'write';
-  assert.deepEqual(h.settings.getOAuthToken('provider'), token);
-  h.settings.setOAuthToken('provider', token);
-  assert.deepEqual(JSON.parse(fs.readFileSync(tokenPath, 'utf8')).provider, token);
-  assert.equal(fs.existsSync(h.vaultPath), false);
-  h.state.fault = null;
-  h.settings.setOAuthToken('provider', token);
-  assert.deepEqual(JSON.parse(fs.readFileSync(tokenPath, 'utf8')).provider, { obtainedAt: token.obtainedAt });
-  h.restart();
-  assert.deepEqual(h.settings.getOAuthToken('provider'), token);
-});
-
 for (const [provider, model, expectedProvider, expectedModel] of [
   ['openai', '', 'openai', 'gpt-6.1-terra'],
   ['openai', 'openai-gpt-4o-mini', 'openai', 'openai-gpt-4o-mini'],

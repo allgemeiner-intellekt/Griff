@@ -48,7 +48,3 @@ export interface ClipboardQueryResult {
 /** `ignored`: nothing done. `changed`: the item no longer holds what the user saw. `missing`: no such item. `clipboard`: could not be written. `keystroke`: written, but not pasted. */
 export type ClipboardActivation = 'done' | 'ignored' | 'changed' | 'missing' | 'clipboard' | 'keystroke';
 
-export interface ClipboardOffsetContent {
-  text: string;
-  file?: string;
-}

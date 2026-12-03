@@ -9,13 +9,11 @@ import React, { useState, useEffect, useRef, useCallback, useMemo, useDeferredVa
 import supercmdLogo from '../../../supercmd.png';
 import type {
   CommandInfo,
-  ExtensionBundle,
   AppSettings,
   IndexedFileSearchResult,
   BrowserSearchSource,
   BrowserSearchResultGroupSetting,
 } from '../types/electron';
-import ExtensionView from './ExtensionView';
 import ClipboardManager from './ClipboardManager';
 import SnippetManager from './SnippetManager';
 import NotesSearchInline from './NotesSearchInline';
@@ -32,7 +30,6 @@ import { useClipboardSession } from './hooks/useClipboardSession';
 import { useMemoryDiagnosticsViews } from './hooks/useMemoryDiagnosticsViews';
 import { useAiChat } from './hooks/useAiChat';
 import { useCursorPrompt } from './hooks/useCursorPrompt';
-import { useMenuBarExtensions } from './hooks/useMenuBarExtensions';
 import { useBackgroundRefresh } from './hooks/useBackgroundRefresh';
 
 import { useBrowserSearch } from './hooks/useBrowserSearch';
@@ -45,38 +42,29 @@ import { useLauncherLocalSystemCommands } from './hooks/useLauncherLocalSystemCo
 import { useLauncherCommandExecution } from './hooks/useLauncherCommandExecution';
 import { useLauncherWindowShownHandler } from './hooks/useLauncherWindowShownHandler';
 import { useLauncherKeyboardControls } from './hooks/useLauncherKeyboardControls';
-import { AI_CHAT_STORAGE_KEY, LAST_EXT_KEY, LAST_LAUNCHER_QUERY_KEY, MAX_LAUNCHER_QUERY_HISTORY, MAX_RECENT_COMMANDS } from './utils/constants';
+import { AI_CHAT_STORAGE_KEY, LAST_LAUNCHER_QUERY_KEY, MAX_LAUNCHER_QUERY_HISTORY, MAX_RECENT_COMMANDS } from './utils/constants';
 import { applyBaseColor } from './utils/base-color';
-import { resetAccessToken } from './raycast-api';
 import {
   type MemoryFeedback,
   formatShortcutLabel,
   getCommandDisplayTitle,
 } from './utils/command-helpers';
 import {
-  collectLegacyExtensionPreferencesSnapshot,
   readJsonObject, writeJsonObject,
   getScriptCmdArgsKey,
-  hydrateExtensionBundlePreferences,
-  shouldOpenCommandSetup,
-  getMissingRequiredPreferences,
   getMissingRequiredScriptArguments, toScriptArgumentMapFromArray,
-  migrateExtensionPreferencesFromLocalStorage,
-  hydrateExtensionPreferencesFromSettings,
-} from './utils/extension-preferences';
+} from './utils/script-command-arguments';
 import { applyAppFontSize, getDefaultAppFontSize } from './utils/font-size';
 import { refreshThemeFromStorage, setForcedTheme } from './utils/theme';
 import { applyUiStyle } from './utils/ui-style';
 import ScriptCommandSetupView from './views/ScriptCommandSetupView';
 import ScriptCommandOutputView from './views/ScriptCommandOutputView';
-import ExtensionPreferenceSetupView from './views/ExtensionPreferenceSetupView';
 import AiChatView from './views/AiChatView';
 import CursorPromptView from './views/CursorPromptView';
 import AppUninstallView from './views/AppUninstallView';
 import BrowserResultsView from './views/BrowserResultsView';
 import WebSearchView from './views/WebSearchView';
 import LauncherMainView from './views/LauncherMainView';
-import HiddenExtensionRunners from './components/HiddenExtensionRunners';
 import DetachedOverlayRunners from './components/DetachedOverlayRunners';
 import LauncherViewShell from './components/LauncherViewShell';
 import type { LauncherContextMenuState } from './components/LauncherContextMenuOverlay';
@@ -189,12 +177,12 @@ const App: React.FC = () => {
     rootSearchRankingRef.current = rootSearchRanking;
   }, [rootSearchRanking]);
   const {
-    extensionView, extensionPreferenceSetup, scriptCommandSetup, scriptCommandOutput,
+    scriptCommandSetup, scriptCommandOutput,
     showClipboardManager, clipboardManagerOpenedViaShortcut, showSnippetManager, showNotesSearch, showCanvasSearch, showQuickLinkManager, showFileSearch, showCursorPrompt,
       showCamera, showSchedule, showWindowManager, showMenuItemSearch, showAppUninstall,   showOnboarding, aiMode,
     openOnboarding,  openClipboardManager,
     openSnippetManager, openNotesSearch, openCanvasSearch, openQuickLinkManager, openFileSearch, openCursorPrompt,  openCamera, openSchedule, openWindowManager, openMenuItemSearch, openAppUninstall,
-    setExtensionView, setExtensionPreferenceSetup, setScriptCommandSetup, setScriptCommandOutput,
+    setScriptCommandSetup, setScriptCommandOutput,
     setShowClipboardManager, setClipboardManagerOpenedViaShortcut, setShowSnippetManager, setShowNotesSearch, setShowCanvasSearch, setShowQuickLinkManager, setShowFileSearch, setShowCursorPrompt,
       setShowCamera, setShowSchedule, setShowWindowManager, setShowMenuItemSearch, setShowAppUninstall,
     setShowOnboarding, setAiMode,
@@ -212,14 +200,6 @@ const App: React.FC = () => {
   const [quickLinkEditId, setQuickLinkEditId] = useState<string | null>(null);
   const [quickLinkDynamicPrompt, setQuickLinkDynamicPrompt] =
     useState<QuickLinkDynamicPromptState | null>(null);
-  const {
-    menuBarExtensions,
-    backgroundNoViewRuns, setBackgroundNoViewRuns,
-    isMenuBarExtensionMounted,
-    hideMenuBarExtension,
-    hideMenuBarExtensionsForExtension,
-    upsertMenuBarExtension,
-  } = useMenuBarExtensions();
   const [selectedTextSnapshot, setSelectedTextSnapshot] = useState('');
   const [memoryFeedback, setMemoryFeedback] = useState<MemoryFeedback>(null);
   const [memoryActionLoading, setMemoryActionLoading] = useState(false);
@@ -288,15 +268,6 @@ const App: React.FC = () => {
     });
   }, []);
 
-  const queueNoViewBundleRun = useCallback((
-    bundle: ExtensionBundle,
-    launchType: 'userInitiated' | 'background' = 'userInitiated',
-    reportStatus = false
-  ) => {
-    const runId = `${bundle.extensionName || bundle.extName}/${bundle.commandName || bundle.cmdName}/${Date.now()}`;
-    setBackgroundNoViewRuns((prev) => [...prev, { runId, bundle, launchType, reportStatus }]);
-  }, [setBackgroundNoViewRuns]);
-
   const onExitAiMode = useCallback(() => {
     if (launcherViewMode === 'compact') {
       setSearchQuery('');
@@ -342,13 +313,8 @@ const App: React.FC = () => {
   const windowPresetCommandQueueRef = useRef<Promise<void>>(Promise.resolve());
   const lastWindowHiddenAtRef = useRef<number>(0);
   const directLaunchExpansionGuardUntilRef = useRef<number>(0);
-  // Holds a search query to restore after the window-shown reset, set by the
-  // hotkey no-view path when it needs to open the launcher with a pre-typed query.
-  const pendingWindowShownQueryRef = useRef<string | null>(null);
   const pinnedCommandsRef = useRef<string[]>([]);
   const pinnedFilesRef = useRef<string[]>([]);
-  const extensionViewRef = useRef<ExtensionBundle | null>(null);
-  extensionViewRef.current = extensionView;
   pinnedCommandsRef.current = pinnedCommands;
   pinnedFilesRef.current = pinnedFiles;
 
@@ -357,7 +323,7 @@ const App: React.FC = () => {
     setIsCompactCollapsed(false);
     void window.electron.resizeLauncherWindow(true);
 
-    // Extension/script direct launches are dispatched with executeJavaScript(),
+    // Script direct launches are dispatched with executeJavaScript(),
     // which can beat the async window-shown IPC reset. Retry briefly so the
     // direct launch remains expanded regardless of delivery order.
     [0, 80, 180].forEach((delayMs) => {
@@ -430,7 +396,6 @@ const App: React.FC = () => {
   // 0 = reset immediately on every reopen.
   const popToRootTimeoutMsRef = useRef<number>(DEFAULT_POP_TO_ROOT_TIMEOUT_SECONDS * 1000);
   const hasPersistableView = Boolean(
-    extensionView ||
     showClipboardManager ||
     showSnippetManager ||
     showQuickLinkManager ||
@@ -580,19 +545,6 @@ const App: React.FC = () => {
       const shouldShowOnboarding = !settings.hasSeenOnboarding;
       setShowOnboarding(shouldShowOnboarding);
       setOnboardingRequiresShortcutFix(shouldShowOnboarding && !shortcutStatus.ok);
-      // Mirror localStorage extension prefs into synced settings (one-shot
-      // per machine), then hydrate localStorage from any prefs synced from
-      // another Mac. Order matters: migrate first so this Mac's existing
-      // values are pushed up before we overwrite from the merged settings.
-      // Re-fetch settings post-migration — the snapshot above is stale once
-      // migration writes back, and hydrating against it would revert local
-      // values that just won the merge.
-      void migrateExtensionPreferencesFromLocalStorage()
-        .then(async () => {
-          const fresh = (await window.electron.getSettings()) as AppSettings;
-          hydrateExtensionPreferencesFromSettings(fresh);
-        })
-        .catch((err) => console.warn('Extension preferences sync init failed:', err));
     } catch (e) {
       console.error('Failed to load launcher preferences:', e);
       setPinnedCommands([]);
@@ -645,41 +597,6 @@ const App: React.FC = () => {
     }
   }, []);
 
-  // Restore last opened extension on initial mount (app restart)
-  useEffect(() => {
-    const saved = localStorage.getItem(LAST_EXT_KEY);
-    if (saved) {
-      try {
-        const { extName, cmdName } = JSON.parse(saved);
-        window.electron.runExtension(extName, cmdName).then(result => {
-          if (result && result.code) {
-            const hydrated = hydrateExtensionBundlePreferences(result);
-            if (hydrated.mode === 'no-view') {
-              localStorage.removeItem(LAST_EXT_KEY);
-            }
-            if (shouldOpenCommandSetup(hydrated)) {
-              setShowFileSearch(false);
-              setExtensionPreferenceSetup({
-                bundle: hydrated,
-                values: { ...(hydrated.preferences || {}) },
-                argumentValues: { ...((hydrated as any).launchArguments || {}) },
-              });
-            } else {
-              setShowFileSearch(false);
-              setExtensionView(hydrated);
-            }
-          } else {
-            localStorage.removeItem(LAST_EXT_KEY);
-          }
-        }).catch(() => {
-          localStorage.removeItem(LAST_EXT_KEY);
-        });
-      } catch {
-        localStorage.removeItem(LAST_EXT_KEY);
-      }
-    }
-  }, []);
-
   // Mount-only initial load — must NOT re-run when callbacks are recreated
   // or the loading flash triggers on every aiStreaming state change.
   useEffect(() => {
@@ -703,15 +620,9 @@ const App: React.FC = () => {
     return cleanup;
   }, [fetchCommands]);
 
-  const requestPendingInlineArgumentFocusRef = useRef<() => void>(() => {});
-  const requestPendingInlineArgumentFocus = useCallback(() => {
-    requestPendingInlineArgumentFocusRef.current();
-  }, []);
-
   useLauncherWindowShownHandler({
     hasPersistableView,
     directLaunchExpansionGuardUntilRef,
-    pendingWindowShownQueryRef,
     popToRootTimeoutMsRef,
     lastWindowHiddenAtRef,
     commandsRef,
@@ -719,7 +630,6 @@ const App: React.FC = () => {
     inputRef,
 
     expandLauncherForDirectLaunch,
-    requestPendingInlineArgumentFocus,
     exitAiMode,
     resetCursorPromptState,
     fetchCommands,
@@ -746,7 +656,6 @@ const App: React.FC = () => {
     setShowQuickLinkManager,
     setScriptCommandSetup,
     setScriptCommandOutput,
-    setExtensionView,
     setBrowserResultsViewQuery,
     setShowSnippetManager,
     setShowFileSearch,
@@ -760,8 +669,6 @@ const App: React.FC = () => {
 
     setShowSchedule,
 
-    setSearchQuery,
-    setSelectedIndex,
     setIsCompactCollapsed,
     refreshBrowserOpenTabs: browserSearch.refreshOpenTabs,
     refreshBrowserEntries: browserSearch.refreshBrowserEntries,
@@ -777,10 +684,6 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const cleanup = window.electron.onSettingsUpdated?.((settings: AppSettings) => {
-      // Settings broadcasts fire for in-app saves AND for external sync
-      // changes (cloud watcher → reload → broadcast). Re-hydrate localStorage
-      // so any prefs delivered from another Mac take effect immediately.
-      hydrateExtensionPreferencesFromSettings(settings);
       applyAppFontSize(settings.fontSize);
       applyUiStyle(settings.uiStyle || 'default');
       applyBaseColor(settings.baseColor || '#101113');
@@ -821,123 +724,6 @@ const App: React.FC = () => {
       return;
     }
   }, [showOnboarding]);
-
-  // Listen for OAuth logout events from the settings window.
-  // When the user clicks "Logout" in settings, clear the in-memory token
-  // and reset the extension view so the auth prompt shows on next launch.
-  useEffect(() => {
-    const cleanup = window.electron.onOAuthLogout?.((provider: string) => {
-      try {
-        localStorage.removeItem(`sc-oauth-token:${provider}`);
-      } catch {}
-      // Clear the in-memory OAuth token and tear down the extension view
-      // so the auth prompt shows on next launch.
-      resetAccessToken();
-      setExtensionView(null);
-      localStorage.removeItem(LAST_EXT_KEY);
-    });
-    return cleanup;
-  }, [setExtensionView]);
-
-  useEffect(() => {
-    const onLaunchBundle = (event: Event) => {
-      const custom = event as CustomEvent<{
-        bundle?: ExtensionBundle;
-        launchOptions?: { type?: string };
-        source?: { commandMode?: string; extensionName?: string; commandName?: string };
-      }>;
-      const incoming = custom.detail?.bundle;
-      if (!incoming) return;
-
-      const hydrated = hydrateExtensionBundlePreferences(incoming);
-      const launchType = custom.detail?.launchOptions?.type || 'userInitiated';
-      const sourceMode = custom.detail?.source?.commandMode || '';
-
-      if (hydrated.mode === 'menu-bar') {
-        upsertMenuBarExtension(hydrated, { remount: launchType === 'background' });
-        return;
-      }
-
-      if (launchType === 'background') {
-        if (hydrated.mode === 'no-view') {
-          queueNoViewBundleRun(hydrated, 'background');
-        }
-        // Background launches from menu-bar runners (e.g. pomodoro auto
-        // transitions) must not hijack the launcher into a view command —
-        // the user didn't ask for it. Silent drop.
-        return;
-      }
-
-      // Hotkey-triggered no-view commands: run silently without showing the launcher.
-      // If the command has argument definitions, ALWAYS open the launcher with the
-      // command name pre-typed so the user can review/fill args before running.
-      // Only run silently when the command has no arguments (and prefs are all filled).
-      if (sourceMode === 'hotkey' && hydrated.mode === 'no-view') {
-        const hasRequiredArgDefs = (hydrated.commandArgumentDefinitions || []).some(d => !!d.required);
-        const hasMissingPrefs = getMissingRequiredPreferences(hydrated).length > 0;
-        if (hasRequiredArgDefs || hasMissingPrefs) {
-          const cmdTitle = hydrated.title || hydrated.commandName || hydrated.cmdName || '';
-          pendingWindowShownQueryRef.current = cmdTitle;
-          void window.electron.showWindow();
-          setShowFileSearch(false);
-          setExtensionPreferenceSetup(null);
-        } else {
-          // No-view hotkey commands never call showWindow(), so Griff never
-          // takes focus — the user's active app keeps focus throughout.
-          // activateLastFrontmostApp() is intentionally NOT called here: it
-          // uses stale lastFrontmostApp data and can activate the wrong app.
-          queueNoViewBundleRun(hydrated, 'userInitiated', true);
-        }
-        return;
-      }
-
-      // Bundles dispatched from a menu-bar runner (e.g. clicking a tray menu
-      // item that calls launchCommand) reach here while the launcher window
-      // is hidden. expandLauncherForDirectLaunch only resizes — it does not
-      // show the window — so we must explicitly call showWindow() for these
-      // user-initiated launches, otherwise the click silently no-ops.
-      const needsWindowShow = sourceMode === 'menu-bar' && hydrated.mode !== 'no-view';
-
-      if (shouldOpenCommandSetup(hydrated)) {
-        if (needsWindowShow) void window.electron.showWindow();
-        expandLauncherForDirectLaunch();
-        setShowFileSearch(false);
-        setExtensionPreferenceSetup({
-          bundle: hydrated,
-          values: { ...(hydrated.preferences || {}) },
-          argumentValues: { ...((hydrated as any).launchArguments || {}) },
-        });
-      } else if (hydrated.mode === 'no-view') {
-        queueNoViewBundleRun(hydrated, 'userInitiated');
-      } else {
-        if (needsWindowShow) void window.electron.showWindow();
-        expandLauncherForDirectLaunch();
-        setShowFileSearch(false);
-        setExtensionView(hydrated);
-      }
-    };
-
-    window.addEventListener('sc-launch-extension-bundle', onLaunchBundle as EventListener);
-    return () => window.removeEventListener('sc-launch-extension-bundle', onLaunchBundle as EventListener);
-  }, [expandLauncherForDirectLaunch, queueNoViewBundleRun, upsertMenuBarExtension]);
-
-  // Tear down per-extension renderer state whenever ANY uninstall path completes
-  // (launcher action, settings tab, store tab). Without this the in-memory bundle
-  // outlives the on-disk delete: its setInterval keeps firing, and the menu-bar
-  // tray + scheduled re-runs in useBackgroundRefresh keep re-mounting it, even
-  // though run-extension now fails with "Extension directory not found".
-  useEffect(() => {
-    const cleanup = window.electron.onExtensionUninstalled?.((extensionName: string) => {
-      hideMenuBarExtensionsForExtension(extensionName);
-      setBackgroundNoViewRuns((prev) =>
-        prev.filter((run) => {
-          const runExt = (run.bundle.extName || run.bundle.extensionName || '').trim();
-          return runExt !== extensionName;
-        })
-      );
-    });
-    return cleanup;
-  }, [hideMenuBarExtensionsForExtension, setBackgroundNoViewRuns]);
 
   useEffect(() => {
     const onRunScript = (event: Event) => {
@@ -997,11 +783,6 @@ const App: React.FC = () => {
   useBackgroundRefresh({
     commands,
     fetchCommands,
-    isMenuBarCommandActive: useCallback(
-      (extName: string, cmdName: string) =>
-        isMenuBarExtensionMounted({ extName, cmdName }),
-      [isMenuBarExtensionMounted],
-    ),
   });
 
   useEffect(() => {
@@ -1132,39 +913,6 @@ const App: React.FC = () => {
     ]
   );
 
-  const uninstallExtensionCommand = useCallback(
-    async (command: CommandInfo) => {
-      if (command.category !== 'extension' || !command.path) return;
-      const rawPath = String(command.path || '').trim();
-      const separatorIndex = rawPath.indexOf('/');
-      const extName = separatorIndex > 0 ? rawPath.slice(0, separatorIndex).trim() : '';
-      if (!extName) return;
-      // Live menu-bar / background runner teardown happens via the
-      // `extension-uninstalled` IPC broadcast (see effect below) so it covers
-      // settings + store uninstall paths uniformly. We only need to update
-      // launcher-local pinned/recent state here.
-      await window.electron.uninstallExtension(extName);
-      await updatePinnedCommands(pinnedCommands.filter((id) => id !== command.id));
-      const nextRecent = recentCommands.filter((id) => id !== command.id);
-      const { [command.id]: _removed, ...nextLaunchCounts } = recentCommandLaunchCounts;
-      setRecentCommands(nextRecent);
-      setRecentCommandLaunchCounts(nextLaunchCounts);
-      await saveLauncherPreferences({
-        recentCommands: nextRecent,
-        recentCommandLaunchCounts: nextLaunchCounts,
-      });
-      await fetchCommands();
-    },
-    [
-      pinnedCommands,
-      recentCommands,
-      recentCommandLaunchCounts,
-      updatePinnedCommands,
-      saveLauncherPreferences,
-      fetchCommands,
-    ]
-  );
-
   const movePinnedCommand = useCallback(
     async (command: CommandInfo, direction: 'up' | 'down') => {
       const idx = pinnedCommands.indexOf(command.id);
@@ -1212,10 +960,10 @@ const App: React.FC = () => {
   }, [contextMenu]);
 
   useEffect(() => {
-    if (!showActions && !contextMenu && !quickLinkDynamicPrompt && !bookmarkNicknamePrompt && !aiMode && !extensionView && !showClipboardManager && !showSnippetManager && !showNotesSearch && !showQuickLinkManager && !showFileSearch && !showMenuItemSearch && !showCursorPrompt && !showCamera && !showSchedule && !showWindowManager && !showAppUninstall && !showOnboarding && browserResultsViewQuery === null && webSearchQuery === null) {
+    if (!showActions && !contextMenu && !quickLinkDynamicPrompt && !bookmarkNicknamePrompt && !aiMode && !showClipboardManager && !showSnippetManager && !showNotesSearch && !showQuickLinkManager && !showFileSearch && !showMenuItemSearch && !showCursorPrompt && !showCamera && !showSchedule && !showWindowManager && !showAppUninstall && !showOnboarding && browserResultsViewQuery === null && webSearchQuery === null) {
       restoreLauncherFocus();
     }
-  }, [showActions, contextMenu, quickLinkDynamicPrompt, bookmarkNicknamePrompt, aiMode, extensionView, showClipboardManager, showSnippetManager, showNotesSearch, showQuickLinkManager, showFileSearch, showMenuItemSearch, showCursorPrompt,   showCamera, showSchedule, showWindowManager, showAppUninstall, showOnboarding,  browserResultsViewQuery, webSearchQuery, restoreLauncherFocus]);
+  }, [showActions, contextMenu, quickLinkDynamicPrompt, bookmarkNicknamePrompt, aiMode, showClipboardManager, showSnippetManager, showNotesSearch, showQuickLinkManager, showFileSearch, showMenuItemSearch, showCursorPrompt,   showCamera, showSchedule, showWindowManager, showAppUninstall, showOnboarding,  browserResultsViewQuery, webSearchQuery, restoreLauncherFocus]);
 
   const isLauncherModeActive =
     !showActions &&
@@ -1223,7 +971,6 @@ const App: React.FC = () => {
     !quickLinkDynamicPrompt &&
     !bookmarkNicknamePrompt &&
     !aiMode &&
-    !extensionView &&
     !showClipboardManager &&
     !showSnippetManager &&
     !showNotesSearch &&
@@ -1566,13 +1313,7 @@ const App: React.FC = () => {
   const {
     inlineArgumentLaneRef,
     inlineArgumentClusterRef,
-    inlineArgumentInputRefs,
     inlineQuickLinkInputRefs,
-
-    selectedExtensionArgumentDefinitions,
-    selectedInlineExtensionArgumentDefinitions,
-    selectedInlineExtensionArgumentValues,
-    hasSelectedExtensionOverflowArguments,
 
     selectedQuickLinkId,
     selectedQuickLinkDynamicFields,
@@ -1588,11 +1329,7 @@ const App: React.FC = () => {
     inlineQuickLinkDynamicFieldsById,
     inlineQuickLinkDynamicValuesById,
 
-    requestPendingInlineArgumentFocus: requestPendingInlineArgumentFocusImpl,
     getDynamicFieldsForQuickLink,
-    updateInlineExtensionArgumentValue,
-    clearInlineExtensionArgumentsForCommand,
-    getInlineExtensionArgumentsForCommand,
     updateInlineQuickLinkDynamicValue,
     clearInlineQuickLinkDynamicValuesForId,
   } = useLauncherInlineArguments({
@@ -1602,7 +1339,6 @@ const App: React.FC = () => {
     isLauncherModeActive,
     inputRef,
   });
-  requestPendingInlineArgumentFocusRef.current = requestPendingInlineArgumentFocusImpl;
 
   useEffect(() => {
     itemRefs.current = itemRefs.current.slice(0, displayCommands.length + calcOffset);
@@ -1804,17 +1540,6 @@ const App: React.FC = () => {
   // registered.  Main waits for this before dispatching the initial
   // window-shown / run-system-command messages so they are never lost.
   useEffect(() => {
-    const legacySnapshot = collectLegacyExtensionPreferencesSnapshot();
-    if (
-      Object.keys(legacySnapshot.extensions).length === 0 &&
-      Object.keys(legacySnapshot.commands).length === 0
-    ) {
-      return;
-    }
-    void window.electron.mergeExtensionPreferencesSnapshot(legacySnapshot);
-  }, []);
-
-  useEffect(() => {
     try {
       const raw = localStorage.getItem(AI_CHAT_STORAGE_KEY);
       if (!raw) return;
@@ -1837,7 +1562,6 @@ const App: React.FC = () => {
   const {
     runScriptCommand,
     executeQuickLinkCommand,
-    executeExtensionCommand,
   } = useLauncherCommandExecution({
     fetchCommands,
     updateRecentCommands,
@@ -1846,8 +1570,6 @@ const App: React.FC = () => {
     setContextMenu,
     setScriptCommandSetup,
     setScriptCommandOutput,
-    setExtensionPreferenceSetup,
-    setExtensionView,
     inputRef,
     getDynamicFieldsForQuickLink,
     inlineQuickLinkDynamicValuesById,
@@ -1856,12 +1578,6 @@ const App: React.FC = () => {
     inlineQuickLinkInputRefs,
     clearInlineQuickLinkDynamicValuesForId,
     setQuickLinkDynamicPrompt,
-    getInlineExtensionArgumentsForCommand,
-    clearInlineExtensionArgumentsForCommand,
-    queueNoViewBundleRun,
-    isMenuBarExtensionMounted,
-    hideMenuBarExtension,
-    upsertMenuBarExtension,
   });
 
   const cancelQuickLinkDynamicPrompt = useCallback(() => {
@@ -2035,12 +1751,6 @@ const App: React.FC = () => {
         return;
       }
 
-      if (command.category === 'extension' && command.path) {
-        await executeExtensionCommand(command);
-        await recordRootSearchLaunch(command, launchQuery);
-        return;
-      }
-
       if (command.category === 'script') {
         if (command.needsConfirmation) {
           const ok = window.confirm(`Run "${command.title}"?`);
@@ -2092,14 +1802,6 @@ const App: React.FC = () => {
   const handleCommandRowClick = useCallback(
     async (command: CommandInfo, absoluteIndex: number, event?: React.MouseEvent<HTMLDivElement>) => {
       const isAlreadySelected = absoluteIndex === selectedIndex;
-
-      const hasInlineExtensionArguments =
-        command.category === 'extension' &&
-        (command.commandArgumentDefinitions || []).some((definition) => Boolean(definition?.name));
-      if (!isAlreadySelected && hasInlineExtensionArguments) {
-        setSelectedIndex(absoluteIndex);
-        return;
-      }
 
       const quickLinkId = getQuickLinkIdFromCommandId(command.id);
       if (!isAlreadySelected && quickLinkId) {
@@ -2228,7 +1930,6 @@ const App: React.FC = () => {
     copyCommandDeeplink,
     pinToggleForCommand,
     disableCommand,
-    uninstallExtensionCommand,
     movePinnedCommand,
     fetchCommands,
     openQuickLinkManager,
@@ -2238,14 +1939,6 @@ const App: React.FC = () => {
     restoreLauncherFocus,
     t,
   });
-
-  const hiddenExtensionRunners = (
-    <HiddenExtensionRunners
-      menuBarExtensions={menuBarExtensions}
-      backgroundNoViewRuns={backgroundNoViewRuns}
-      setBackgroundNoViewRuns={setBackgroundNoViewRuns}
-    />
-  );
 
   const detachedOverlayRunners = (
     <DetachedOverlayRunners
@@ -2270,12 +1963,7 @@ const App: React.FC = () => {
     />
   );
 
-  const alwaysMountedRunners = (
-    <>
-      {hiddenExtensionRunners}
-      {detachedOverlayRunners}
-    </>
-  );
+  const alwaysMountedRunners = detachedOverlayRunners;
   const launcherBackgroundImageUrl = toFileUrl(launcherBackgroundImagePath);
   const shouldUseBackgroundEverywhere = Boolean(launcherBackgroundImageUrl) && launcherBackgroundImageEverywhere;
   const isGlassyTheme =
@@ -2293,12 +1981,10 @@ const App: React.FC = () => {
     handleLauncherInputChange,
     copyCalculatorResult,
     showCompactLauncher,
-    handleInlineExtensionArgumentChange,
     handleInlineQuickLinkDynamicValueChange,
   } = useLauncherKeyboardControls({
     inputRef,
     isLauncherModeActiveRef,
-    inlineArgumentInputRefs,
     inlineQuickLinkInputRefs,
     displayCommands,
     selectedCommand,
@@ -2312,7 +1998,6 @@ const App: React.FC = () => {
     aiAvailable,
     shouldHideAskAi,
     isShowingInlineArgumentInputs,
-    selectedInlineExtensionArgumentDefinitions,
     selectedInlineQuickLinkDynamicFields,
     selectedQuickLinkId,
     showActions,
@@ -2335,7 +2020,6 @@ const App: React.FC = () => {
     submitBrowserSearch,
     pinToggleForCommand,
     disableCommand,
-    uninstallExtensionCommand,
     movePinnedCommand,
     showFileResultDetailsByPath,
     revealFileResultByPath,
@@ -2343,7 +2027,6 @@ const App: React.FC = () => {
     pinToggleForFile,
     copyCommandDeeplink,
     openAppUninstall,
-    updateInlineExtensionArgumentValue,
     updateInlineQuickLinkDynamicValue,
   });
 
@@ -2351,8 +2034,6 @@ const App: React.FC = () => {
   useMemoryDiagnosticsViews([
     { view: 'script-setup', mounted: Boolean(scriptCommandSetup) },
     { view: 'script-output', mounted: Boolean(scriptCommandOutput) },
-    { view: 'extension-preferences', mounted: Boolean(extensionPreferenceSetup) },
-    { view: 'extension', mounted: Boolean(extensionView) },
     { view: 'clipboard', mounted: Boolean(showClipboardManager) },
     { view: 'camera', mounted: Boolean(showCamera) },
     { view: 'schedule', mounted: Boolean(showSchedule) },
@@ -2405,95 +2086,6 @@ const App: React.FC = () => {
           setSelectedIndex(0);
         }}
       />
-    );
-  }
-
-  // ─── Extension Preferences Setup ────────────────────────────────
-  if (extensionPreferenceSetup) {
-    return (
-      <ExtensionPreferenceSetupView
-        setup={extensionPreferenceSetup}
-        alwaysMountedRunners={alwaysMountedRunners}
-        onBack={() => {
-          setExtensionPreferenceSetup(null);
-          setScriptCommandSetup(null);
-          setScriptCommandOutput(null);
-          setSearchQuery('');
-          setSelectedIndex(0);
-        }}
-        onLaunchExtension={(updatedBundle) => {
-          setExtensionPreferenceSetup(null);
-          setScriptCommandSetup(null);
-          setScriptCommandOutput(null);
-          if (updatedBundle.mode === 'no-view') {
-            queueNoViewBundleRun(updatedBundle, 'userInitiated');
-            localStorage.removeItem(LAST_EXT_KEY);
-            return;
-          }
-          setExtensionView(updatedBundle);
-          const extName = updatedBundle.extName || (updatedBundle as any).extensionName || '';
-          const cmdName = updatedBundle.cmdName || (updatedBundle as any).commandName || '';
-          if (updatedBundle.mode === 'view') {
-            localStorage.setItem(LAST_EXT_KEY, JSON.stringify({ extName, cmdName }));
-          } else {
-            localStorage.removeItem(LAST_EXT_KEY);
-          }
-        }}
-        onLaunchMenuBar={(updatedBundle) => {
-          setExtensionPreferenceSetup(null);
-          setScriptCommandSetup(null);
-          setScriptCommandOutput(null);
-          if (isMenuBarExtensionMounted(updatedBundle)) {
-            hideMenuBarExtension(updatedBundle);
-          } else {
-            upsertMenuBarExtension(updatedBundle);
-          }
-          window.electron.hideWindow();
-          localStorage.removeItem(LAST_EXT_KEY);
-        }}
-        setExtensionPreferenceSetup={setExtensionPreferenceSetup}
-      />
-    );
-  }
-
-  // ─── Extension view mode ──────────────────────────────────────────
-  if (extensionView) {
-    return (
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-        className="extension-runtime-shell"
-      >
-        <ExtensionView
-          code={extensionView.code}
-          title={extensionView.title}
-          mode={extensionView.mode}
-          error={(extensionView as any).error}
-          extensionName={(extensionView as any).extensionName || extensionView.extName}
-          extensionDisplayName={(extensionView as any).extensionDisplayName}
-          extensionIconDataUrl={(extensionView as any).extensionIconDataUrl}
-          commandName={(extensionView as any).commandName || extensionView.cmdName}
-          assetsPath={(extensionView as any).assetsPath}
-          supportPath={(extensionView as any).supportPath}
-          owner={(extensionView as any).owner}
-          preferences={(extensionView as any).preferences}
-          preferenceDefinitions={(extensionView as any).preferenceDefinitions}
-          launchArguments={(extensionView as any).launchArguments}
-          launchContext={(extensionView as any).launchContext}
-          fallbackText={(extensionView as any).fallbackText}
-          launchType={(extensionView as any).launchType}
-          onClose={() => {
-            setExtensionView(null);
-            localStorage.removeItem(LAST_EXT_KEY);
-            setSearchQuery('');
-            setSelectedIndex(0);
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-        />
-      </LauncherViewShell>
     );
   }
 
@@ -2912,7 +2504,6 @@ const App: React.FC = () => {
 
       inlineArgumentLaneRef={inlineArgumentLaneRef}
       inlineArgumentClusterRef={inlineArgumentClusterRef}
-      inlineArgumentInputRefs={inlineArgumentInputRefs}
       inlineQuickLinkInputRefs={inlineQuickLinkInputRefs}
 
       inputRef={inputRef}
@@ -2925,12 +2516,6 @@ const App: React.FC = () => {
 
       inlineArgumentStartPx={inlineArgumentStartPx}
       selectedInlineArgumentLeadingIcon={selectedInlineArgumentLeadingIcon}
-
-      selectedInlineExtensionArgumentDefinitions={selectedInlineExtensionArgumentDefinitions}
-      selectedInlineExtensionArgumentValues={selectedInlineExtensionArgumentValues}
-      hasSelectedExtensionOverflowArguments={hasSelectedExtensionOverflowArguments}
-      selectedExtensionOverflowCount={selectedExtensionArgumentDefinitions.length - selectedInlineExtensionArgumentDefinitions.length}
-      onInlineExtensionArgumentChange={handleInlineExtensionArgumentChange}
 
       selectedQuickLinkId={selectedQuickLinkId}
       selectedInlineQuickLinkDynamicFields={selectedInlineQuickLinkDynamicFields}

@@ -23,7 +23,6 @@ type LauncherMainViewProps = {
 
   inlineArgumentLaneRef: React.RefObject<HTMLDivElement>;
   inlineArgumentClusterRef: React.RefObject<HTMLDivElement>;
-  inlineArgumentInputRefs: React.MutableRefObject<(HTMLInputElement | HTMLSelectElement | null)[]>;
   inlineQuickLinkInputRefs: React.MutableRefObject<(HTMLInputElement | null)[]>;
 
   inputRef: React.RefObject<HTMLInputElement>;
@@ -37,11 +36,6 @@ type LauncherMainViewProps = {
   inlineArgumentStartPx: number | null;
   selectedInlineArgumentLeadingIcon: React.ReactNode;
 
-  selectedInlineExtensionArgumentDefinitions: CommandInfo['commandArgumentDefinitions'];
-  selectedInlineExtensionArgumentValues: Record<string, string>;
-  hasSelectedExtensionOverflowArguments: boolean;
-  selectedExtensionOverflowCount: number;
-  onInlineExtensionArgumentChange: (argumentName: string, value: string) => void;
 
   selectedQuickLinkId: string | null;
   selectedInlineQuickLinkDynamicFields: QuickLinkDynamicField[];
@@ -123,7 +117,6 @@ const LauncherMainView: React.FC<LauncherMainViewProps> = ({
   backgroundOpacityPercent,
   inlineArgumentLaneRef,
   inlineArgumentClusterRef,
-  inlineArgumentInputRefs,
   inlineQuickLinkInputRefs,
   inputRef,
   searchPlaceholder,
@@ -134,11 +127,6 @@ const LauncherMainView: React.FC<LauncherMainViewProps> = ({
   onSearchKeyDown,
   inlineArgumentStartPx,
   selectedInlineArgumentLeadingIcon,
-  selectedInlineExtensionArgumentDefinitions,
-  selectedInlineExtensionArgumentValues,
-  hasSelectedExtensionOverflowArguments,
-  selectedExtensionOverflowCount,
-  onInlineExtensionArgumentChange,
   selectedQuickLinkId,
   selectedInlineQuickLinkDynamicFields,
   selectedInlineQuickLinkDynamicValues,
@@ -210,7 +198,6 @@ const LauncherMainView: React.FC<LauncherMainViewProps> = ({
       <LauncherSearchHeader
         inlineArgumentLaneRef={inlineArgumentLaneRef}
         inlineArgumentClusterRef={inlineArgumentClusterRef}
-        inlineArgumentInputRefs={inlineArgumentInputRefs}
         inlineQuickLinkInputRefs={inlineQuickLinkInputRefs}
         inputRef={inputRef}
         placeholder={searchPlaceholder}
@@ -221,11 +208,6 @@ const LauncherMainView: React.FC<LauncherMainViewProps> = ({
         onKeyDown={onSearchKeyDown}
         inlineArgumentStartPx={inlineArgumentStartPx}
         selectedInlineArgumentLeadingIcon={selectedInlineArgumentLeadingIcon}
-        selectedInlineExtensionArgumentDefinitions={selectedInlineExtensionArgumentDefinitions}
-        selectedInlineExtensionArgumentValues={selectedInlineExtensionArgumentValues}
-        hasSelectedExtensionOverflowArguments={hasSelectedExtensionOverflowArguments}
-        selectedExtensionOverflowCount={selectedExtensionOverflowCount}
-        onInlineExtensionArgumentChange={onInlineExtensionArgumentChange}
         selectedQuickLinkId={selectedQuickLinkId}
         selectedInlineQuickLinkDynamicFields={selectedInlineQuickLinkDynamicFields}
         selectedInlineQuickLinkDynamicValues={selectedInlineQuickLinkDynamicValues}

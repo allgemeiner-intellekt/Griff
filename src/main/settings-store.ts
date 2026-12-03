@@ -12,7 +12,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { getNativeBinaryPath } from './native-binary';
-import { getSecret, setSecret, deleteSecret } from './safe-storage';
+import { getSecret, setSecret } from './safe-storage';
 
 // AI settings fields whose values should never live in plain text on disk.
 // Read/written through the safe-storage vault. Legacy plain-text values still
@@ -32,10 +32,6 @@ type SensitiveAIKey = (typeof SENSITIVE_AI_KEYS)[number];
 
 function aiVaultKey(field: SensitiveAIKey): string {
   return `ai.${field}`;
-}
-
-function oauthVaultKey(provider: string): string {
-  return `oauth.${provider}`;
 }
 
 export interface AISettings {
@@ -1935,176 +1931,6 @@ function rearmSettingsWatcher(): void {
   if (!watcherPath && !activeSettingsWatcher) return; // never started — leave it
   watcherReattachAttempts = 0;
   startSettingsWatcher();
-}
-
-// ─── OAuth Token Store ────────────────────────────────────────────
-// Tokens are encrypted per-provider in the safe-storage vault under
-// `oauth.<provider>`. `oauth-tokens.json` is kept as a provider-name index
-// (no secrets) so we can still enumerate providers without decrypting, and
-// so legacy plain-text token files from previous versions are automatically
-// migrated into the vault on first load.
-
-interface OAuthTokenEntry {
-  accessToken: string;
-  tokenType?: string;
-  scope?: string;
-  expiresIn?: number;
-  obtainedAt: string;
-}
-
-let oauthTokensCache: Record<string, OAuthTokenEntry> | null = null;
-let oauthIndexCache: string[] | null = null;
-// Providers whose vault writes failed; we keep their plaintext entries on
-// disk verbatim until a future write succeeds. Callers must NOT rewrite
-// oauth-tokens.json without merging this map back in.
-let unmigratedOAuthCache: Record<string, OAuthTokenEntry> | null = null;
-
-function getOAuthTokensPath(): string {
-  return path.join(app.getPath('userData'), 'oauth-tokens.json');
-}
-
-function decodeOAuthSecret(serialized: string): OAuthTokenEntry | null {
-  if (!serialized) return null;
-  try {
-    const parsed = JSON.parse(serialized);
-    if (parsed && typeof parsed === 'object' && typeof parsed.accessToken === 'string') {
-      return parsed as OAuthTokenEntry;
-    }
-  } catch {
-    // fall through
-  }
-  return null;
-}
-
-function isLegacyPlainTextEntry(value: unknown): value is OAuthTokenEntry {
-  return (
-    !!value &&
-    typeof value === 'object' &&
-    typeof (value as OAuthTokenEntry).accessToken === 'string' &&
-    (value as OAuthTokenEntry).accessToken.length > 0
-  );
-}
-
-function loadOAuthTokens(): Record<string, OAuthTokenEntry> {
-  if (oauthTokensCache) return oauthTokensCache;
-
-  const tokens: Record<string, OAuthTokenEntry> = {};
-  const providers = new Set<string>();
-  const unmigrated: Record<string, OAuthTokenEntry> = {};
-  let needsIndexRewrite = false;
-
-  let parsedFile: Record<string, unknown> = {};
-  try {
-    const raw = fs.readFileSync(getOAuthTokensPath(), 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      parsedFile = parsed as Record<string, unknown>;
-    }
-  } catch {
-    // missing file is fine
-  }
-
-  for (const [provider, value] of Object.entries(parsedFile)) {
-    if (!provider) continue;
-    if (isLegacyPlainTextEntry(value)) {
-      // Plaintext on disk is authoritative — overwrite any existing vault
-      // entry (downgrade-then-upgrade conflict). Only redact disk after
-      // a confirmed vault write.
-      const ok = setSecret(oauthVaultKey(provider), JSON.stringify(value));
-      tokens[provider] = value;
-      if (ok) {
-        providers.add(provider);
-        needsIndexRewrite = true;
-      } else {
-        console.warn(`safe-storage: vault write failed for oauth.${provider}; leaving plaintext on disk.`);
-        unmigrated[provider] = value;
-      }
-    } else if (value && typeof value === 'object') {
-      // New-style index entry: just remember the provider name.
-      providers.add(provider);
-    }
-  }
-
-  // Pull anything in the vault that isn't in the index (e.g. previous run
-  // wrote to vault but index file was lost) so we never silently lose a token.
-  for (const provider of providers) {
-    if (tokens[provider]) continue;
-    const decoded = decodeOAuthSecret(getSecret(oauthVaultKey(provider)));
-    if (decoded) tokens[provider] = decoded;
-  }
-
-  oauthTokensCache = tokens;
-  oauthIndexCache = [...providers];
-  unmigratedOAuthCache = unmigrated;
-
-  if (needsIndexRewrite) writeOAuthIndex();
-
-  return oauthTokensCache;
-}
-
-/**
- * Rewrites oauth-tokens.json. Index entries (no secrets) are written for
- * providers whose tokens live in the vault; entries that failed migration
- * are written verbatim as plaintext so they remain durable until the next
- * successful vault write.
- */
-function writeOAuthIndex(): void {
-  const providers = oauthIndexCache || [];
-  const unmigrated = unmigratedOAuthCache || {};
-  const out: Record<string, unknown> = {};
-  for (const provider of providers) {
-    const token = oauthTokensCache?.[provider];
-    out[provider] = token?.obtainedAt ? { obtainedAt: token.obtainedAt } : {};
-  }
-  for (const [provider, token] of Object.entries(unmigrated)) {
-    if (provider in out) continue;
-    out[provider] = token;
-  }
-  try {
-    fs.writeFileSync(getOAuthTokensPath(), JSON.stringify(out, null, 2));
-  } catch (e) {
-    console.error('Failed to save OAuth tokens index:', e);
-  }
-}
-
-export function setOAuthToken(provider: string, token: OAuthTokenEntry): void {
-  loadOAuthTokens();
-  oauthTokensCache![provider] = token;
-  const ok = setSecret(oauthVaultKey(provider), JSON.stringify(token));
-  if (ok) {
-    if (!oauthIndexCache!.includes(provider)) oauthIndexCache!.push(provider);
-    delete unmigratedOAuthCache![provider];
-  } else {
-    // Vault write failed — preserve as plaintext on disk and keep it OUT of
-    // the index so the next loadOAuthTokens() retries the migration.
-    console.warn(`safe-storage: vault write failed for oauth.${provider}; preserving plaintext.`);
-    unmigratedOAuthCache![provider] = token;
-    oauthIndexCache = oauthIndexCache!.filter((p) => p !== provider);
-  }
-  writeOAuthIndex();
-}
-
-export function getOAuthToken(provider: string): OAuthTokenEntry | null {
-  const tokens = loadOAuthTokens();
-  if (tokens[provider]) return tokens[provider];
-  const decoded = decodeOAuthSecret(getSecret(oauthVaultKey(provider)));
-  if (decoded) {
-    tokens[provider] = decoded;
-    if (!oauthIndexCache!.includes(provider)) {
-      oauthIndexCache!.push(provider);
-      writeOAuthIndex();
-    }
-  }
-  return decoded;
-}
-
-export function removeOAuthToken(provider: string): void {
-  loadOAuthTokens();
-  deleteSecret(oauthVaultKey(provider));
-  delete oauthTokensCache![provider];
-  delete unmigratedOAuthCache![provider];
-  oauthIndexCache = oauthIndexCache!.filter((p) => p !== provider);
-  writeOAuthIndex();
 }
 
 // ─── Window State Store ───────────────────────────────────────────

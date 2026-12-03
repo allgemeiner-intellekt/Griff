@@ -18,7 +18,6 @@ import { promisify } from 'util';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { discoverInstalledExtensionCommands } from './extension-runner';
 import { discoverScriptCommands } from './script-command-runner';
 import { getAllQuickLinks, getQuickLinkCommandId, type QuickLink, type QuickLinkIcon } from './quicklink-store';
 import { loadSettings,getSearchApplicationsScope} from './settings-store';
@@ -78,12 +77,12 @@ export interface CommandInfo {
   iconDataUrl?: string;
   iconEmoji?: string;
   iconName?: string;
-  category: 'app' | 'settings' | 'system' | 'extension' | 'script';
+  category: 'app' | 'settings' | 'system' | 'script';
   /** .app path for apps, bundle identifier for settings */
   path?: string;
-  /** Extension command mode, e.g. view/no-view/menu-bar */
+  /** Script command mode, e.g. fullOutput/compact/silent/inline */
   mode?: string;
-  /** Background refresh interval from manifest, e.g. 1m, 12h */
+  /** Background refresh interval for inline script commands, e.g. 1m, 12h */
   interval?: string;
   /** Whether command should start disabled until user enables it */
   disabledByDefault?: boolean;
@@ -91,7 +90,7 @@ export interface CommandInfo {
   needsConfirmation?: boolean;
   /** Always shown at the top of the command list, regardless of search query */
   alwaysOnTop?: boolean;
-  /** Argument definitions (used by script commands and extension no-view setup) */
+  /** Script command argument definitions */
   commandArgumentDefinitions?: Array<{
     name: string;
     required?: boolean;
@@ -100,7 +99,7 @@ export interface CommandInfo {
     title?: string;
     data?: Array<{ title?: string; value?: string }>;
   }>;
-  /** App deeplink (e.g. `griff://extensions/<owner>/<ext>/<cmd>`). Set for extension and script commands. */
+  /** App deeplink (e.g. `griff://script-commands/<slug>`). */
   deeplink?: string;
   /** Bundle path on disk (used for icon extraction) */
   _bundlePath?: string;
@@ -1620,12 +1619,6 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
       category: 'system',
     },
     {
-      id: 'system-open-extension-store',
-      title: 'Extension Store',
-      keywords: ['extension', 'store', 'browse', 'install', 'community', 'marketplace', 'griff'],
-      category: 'system',
-    },
-    {
       id: 'system-open-onboarding',
       title: 'Griff Onboarding',
       keywords: ['welcome', 'onboarding', 'intro', 'setup', 'griff'],
@@ -1832,29 +1825,6 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
     },
   ];
 
-  // Installed community extensions
-  let extensionCommands: CommandInfo[] = [];
-  try {
-    extensionCommands = discoverInstalledExtensionCommands().map((ext) => ({
-      id: ext.id,
-      title: ext.title,
-      subtitle: ext.extensionTitle,
-      keywords: ext.keywords,
-      iconDataUrl: ext.iconDataUrl,
-      category: 'extension' as const,
-      path: `${ext.extName}/${ext.cmdName}`,
-      mode: ext.mode,
-      interval: ext.interval,
-      disabledByDefault: ext.disabledByDefault,
-      commandArgumentDefinitions: ext.commandArgumentDefinitions || [],
-      deeplink: ext.owner
-        ? buildAppDeepLink('extensions', ext.owner, ext.extName, ext.cmdName)
-        : buildAppDeepLink('extensions', ext.extName, ext.cmdName),
-    }));
-  } catch (e) {
-    console.error('Failed to discover installed extensions:', e);
-  }
-
   // Raycast-compatible script commands
   let scriptCommands: CommandInfo[] = [];
   try {
@@ -1918,7 +1888,7 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
     console.error('Failed to discover quick links:', e);
   }
 
-  const allCommands = [...apps, ...settings, ...extensionCommands, ...scriptCommands, ...quickLinkCommands, ...systemCommands];
+  const allCommands = [...apps, ...settings, ...scriptCommands, ...quickLinkCommands, ...systemCommands];
 
   // ── Batch-extract icons via NSWorkspace for app/settings bundles ──
   const bundlesNeedingIcon = allCommands.filter(
@@ -1961,7 +1931,7 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
   }
 
   // Assign a universal deeplink to any launcher command that doesn't already
-  // have one (extensions + scripts keep their owner/slug-based schemes above).
+  // have one (script commands keep their slug-based scheme above).
   // This lets apps, settings, system, and quick-link commands be copied and
   // re-invoked via `griff://commands/<id>`.
   for (const cmd of allCommands) {
@@ -1990,7 +1960,7 @@ async function discoverAndBuildCommands(): Promise<CommandInfo[]> {
   } catch {}
 
   console.log(
-    `Discovered ${apps.length} apps, ${settings.length} settings panes, ${extensionCommands.length} extension commands, ${scriptCommands.length} script commands, ${quickLinkCommands.length} quick links in ${Date.now() - t0}ms`
+    `Discovered ${apps.length} apps, ${settings.length} settings panes, ${scriptCommands.length} script commands, ${quickLinkCommands.length} quick links in ${Date.now() - t0}ms`
   );
 
   return allCommands;

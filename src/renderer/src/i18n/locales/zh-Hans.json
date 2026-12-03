@@ -2,7 +2,6 @@
   "common": {
     "actions": "操作",
     "loading": "加载中...",
-    "noResults": "没有结果",
     "search": "搜索...",
     "save": "保存",
     "saving": "保存中...",
@@ -10,8 +9,6 @@
     "close": "关闭",
     "continue": "继续",
     "back": "返回",
-    "remove": "移除",
-    "add": "添加",
     "edit": "编辑",
     "delete": "删除",
     "enable": "启用",
@@ -38,7 +35,6 @@
     "yes": "是",
     "no": "否",
     "submit": "提交",
-    "browse": "浏览",
     "choose": "选择",
     "change": "更换",
     "update": "更新",
@@ -57,7 +53,6 @@
     "custom": "自定义",
     "other": "其他",
     "all": "全部",
-    "required": "必填",
     "optional": "可选",
     "preferences": "偏好设置",
     "settings": "设置",
@@ -297,20 +292,6 @@
         "enabled": "已启用",
         "disabled": "已禁用"
       },
-      "install": {
-        "button": "安装扩展",
-        "fromStore": "从商店安装",
-        "addFolder": "添加文件夹",
-        "customScript": "自定义脚本"
-      },
-      "customFolders": {
-        "title": "自定义文件夹",
-        "empty": "从安装扩展中添加文件夹",
-        "remove": "移除"
-      },
-      "installExtension": "安装扩展",
-      "installFromStore": "从商店安装",
-      "addFolder": "添加文件夹",
       "customScript": "自定义脚本",
       "columns": {
         "name": "名称",
@@ -324,10 +305,8 @@
         "apps": "应用",
         "settings": "设置",
         "scripts": "脚本",
-        "extension": "扩展",
         "application": "应用程序",
         "command": "命令",
-        "menuBarCommand": "菜单栏命令",
         "quickLink": "快速链接"
       },
       "alias": {
@@ -339,14 +318,8 @@
         "record": "录制快捷键",
         "duplicateWithCommand": "快捷键已被“{name}”占用。"
       },
-      "preferences": {
-        "selectOption": "选择一个选项"
-      },
       "noResults": "没有匹配的扩展",
       "selectExtension": "选择一个扩展",
-      "extensionPreferences": "扩展偏好设置",
-      "commandPreferences": "命令偏好设置",
-      "noPreferences": "没有偏好设置",
       "clipboardBlacklist": {
         "title": "忽略的应用",
         "description": "当以下应用在前台时，复制的内容不会保存到 Griff 的剪贴板历史。",
@@ -358,22 +331,8 @@
         "noApps": "未找到应用"
       },
       "enabled": "已启用",
-      "logout": "退出登录",
-      "loggedIn": "已登录 {name}",
       "uninstall": {
-        "title": "卸载 \"{name}\"？",
-        "description": "此扩展及其命令将从 Griff 中移除。",
-        "cancel": "取消",
-        "confirm": "卸载",
-        "uninstalling": "正在卸载...",
-        "success": "已卸载 \"{name}\"。",
-        "failed": "卸载 \"{name}\" 失败。"
-      },
-      "folder": {
-        "added": "已添加扩展文件夹。",
-        "removed": "已移除扩展文件夹。",
-        "failed": "{action}扩展文件夹失败。",
-        "duplicate": "文件夹已添加。"
+        "uninstalling": "正在卸载..."
       },
       "scripts": {
         "opened": "已打开包含示例脚本的自定义脚本文件夹。",
@@ -676,8 +635,6 @@
       "actions": "操作",
       "pinCommand": "固定命令",
       "unpinCommand": "取消固定命令",
-      "pinExtension": "固定扩展",
-      "unpinExtension": "取消固定扩展",
       "disableCommand": "禁用命令",
       "moveUp": "上移",
       "moveDown": "下移",
@@ -708,7 +665,6 @@
     },
     "badges": {
       "application": "应用程序",
-      "extension": "扩展",
       "script": "脚本",
       "settings": "设置",
       "quickLink": "快速链接",
@@ -729,16 +685,6 @@
       "noOutput": "（无输出）"
     }
   },
-  "extension": {
-    "setup": {
-      "title": "配置 {name}",
-      "description": "运行此命令前请添加必需的设置。",
-      "arguments": "参数",
-      "preferences": "偏好设置",
-      "continue": "继续",
-      "selectOption": "选择一个选项"
-    }
-  },
   "cursorPrompt": {
     "placeholder": "告诉 AI 如何处理选中的文字...",
     "processing": "处理中...",
@@ -748,54 +694,6 @@
     "accept": "接受",
     "submit": "提交",
     "enterToSubmit": "回车"
-  },
-  "store": {
-    "title": "商店",
-    "community": "社区",
-    "searchPlaceholder": "搜索扩展...",
-    "installedFirst": "已安装的扩展优先显示。",
-    "refresh": "刷新",
-    "loading": "正在加载扩展目录...",
-    "noResults": "没有匹配的扩展",
-    "noExtensions": "没有可用的扩展",
-    "tryAgain": "尝试更短的查询、其他关键词，或使用扩展名称的一部分进行模糊匹配。",
-    "refreshCatalog": "刷新目录或稍后再试。",
-    "clearSearch": "清除搜索",
-    "refreshButton": "刷新目录",
-    "installed": "已安装",
-    "install": "安装扩展",
-    "update": "更新扩展",
-    "uninstall": "卸载扩展",
-    "openReadme": "打开 README",
-    "viewSource": "查看源码",
-    "installing": "正在安装扩展",
-    "installedSuccess": "扩展安装成功",
-    "installFailed": "安装失败",
-    "tabs": {
-      "overview": "概览",
-      "commands": "命令",
-      "screenshots": "截图",
-      "team": "团队"
-    },
-    "sections": {
-      "description": "描述",
-      "screenshots": "截图",
-      "topCommands": "热门命令",
-      "categories": "分类",
-      "noDescription": "没有提供描述。",
-      "noScreenshots": "没有声明截图。",
-      "noScreenshotsAvailable": "此扩展没有可用的截图。",
-      "noCommands": "没有声明命令。",
-      "moreCommands": "+{count} 个更多命令",
-      "noContributors": "没有声明贡献者。"
-    },
-    "actions": {
-      "title": "操作"
-    },
-    "errorBoundary": {
-      "title": "加载扩展商店时出错。",
-      "retry": "重试"
-    }
   },
   "canvas": {
     "searchPlaceholder": "搜索画布...",

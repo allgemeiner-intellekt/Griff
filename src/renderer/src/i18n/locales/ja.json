@@ -2,7 +2,6 @@
   "common": {
     "actions": "アクション",
     "loading": "読み込み中...",
-    "noResults": "結果がありません",
     "search": "検索...",
     "save": "保存",
     "saving": "保存中...",
@@ -10,8 +9,6 @@
     "close": "閉じる",
     "continue": "続ける",
     "back": "戻る",
-    "remove": "削除",
-    "add": "追加",
     "edit": "編集",
     "delete": "削除",
     "enable": "有効にする",
@@ -38,7 +35,6 @@
     "yes": "はい",
     "no": "いいえ",
     "submit": "送信",
-    "browse": "参照",
     "choose": "選択",
     "change": "変更",
     "update": "アップデート",
@@ -57,7 +53,6 @@
     "custom": "カスタム",
     "other": "その他",
     "all": "すべて",
-    "required": "必須",
     "optional": "任意",
     "preferences": "環境設定",
     "settings": "設定",
@@ -297,20 +292,6 @@
         "enabled": "有効",
         "disabled": "無効"
       },
-      "install": {
-        "button": "拡張機能をインストール",
-        "fromStore": "ストアからインストール",
-        "addFolder": "フォルダを追加",
-        "customScript": "カスタムスクリプト"
-      },
-      "customFolders": {
-        "title": "カスタムフォルダ",
-        "empty": "拡張機能をインストールからフォルダを追加してください",
-        "remove": "削除"
-      },
-      "installExtension": "拡張機能をインストール",
-      "installFromStore": "ストアからインストール",
-      "addFolder": "フォルダを追加",
       "customScript": "カスタムスクリプト",
       "columns": {
         "name": "名前",
@@ -324,10 +305,8 @@
         "apps": "アプリ",
         "settings": "設定",
         "scripts": "スクリプト",
-        "extension": "拡張機能",
         "application": "アプリケーション",
         "command": "コマンド",
-        "menuBarCommand": "メニューバーコマンド",
         "quickLink": "クイックリンク"
       },
       "alias": {
@@ -339,14 +318,8 @@
         "record": "ホットキーを記録",
         "duplicateWithCommand": "このホットキーは「{name}」ですでに使用されています。"
       },
-      "preferences": {
-        "selectOption": "オプションを選択"
-      },
       "noResults": "一致する拡張機能がありません",
       "selectExtension": "拡張機能を選択",
-      "extensionPreferences": "拡張機能の環境設定",
-      "commandPreferences": "コマンドの環境設定",
-      "noPreferences": "環境設定がありません",
       "clipboardBlacklist": {
         "title": "無視するアプリケーション",
         "description": "以下のアプリがフロントモストのときにコピーされた内容は、Griff のクリップボード履歴に保存されません。",
@@ -358,22 +331,8 @@
         "noApps": "アプリが見つかりません"
       },
       "enabled": "有効",
-      "logout": "ログアウト",
-      "loggedIn": "{name} にログイン中",
       "uninstall": {
-        "title": "「{name}」をアンインストールしますか？",
-        "description": "この拡張機能とそのコマンドが Griff から削除されます。",
-        "cancel": "キャンセル",
-        "confirm": "アンインストール",
-        "uninstalling": "アンインストール中...",
-        "success": "「{name}」をアンインストールしました。",
-        "failed": "「{name}」のアンインストールに失敗しました。"
-      },
-      "folder": {
-        "added": "拡張機能フォルダを追加しました。",
-        "removed": "拡張機能フォルダを削除しました。",
-        "failed": "拡張機能フォルダの{action}に失敗しました。",
-        "duplicate": "フォルダはすでに追加されています。"
+        "uninstalling": "アンインストール中..."
       },
       "scripts": {
         "opened": "サンプルスクリプト付きのカスタムスクリプトフォルダを開きました。",
@@ -676,8 +635,6 @@
       "actions": "アクション",
       "pinCommand": "コマンドをピン留め",
       "unpinCommand": "コマンドのピンを外す",
-      "pinExtension": "拡張機能をピン留め",
-      "unpinExtension": "拡張機能のピンを外す",
       "disableCommand": "コマンドを無効にする",
       "moveUp": "上へ移動",
       "moveDown": "下へ移動",
@@ -708,7 +665,6 @@
     },
     "badges": {
       "application": "アプリケーション",
-      "extension": "拡張機能",
       "script": "スクリプト",
       "settings": "設定",
       "quickLink": "クイックリンク",
@@ -729,16 +685,6 @@
       "noOutput": "（出力なし）"
     }
   },
-  "extension": {
-    "setup": {
-      "title": "{name} を設定",
-      "description": "このコマンドを実行する前に必要な設定を追加してください。",
-      "arguments": "引数",
-      "preferences": "環境設定",
-      "continue": "続ける",
-      "selectOption": "オプションを選択"
-    }
-  },
   "cursorPrompt": {
     "placeholder": "選択されたテキストで AI に何をさせるか教えてください...",
     "processing": "処理中...",
@@ -748,54 +694,6 @@
     "accept": "適用",
     "submit": "送信",
     "enterToSubmit": "Enter"
-  },
-  "store": {
-    "title": "ストア",
-    "community": "コミュニティ",
-    "searchPlaceholder": "拡張機能を検索...",
-    "installedFirst": "インストール済みの拡張機能が最初に表示されます。",
-    "refresh": "更新",
-    "loading": "拡張機能カタログを読み込み中...",
-    "noResults": "検索に一致する拡張機能はありません",
-    "noExtensions": "利用可能な拡張機能がありません",
-    "tryAgain": "より短いクエリや別のキーワード、拡張機能名の一部などのあいまい検索を試してください。",
-    "refreshCatalog": "カタログを更新するか、しばらくしてから再試行してください。",
-    "clearSearch": "検索をクリア",
-    "refreshButton": "カタログを更新",
-    "installed": "インストール済み",
-    "install": "拡張機能をインストール",
-    "update": "拡張機能をアップデート",
-    "uninstall": "拡張機能をアンインストール",
-    "openReadme": "README を開く",
-    "viewSource": "ソースを表示",
-    "installing": "拡張機能をインストール中",
-    "installedSuccess": "拡張機能をインストールしました",
-    "installFailed": "インストールに失敗しました",
-    "tabs": {
-      "overview": "概要",
-      "commands": "コマンド",
-      "screenshots": "スクリーンショット",
-      "team": "チーム"
-    },
-    "sections": {
-      "description": "説明",
-      "screenshots": "スクリーンショット",
-      "topCommands": "主要コマンド",
-      "categories": "カテゴリ",
-      "noDescription": "説明がありません。",
-      "noScreenshots": "スクリーンショットが宣言されていません。",
-      "noScreenshotsAvailable": "この拡張機能にはスクリーンショットがありません。",
-      "noCommands": "コマンドが宣言されていません。",
-      "moreCommands": "+{count} 件のコマンド",
-      "noContributors": "貢献者が宣言されていません。"
-    },
-    "actions": {
-      "title": "アクション"
-    },
-    "errorBoundary": {
-      "title": "拡張機能ストアの読み込み中にエラーが発生しました。",
-      "retry": "再試行"
-    }
   },
   "canvas": {
     "searchPlaceholder": "キャンバスを検索...",

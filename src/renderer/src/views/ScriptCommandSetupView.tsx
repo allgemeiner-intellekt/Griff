@@ -11,7 +11,7 @@
 
 import React from 'react';
 import type { ScriptCommandSetup } from '../hooks/useAppViewManager';
-import { writeJsonObject, getScriptCmdArgsKey, getMissingRequiredScriptArguments } from '../utils/extension-preferences';
+import { writeJsonObject, getScriptCmdArgsKey, getMissingRequiredScriptArguments } from '../utils/script-command-arguments';
 import type { CommandInfo } from '../../types/electron';
 
 interface ScriptCommandSetupViewProps {

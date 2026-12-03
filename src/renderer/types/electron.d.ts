@@ -10,7 +10,7 @@ export interface CommandInfo {
   iconDataUrl?: string;
   iconEmoji?: string;
   iconName?: string;
-  category: 'app' | 'settings' | 'system' | 'extension' | 'script';
+  category: 'app' | 'settings' | 'system' | 'script';
   path?: string;
   mode?: string;
   interval?: string;
@@ -39,7 +39,6 @@ export interface CommandInfo {
   rootSearchSubtype?:
     | 'app'
     | 'system-command'
-    | 'extension-command'
     | 'script-command'
     | 'quicklink'
     | 'file'
@@ -61,7 +60,7 @@ export interface CommandInfo {
     title?: string;
     data?: Array<{ title?: string; value?: string }>;
   }>;
-  /** App deeplink (e.g. `griff://extensions/<owner>/<ext>/<cmd>`). Set for extension and script commands. */
+  /** App deeplink (e.g. `griff://script-commands/<slug>` or `griff://commands/<id>`). */
   deeplink?: string;
 }
 
@@ -130,75 +129,6 @@ export interface CalendarPermissionResult {
   accessStatus: CalendarAccessStatus;
   requested: boolean;
   canPrompt: boolean;
-  error?: string;
-}
-
-export interface ExtensionPreferenceSchema {
-  scope: 'extension' | 'command';
-  name: string;
-  title?: string;
-  label?: string;
-  description?: string;
-  placeholder?: string;
-  required?: boolean;
-  type?: string;
-  default?: any;
-  data?: Array<{ title?: string; value?: string }>;
-}
-
-export interface ExtensionCommandSettingsSchema {
-  name: string;
-  title: string;
-  description: string;
-  mode: string;
-  interval?: string;
-  disabledByDefault?: boolean;
-  preferences: ExtensionPreferenceSchema[];
-}
-
-export interface InstalledExtensionSettingsSchema {
-  extName: string;
-  title: string;
-  description: string;
-  owner: string;
-  iconDataUrl?: string;
-  preferences: ExtensionPreferenceSchema[];
-  commands: ExtensionCommandSettingsSchema[];
-}
-
-export interface ExtensionBundle {
-  code: string;
-  title: string;
-  mode: string; // 'view' | 'no-view' | 'menu-bar'
-  extName: string;
-  cmdName: string;
-  // Extended metadata for Raycast API compatibility
-  extensionName?: string;
-  commandName?: string;
-  assetsPath?: string;
-  supportPath?: string;
-  owner?: string;
-  preferences?: Record<string, any>;
-  launchArguments?: Record<string, any>;
-  preferenceDefinitions?: Array<{
-    scope: 'extension' | 'command';
-    name: string;
-    title?: string;
-    description?: string;
-    placeholder?: string;
-    required?: boolean;
-    type?: string;
-    default?: any;
-    data?: Array<{ title?: string; value?: string }>;
-  }>;
-  commandArgumentDefinitions?: Array<{
-    name: string;
-    required?: boolean;
-    type?: string;
-    placeholder?: string;
-    title?: string;
-    data?: Array<{ title?: string; value?: string }>;
-  }>;
   error?: string;
 }
 
@@ -511,8 +441,6 @@ export interface RaycastImportResult {
   quicklinks: RaycastImportBucketResult;
   snippets: RaycastImportBucketResult;
   notes: RaycastImportBucketResult;
-  extensions: RaycastImportBucketResult;
-  importedExtensionPreferenceExtensions: string[];
   unsupported: string[];
   warnings: string[];
 }
@@ -528,8 +456,6 @@ export interface RaycastImportSelections {
   quicklinks: boolean;
   snippets: boolean;
   notes: boolean;
-  extensions: boolean;
-  extensionPreferences: boolean;
 }
 
 export interface RaycastImportPreview {
@@ -549,8 +475,6 @@ export interface RaycastImportPreview {
     quicklinks: number;
     snippets: number;
     notes: number;
-    extensions: number;
-    extensionPreferences: number;
   };
   unsupported: string[];
   warnings: string[];
@@ -558,22 +482,13 @@ export interface RaycastImportPreview {
 
 export interface RaycastImportProgress {
   sessionId: string;
-  stage: 'starting' | 'category' | 'extension' | 'done';
+  stage: 'starting' | 'category' | 'done';
   category?: keyof RaycastImportSelections;
   message: string;
   completedSteps: number;
   totalSteps: number;
   currentItem?: number;
   totalItems?: number;
-  extensionName?: string;
-  downloadedBytes?: number;
-  totalBytes?: number;
-}
-
-export interface ExtensionPreferencesSnapshot {
-  version: 1;
-  extensions: Record<string, Record<string, any>>;
-  commands: Record<string, Record<string, any>>;
 }
 
 export interface AppSettings {
@@ -628,20 +543,6 @@ export interface AppSettings {
   extensionCommandArguments: Record<string, Record<string, unknown>>;
   autoQuitApps: AutoQuitAppEntry[];
   autoQuitDefaultTimeoutSeconds: number;
-}
-
-export interface CatalogEntry {  name: string;
-  title: string;
-  description: string;
-  author: string;
-  contributors: string[];
-  icon: string;
-  iconUrl: string;
-  screenshotUrls: string[];
-  categories: string[];
-  platforms: string[];
-  commands: { name: string; title: string; description: string }[];
-  installCount?: number;
 }
 
 export interface Snippet {
@@ -775,10 +676,8 @@ export interface ElectronAPI {
   executeCommandFromWidget: (commandId: string) => Promise<boolean>;
   hideWindow: () => Promise<void>;
   resizeLauncherWindow: (expanded: boolean) => Promise<void>;
-  showWindow: () => Promise<void>;
   activateLastFrontmostApp: () => Promise<void>;
   reportNoViewStatus: (variant: 'processing' | 'success' | 'error', text: string) => Promise<void>;
-  showConfetti: () => Promise<void>;
   dismissUpdateBanner: () => Promise<void>;
   resetLauncherPosition: () => Promise<void>;
   openDevTools: () => Promise<boolean>;
@@ -793,21 +692,12 @@ export interface ElectronAPI {
   onRunSystemCommand: (callback: (commandId: string) => void) => (() => void);
   onOnboardingHotkeyPressed: (callback: () => void) => (() => void);
 
-  onOAuthCallback: (callback: (url: string) => void) => (() => void);
-  oauthGetToken: (provider: string) => Promise<{ accessToken: string; tokenType?: string; scope?: string; expiresIn?: number; obtainedAt: string } | null>;
-  oauthSetToken: (provider: string, token: { accessToken: string; tokenType?: string; scope?: string; expiresIn?: number; obtainedAt: string }) => Promise<void>;
-  oauthRemoveToken: (provider: string) => Promise<void>;
-  oauthLogout: (provider: string) => Promise<void>;
-  oauthSetFlowActive: (active: boolean) => Promise<void>;
-  onOAuthLogout: (callback: (provider: string) => void) => (() => void);
-
   // Window Management
   getActiveWindow: () => Promise<any>;
   getWindowManagementTargetWindow: () => Promise<any>;
   getWindowManagementContext: () => Promise<any>;
   getWindowsOnActiveDesktop: () => Promise<any[]>;
   getDesktops: () => Promise<any[]>;
-  setWindowBounds: (options: any) => Promise<boolean>;
   setWindowLayout: (items: any[]) => Promise<boolean>;
   getWindowManagementSnapshot: () => Promise<any>;
 
@@ -841,11 +731,6 @@ export interface ElectronAPI {
   upsertAiChatConversation: (conversation: AiChatConversation) => Promise<AiChatConversation | null>;
   deleteAiChatConversation: (id: string) => Promise<boolean>;
   mergeAiChatSnapshot: (snapshot: AiChatSnapshot) => Promise<AiChatSnapshot>;
-  getExtensionPreferencesSnapshot: () => Promise<ExtensionPreferencesSnapshot>;
-  getExtensionPreferences: (extName: string, cmdName?: string) => Promise<Record<string, any>>;
-  setExtensionPreference: (extName: string, preferenceName: string, value: any, cmdName?: string) => Promise<Record<string, any>>;
-  setExtensionPreferences: (extName: string, values: Record<string, any>, cmdName?: string) => Promise<Record<string, any>>;
-  mergeExtensionPreferencesSnapshot: (snapshot: ExtensionPreferencesSnapshot) => Promise<ExtensionPreferencesSnapshot>;
   getAllCommands: () => Promise<CommandInfo[]>;
   updateGlobalShortcut: (shortcut: string) => Promise<boolean>;
   setOpenAtLogin: (enabled: boolean) => Promise<boolean>;
@@ -870,12 +755,6 @@ export interface ElectronAPI {
     commandId: string,
     enabled: boolean
   ) => Promise<boolean>;
-  openSettings: () => Promise<void>;
-  openSettingsTab: (
-    tab: 'general' | 'ai' | 'extensions' | 'advanced',
-    target?: { extensionName?: string; commandName?: string }
-  ) => Promise<void>;
-  openExtensionStoreWindow: () => Promise<void>;
   openCustomScriptsFolder: () => Promise<{ success: boolean; folderPath: string; createdSample: boolean }>;
   onSettingsTabChanged: (
     callback: (payload:
@@ -890,17 +769,13 @@ export interface ElectronAPI {
     ) => void
   ) => void;
   onSettingsUpdated: (callback: (settings: AppSettings) => void) => (() => void);
-  onExtensionPreferencesUpdated: (callback: (payload: { extensionName: string }) => void) => (() => void);
   onAiChatsUpdated: (callback: () => void) => (() => void);
 
-  // Extension Runner
-  runExtension: (extName: string, cmdName: string) => Promise<ExtensionBundle | null>;
   runScriptCommand: (payload: {
     commandId: string;
     arguments?: Record<string, any>;
     background?: boolean;
   }) => Promise<any>;
-  getInstalledExtensionsSettingsSchema: () => Promise<InstalledExtensionSettingsSchema[]>;
 
   // Open URL
   openUrl: (url: string, application?: string) => Promise<boolean>;
@@ -908,56 +783,12 @@ export interface ElectronAPI {
   // App Management
   quitApp: (appPath: string, force?: boolean) => Promise<boolean>;
 
-  // Store
-  getCatalog: (forceRefresh?: boolean) => Promise<CatalogEntry[]>;
-  getExtensionScreenshots: (extensionName: string) => Promise<string[]>;
-  getInstalledExtensionNames: () => Promise<string[]>;
-  installExtension: (name: string) => Promise<boolean>;
-  uninstallExtension: (name: string) => Promise<boolean>;
-  searchExtensions: (
-    query: string,
-    options?: { category?: string; limit?: number; offset?: number },
-  ) => Promise<{ results: CatalogEntry[]; total: number }>;
-  getPopularExtensions: (limit?: number) => Promise<CatalogEntry[]>;
-  getExtensionDetails: (name: string) => Promise<CatalogEntry | null>;
-  onExtensionsChanged: (callback: () => void) => (() => void);
-  onExtensionUninstalled: (callback: (extensionName: string) => void) => (() => void);
-  onExtensionInstallStatus: (callback: (message: string) => void) => (() => void);
-
-  // Extension APIs (for @raycast/api compatibility)
-  httpRequest: (options: {
-    url: string;
-    method?: string;
-    headers?: Record<string, string>;
-    body?: string;
-  }) => Promise<{
-    status: number;
-    statusText: string;
-    headers: Record<string, string>;
-    bodyText: string;
-    url: string;
-  }>;
-  httpDownloadBinary: (url: string) => Promise<Uint8Array>;
   fsWriteBinaryFile: (filePath: string, data: Uint8Array) => Promise<void>;
   execCommand: (
     command: string,
     args: string[],
     options?: { shell?: boolean | string; input?: string; env?: Record<string, string>; cwd?: string }
   ) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
-  execCommandSync: (
-    command: string,
-    args: string[],
-    options?: { shell?: boolean | string; input?: string; env?: Record<string, string>; cwd?: string }
-  ) => { stdout: string; stderr: string; exitCode: number };
-  spawnProcess: (file: string, args: string[], options?: { shell?: boolean | string; env?: Record<string, string>; cwd?: string }) => Promise<{ pid: number }>;
-  killSpawnProcess: (pid: number, signal?: string | number) => Promise<void>;
-  onSpawnStdout: (callback: (pid: number, data: Uint8Array) => void) => (() => void);
-  onSpawnStderr: (callback: (pid: number, data: Uint8Array) => void) => (() => void);
-  onSpawnExit: (callback: (pid: number, code: number) => void) => (() => void);
-  onSpawnError: (callback: (pid: number, message: string) => void) => (() => void);
-  onSpawnEvent: (
-    callback: (event: { pid: number; seq: number; type: 'stdout' | 'stderr' | 'exit' | 'error'; data?: Uint8Array; code?: number; message?: string }) => void
-  ) => (() => void);
   getApplications: (path?: string) => Promise<Array<{ name: string; path: string; bundleId?: string; iconDataUrl?: string }>>;
   getDefaultApplication: (filePath: string) => Promise<{ name: string; path: string; bundleId?: string }>;
   getFrontmostApplication: () => Promise<{ name: string; path: string; bundleId?: string } | null>;
@@ -966,7 +797,6 @@ export interface ElectronAPI {
   pressAppMenuItem: (path: string) => Promise<{ ok: boolean; error?: string }>;
   ensureCalendarAccess: (options?: { prompt?: boolean }) => Promise<CalendarPermissionResult>;
   getCalendarEvents: (payload: { start: string; end: string }) => Promise<CalendarEventsResult>;
-  moveToTrash: (paths: string[]) => Promise<void>;
   appUninstallScan: (appPath: string) => Promise<AppUninstallScanResult>;
   appUninstallExecute: (paths: string[]) => Promise<{ success: boolean; errors: string[] }>;
 
@@ -976,10 +806,6 @@ export interface ElectronAPI {
   autoQuitRemoveApp: (appPath: string) => Promise<void>;
   autoQuitGetDefaultTimeout: () => Promise<number>;
   autoQuitSetDefaultTimeout: (seconds: number) => Promise<void>;
-  readFile: (filePath: string) => Promise<string>;
-  writeFile: (filePath: string, content: string) => Promise<void>;
-  fileExists: (filePath: string) => Promise<boolean>;
-  readDir: (dirPath: string) => Promise<string[]>;
   getFileIconDataUrl: (filePath: string, size?: number) => Promise<string | null>;
   getAppIconDataUrl: (appPath: string, size?: number) => Promise<string | null>;
   searchIndexedFiles: (query: string, options?: { limit?: number }) => Promise<IndexedFileSearchResult[]>;
@@ -987,12 +813,6 @@ export interface ElectronAPI {
   refreshFileSearchIndex: (reason?: string) => Promise<FileSearchIndexStatus>;
   getAppearance: () => Promise<'dark' | 'light'>;
 
-  // SQLite query execution
-  runSqliteQuery: (dbPath: string, query: string) => Promise<{ data: any; error: string | null }>;
-
-  // Synchronous file operations (for extensions using readFileSync etc.)
-  readFileSync: (filePath: string) => { data: string | null; error: string | null };
-  fileExistsSync: (filePath: string) => boolean;
   statSync: (filePath: string) => { exists: boolean; isDirectory: boolean; isFile: boolean; size: number };
 
   // Clipboard Manager
@@ -1002,7 +822,6 @@ export interface ElectronAPI {
   clipboardSessionItem: (sessionId: string, id: string) => Promise<import('../../shared/clipboard-view').ClipboardDetail | null>;
   onClipboardSessionChanged: (callback: (sessionId: string) => void) => (() => void);
   onClipboardSessionEnded: (callback: (sessionId: string, restart: boolean) => void) => (() => void);
-  clipboardReadOffset: (offset: number) => Promise<import('../../shared/clipboard-view').ClipboardOffsetContent | null>;
   clipboardClearHistory: () => Promise<string[]>;
   clipboardDeleteItem: (id: string) => Promise<boolean>;
   clipboardCopyItem: (sessionId: string, id: string, version: string) => Promise<import('../../shared/clipboard-view').ClipboardActivation>;
@@ -1013,7 +832,6 @@ export interface ElectronAPI {
   clipboardSaveAsFile: (id: string, version: string) => Promise<boolean>;
   clipboardSetEnabled: (enabled: boolean) => Promise<void>;
   clipboardWrite: (payload: { text?: string; html?: string; file?: string }) => Promise<boolean>;
-  clipboardReadText: () => Promise<string>;
 
   // Browser Search
   browserSearchOpen: (input: string) => Promise<{ ok: boolean; type: BrowserSearchEntryType | null; url: string | null }>;
@@ -1140,18 +958,11 @@ export interface ElectronAPI {
   quickLinkDelete: (id: string) => Promise<boolean>;
   quickLinkDuplicate: (id: string) => Promise<QuickLink | null>;
   quickLinkOpen: (id: string, dynamicValues?: Record<string, string>) => Promise<boolean>;
-  pasteText: (text: string) => Promise<boolean>;
-  pasteFile: (filePath: string) => Promise<boolean>;
   typeTextLive: (text: string) => Promise<boolean>;
 
   replaceLiveText: (previousText: string, nextText: string) => Promise<boolean>;
   promptApplyGeneratedText: (payload: { previousText?: string; nextText: string }) => Promise<boolean>;
 
-  // Native helpers
-  nativePickColor: () => Promise<{ red: number; green: number; blue: number; alpha: number; colorSpace: string } | null>;
-  keyboardLockStart: (durationSec: number) => Promise<{ ok: boolean; error?: string }>;
-  keyboardLockStop: () => Promise<{ ok: boolean }>;
-  screenOcrRun: (mode: 'recognize' | 'barcode', options: any) => Promise<{ ok: boolean; text?: string; error?: string }>;
   pickFiles: (options?: {
     allowMultipleSelection?: boolean;
     canChooseDirectories?: boolean;
@@ -1159,16 +970,10 @@ export interface ElectronAPI {
     showHiddenFiles?: boolean;
   }) => Promise<string[]>;
   pickLauncherBackgroundImage: () => Promise<string | null>;
-  saveExtensionPreferences: (args: { extName: string; cmdName?: string; extPrefs?: Record<string, unknown>; cmdPrefs?: Record<string, unknown> }) => Promise<AppSettings>;
-  saveExtensionCommandArguments: (args: { extName: string; cmdName: string; values: Record<string, unknown> }) => Promise<AppSettings>;
   getSettingsLocation: () => Promise<{ path: string | null; defaultPath: string }>;
   pickSettingsFolder: () => Promise<{ path: string; hasExisting: boolean } | null>;
   relocateSettings: (args: { targetDir: string; mode: RelocateMode }) => Promise<{ ok: boolean; settings?: any; path?: string; error?: string }>;
   resetSettingsLocation: () => Promise<{ ok: boolean; settings?: any; path?: string; error?: string }>;
-  getMenuBarExtensions: () => Promise<any[]>;
-  updateMenuBar: (data: any) => void;
-  removeMenuBar: (extId: string) => void;
-  onMenuBarItemClick: (callback: (data: { extId: string; itemId: string }) => void) => void;
 
   // AI
   aiAsk: (requestId: string, prompt: string, options?: { model?: string; creativity?: number; systemPrompt?: string }) => Promise<void>;
@@ -1196,15 +1001,5 @@ export interface ElectronAPI {
 declare global {
   interface Window {
     electron: ElectronAPI;
-    /**
-     * Real Node `require`, exposed by preload when the hosting window runs
-     * with `sandbox: false` + `nodeIntegration: true`. Available in the main
-     * launcher window (where Raycast extensions execute) so the extension
-     * loader can return real `node:*` built-ins instead of shims. May throw
-     * if called from a sandboxed window.
-     */
-    __scNodeRequire?: (name: string) => any;
-    /** Whether `__scNodeRequire` is usable in the current window. */
-    __scHasRealNode?: boolean;
   }
 }

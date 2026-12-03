@@ -42,7 +42,6 @@ function applyLauncherHistoryEntry(
 export type UseLauncherKeyboardControlsOptions = {
   inputRef: React.RefObject<HTMLInputElement>;
   isLauncherModeActiveRef: React.MutableRefObject<boolean>;
-  inlineArgumentInputRefs: React.MutableRefObject<(HTMLInputElement | HTMLSelectElement | null)[]>;
   inlineQuickLinkInputRefs: React.MutableRefObject<(HTMLInputElement | null)[]>;
 
   displayCommands: CommandInfo[];
@@ -59,7 +58,6 @@ export type UseLauncherKeyboardControlsOptions = {
   aiAvailable: boolean;
   shouldHideAskAi: boolean;
   isShowingInlineArgumentInputs: boolean;
-  selectedInlineExtensionArgumentDefinitions: NonNullable<CommandInfo['commandArgumentDefinitions']>;
   selectedInlineQuickLinkDynamicFields: QuickLinkDynamicField[];
   selectedQuickLinkId: string | null;
 
@@ -99,7 +97,6 @@ export type UseLauncherKeyboardControlsOptions = {
 
   pinToggleForCommand: (command: CommandInfo) => void | Promise<void>;
   disableCommand: (command: CommandInfo) => void | Promise<void>;
-  uninstallExtensionCommand: (command: CommandInfo) => void | Promise<void>;
   movePinnedCommand: (command: CommandInfo, direction: 'up' | 'down') => void | Promise<void>;
 
   showFileResultDetailsByPath: (targetPath: string) => void;
@@ -109,11 +106,6 @@ export type UseLauncherKeyboardControlsOptions = {
   copyCommandDeeplink: (command: CommandInfo) => void | Promise<void>;
   openAppUninstall: (appPath: string) => void;
 
-  updateInlineExtensionArgumentValue: (
-    command: CommandInfo,
-    argumentName: string,
-    value: string
-  ) => void;
   updateInlineQuickLinkDynamicValue: (
     quickLinkId: string,
     fieldKey: string,
@@ -129,13 +121,11 @@ export function useLauncherKeyboardControls(
   handleLauncherInputChange: (value: string) => void;
   copyCalculatorResult: () => void;
   showCompactLauncher: () => void;
-  handleInlineExtensionArgumentChange: (argumentName: string, value: string) => void;
   handleInlineQuickLinkDynamicValueChange: (fieldKey: string, value: string) => void;
 } {
   const {
     inputRef,
     isLauncherModeActiveRef,
-    inlineArgumentInputRefs,
     inlineQuickLinkInputRefs,
     displayCommands,
     selectedCommand,
@@ -149,7 +139,6 @@ export function useLauncherKeyboardControls(
     aiAvailable,
     shouldHideAskAi,
     isShowingInlineArgumentInputs,
-    selectedInlineExtensionArgumentDefinitions,
     selectedInlineQuickLinkDynamicFields,
     selectedQuickLinkId,
     showActions,
@@ -172,7 +161,6 @@ export function useLauncherKeyboardControls(
     submitBrowserSearch,
     pinToggleForCommand,
     disableCommand,
-    uninstallExtensionCommand,
     movePinnedCommand,
     showFileResultDetailsByPath,
     revealFileResultByPath,
@@ -180,7 +168,6 @@ export function useLauncherKeyboardControls(
     pinToggleForFile,
     copyCommandDeeplink,
     openAppUninstall,
-    updateInlineExtensionArgumentValue,
     updateInlineQuickLinkDynamicValue,
   } = options;
 
@@ -193,11 +180,6 @@ export function useLauncherKeyboardControls(
     if (!selectedCommand) return;
     await disableCommand(selectedCommand);
   }, [selectedCommand, disableCommand]);
-
-  const uninstallSelectedExtension = useCallback(async () => {
-    if (!selectedCommand) return;
-    await uninstallExtensionCommand(selectedCommand);
-  }, [selectedCommand, uninstallExtensionCommand]);
 
   const copyDeeplinkForSelectedCommand = useCallback(async () => {
     if (!selectedCommand || !selectedCommand.deeplink) return;
@@ -329,13 +311,6 @@ export function useLauncherKeyboardControls(
         void copyDeeplinkForSelectedCommand();
         return;
       }
-      if (!selectedFileResultPath && e.metaKey && (e.key === 'Backspace' || e.key === 'Delete')) {
-        if (selectedCommand?.category === 'extension') {
-          e.preventDefault();
-          uninstallSelectedExtension();
-          return;
-        }
-      }
       // Ctrl+X: Uninstall Application (for app commands and .app file results)
       if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === 'x' || e.key === 'X')) {
         const appPath = selectedFileResultPath?.endsWith('.app')
@@ -393,13 +368,6 @@ export function useLauncherKeyboardControls(
         case 'Tab':
           if (isSearchInputTarget && isShowingInlineArgumentInputs) {
             e.preventDefault();
-            if (selectedInlineExtensionArgumentDefinitions.length > 0) {
-              const targetIndex = e.shiftKey
-                ? selectedInlineExtensionArgumentDefinitions.length - 1
-                : 0;
-              inlineArgumentInputRefs.current[targetIndex]?.focus();
-              return;
-            }
             if (selectedInlineQuickLinkDynamicFields.length > 0) {
               const targetIndex = e.shiftKey
                 ? selectedInlineQuickLinkDynamicFields.length - 1
@@ -557,7 +525,6 @@ export function useLauncherKeyboardControls(
       searchQuery,
       aiAvailable,
       isShowingInlineArgumentInputs,
-      selectedInlineExtensionArgumentDefinitions,
       selectedInlineQuickLinkDynamicFields,
       shouldHideAskAi,
       startAiChat,
@@ -565,7 +532,6 @@ export function useLauncherKeyboardControls(
       calcOffset,
       togglePinSelectedCommand,
       disableSelectedCommand,
-      uninstallSelectedExtension,
       moveSelectedPinnedCommand,
       copyDeeplinkForSelectedCommand,
       selectedFileResultPath,
@@ -583,7 +549,6 @@ export function useLauncherKeyboardControls(
       launcherViewMode,
       isCompactCollapsed,
       inputRef,
-      inlineArgumentInputRefs,
       inlineQuickLinkInputRefs,
       setActionsCommand,
       setContextMenu,
@@ -631,11 +596,6 @@ export function useLauncherKeyboardControls(
     window.electron.resizeLauncherWindow(true);
   }, [setIsCompactCollapsed]);
 
-  const handleInlineExtensionArgumentChange = useCallback((argumentName: string, value: string) => {
-    if (!selectedCommand) return;
-    updateInlineExtensionArgumentValue(selectedCommand, argumentName, value);
-  }, [selectedCommand, updateInlineExtensionArgumentValue]);
-
   const handleInlineQuickLinkDynamicValueChange = useCallback((fieldKey: string, value: string) => {
     if (!selectedQuickLinkId) return;
     updateInlineQuickLinkDynamicValue(selectedQuickLinkId, fieldKey, value);
@@ -647,7 +607,6 @@ export function useLauncherKeyboardControls(
     handleLauncherInputChange,
     copyCalculatorResult,
     showCompactLauncher,
-    handleInlineExtensionArgumentChange,
     handleInlineQuickLinkDynamicValueChange,
   };
 }

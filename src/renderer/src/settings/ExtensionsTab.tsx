@@ -2,10 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronDown,
   ChevronRight,
-  Download,
   Folder,
-  FolderPlus,
-  Puzzle,
   Search,
   TerminalSquare,
   ClipboardList,
@@ -27,46 +24,11 @@ import {
 } from 'lucide-react';
 import supercmdLogo from '../../../../supercmd.svg';
 import HotkeyRecorder from './HotkeyRecorder';
-import type {
-  AppSettings,
-  CommandInfo,
-  ExtensionCommandSettingsSchema,
-  ExtensionPreferencesSnapshot,
-  ExtensionPreferenceSchema,
-  InstalledExtensionSettingsSchema,
-} from '../../types/electron';
+import type { AppSettings, CommandInfo } from '../../types/electron';
 import { useI18n } from '../i18n';
-import {
-  getExtPrefsKey,
-  getCmdPrefsKey,
-  readJsonObject,
-  writeJsonObject,
-} from '../utils/extension-preferences';
 
 type SelectedTarget = { extName: string; cmdName?: string };
 type SettingsFocusTarget = { extensionName?: string; commandName?: string };
-
-function mergePreferenceSources(
-  primary: Record<string, any>,
-  fallback: Record<string, any>
-): Record<string, any> {
-  return { ...fallback, ...primary };
-}
-
-
-function getDefaultValue(pref: ExtensionPreferenceSchema): any {
-  if (pref.default !== undefined) return pref.default;
-  if (pref.type === 'checkbox') return false;
-  if (pref.type === 'dropdown') return pref.data?.[0]?.value ?? '';
-  return '';
-}
-
-function isPreferenceMissing(pref: ExtensionPreferenceSchema, value: any): boolean {
-  if (!pref.required) return false;
-  if (pref.type === 'checkbox') return value === undefined || value === null;
-  if (typeof value === 'string') return value.trim() === '';
-  return value === undefined || value === null;
-}
 
 const normalizeMatchKey = (value: string): string =>
   value.trim().toLowerCase().replace(/[\s_]+/g, '-');
@@ -76,17 +38,22 @@ const SCRIPT_COMMANDS_EXTENSION_NAME = '__script_commands';
 const INSTALLED_APPLICATIONS_NAME = '__installed_applications';
 const SYSTEM_SETTINGS_NAME = '__system_settings';
 
-function parseExtensionCommandPath(pathValue: string): { extName: string; cmdName: string } | null {
-  const rawPath = String(pathValue || '').trim();
-  const separatorIndex = rawPath.indexOf('/');
-  if (separatorIndex <= 0 || separatorIndex >= rawPath.length - 1) return null;
+type CommandGroupCommand = {
+  name: string;
+  title: string;
+  description: string;
+  mode: string;
+  interval?: string;
+  disabledByDefault?: boolean;
+};
 
-  const extName = rawPath.slice(0, separatorIndex).trim();
-  const cmdName = rawPath.slice(separatorIndex + 1).trim();
-  if (!extName || !cmdName) return null;
-
-  return { extName, cmdName };
-}
+type CommandGroup = {
+  extName: string;
+  title: string;
+  description: string;
+  iconDataUrl?: string;
+  commands: CommandGroupCommand[];
+};
 
 const ExtensionsTab: React.FC<{
   focusTarget?: SettingsFocusTarget | null;
@@ -98,13 +65,6 @@ const ExtensionsTab: React.FC<{
   const { t } = useI18n();
   const [commands, setCommands] = useState<CommandInfo[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [schemas, setSchemas] = useState<InstalledExtensionSettingsSchema[]>([]);
-  const [installedExtensionNames, setInstalledExtensionNames] = useState<Set<string>>(new Set());
-  const [extensionPreferencesSnapshot, setExtensionPreferencesSnapshot] = useState<ExtensionPreferencesSnapshot>({
-    version: 1,
-    extensions: {},
-    commands: {},
-  });
   const [search, setSearch] = useState('');
   const [activeScope, setActiveScope] = useState<'all' | 'commands'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
@@ -123,33 +83,13 @@ const ExtensionsTab: React.FC<{
     type: 'idle' | 'success' | 'error';
     text: string;
   }>({ type: 'idle', text: '' });
-  const [extensionActionStatus, setExtensionActionStatus] = useState<{
-    type: 'idle' | 'success' | 'error';
-    text: string;
-  }>({ type: 'idle', text: '' });
-  const [extensionContextMenu, setExtensionContextMenu] = useState<{
-    x: number;
-    y: number;
-    extName: string;
-    title: string;
-    iconDataUrl?: string;
-  } | null>(null);
-  const [uninstallDialog, setUninstallDialog] = useState<{
-    extName: string;
-    title: string;
-    iconDataUrl?: string;
-  } | null>(null);
-  const [busyUninstallExtName, setBusyUninstallExtName] = useState<string | null>(null);
   const [folderBusy, setFolderBusy] = useState(false);
   const [appScopeBusy, setAppScopeBusy] = useState(false);
   const [appScopeStatus, setAppScopeStatus] = useState<{
     type: 'idle' | 'success' | 'error';
     text: string;
   }>({ type: 'idle', text: '' });
-  const [showTopActionsMenu, setShowTopActionsMenu] = useState(false);
-  const [oauthTokens, setOauthTokens] = useState<Record<string, { accessToken: string; provider: string } | null>>({});
   const [compactToolbar, setCompactToolbar] = useState(false);
-  const topActionsMenuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const toolbarRowRef = useRef<HTMLDivElement>(null);
 
@@ -179,30 +119,12 @@ const ExtensionsTab: React.FC<{
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [cmds, sett, extSchemas, installedNames, preferenceSnapshot] = await Promise.all([
+      const [cmds, sett] = await Promise.all([
         window.electron.getAllCommands(),
         window.electron.getSettings(),
-        window.electron.getInstalledExtensionsSettingsSchema(),
-        window.electron.getInstalledExtensionNames(),
-        window.electron.getExtensionPreferencesSnapshot(),
       ]);
       setCommands(cmds);
       setSettings(sett);
-      setSchemas(extSchemas);
-      setExtensionPreferencesSnapshot(preferenceSnapshot);
-      setInstalledExtensionNames(
-        new Set(
-          (installedNames || [])
-            .map((value: string) => String(value || '').trim())
-            .filter(Boolean)
-        )
-      );
-      if (extSchemas.length > 0) {
-        setSelected((prev) => prev || { extName: extSchemas[0].extName });
-      }
-      const expanded: Record<string, boolean> = {};
-      for (const schema of extSchemas) expanded[schema.extName] = true;
-      setExpandedExtensions(expanded);
     } finally {
       setIsLoading(false);
     }
@@ -210,15 +132,6 @@ const ExtensionsTab: React.FC<{
 
   useEffect(() => {
     void loadData();
-  }, [loadData]);
-
-  useEffect(() => {
-    const dispose = window.electron.onExtensionsChanged(() => {
-      void loadData();
-    });
-    return () => {
-      dispose?.();
-    };
   }, [loadData]);
 
   // Refresh settings when window regains focus (e.g. after disabling an app from the launcher)
@@ -232,21 +145,9 @@ const ExtensionsTab: React.FC<{
     return () => window.removeEventListener('focus', handleFocus);
   }, []);
 
-  useEffect(() => {
-    return window.electron.onExtensionPreferencesUpdated(async () => {
-      const snapshot = await window.electron.getExtensionPreferencesSnapshot();
-      setExtensionPreferencesSnapshot(snapshot);
-    });
-  }, []);
-
   const commandBySchemaKey = useMemo(() => {
     const map = new Map<string, CommandInfo>();
     for (const cmd of commands) {
-      if (cmd.category === 'extension' && cmd.path) {
-        const parsedPath = parseExtensionCommandPath(cmd.path);
-        if (parsedPath) map.set(`${parsedPath.extName}/${parsedPath.cmdName}`, cmd);
-        continue;
-      }
       if (cmd.category === 'script') {
         map.set(`${SCRIPT_COMMANDS_EXTENSION_NAME}/${cmd.id}`, cmd);
         continue;
@@ -266,62 +167,8 @@ const ExtensionsTab: React.FC<{
     return map;
   }, [commands]);
 
-  const extensionIconFallbackByName = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const cmd of commands) {
-      if (cmd.category !== 'extension' || !cmd.path || !cmd.iconDataUrl) continue;
-      const parsedPath = parseExtensionCommandPath(cmd.path);
-      const extName = parsedPath?.extName || '';
-      if (!extName || map.has(extName)) continue;
-      map.set(extName, cmd.iconDataUrl);
-    }
-    return map;
-  }, [commands]);
-
   const displaySchemas = useMemo(() => {
-    const byExt = new Map<string, InstalledExtensionSettingsSchema>();
-
-    for (const schema of schemas) {
-      byExt.set(schema.extName, { ...schema, commands: [...schema.commands] });
-    }
-
-    for (const cmd of commands) {
-      if (cmd.category === 'extension' && cmd.path) {
-        const parsedPath = parseExtensionCommandPath(cmd.path);
-        if (!parsedPath) continue;
-        const { extName, cmdName } = parsedPath;
-
-        let schema = byExt.get(extName);
-        if (!schema) {
-          const title = extName
-            .split('-')
-            .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-            .join(' ');
-          schema = {
-            extName,
-            title,
-            description: '',
-            owner: '',
-            iconDataUrl: cmd.iconDataUrl,
-            preferences: [],
-            commands: [],
-          };
-          byExt.set(extName, schema);
-        }
-
-        if (!schema.commands.some((c) => c.name === cmdName)) {
-          schema.commands.push({
-            name: cmdName,
-            title: cmd.title || cmdName,
-            description: '',
-            mode: cmd.mode || 'view',
-            interval: cmd.interval,
-            disabledByDefault: Boolean(cmd.disabledByDefault),
-            preferences: [],
-          });
-        }
-      }
-    }
+    const byExt = new Map<string, CommandGroup>();
 
     const systemCommands = commands.filter((cmd) => cmd.category === 'system');
     if (systemCommands.length > 0) {
@@ -329,9 +176,7 @@ const ExtensionsTab: React.FC<{
         extName: SUPERCMD_EXTENSION_NAME,
         title: t('settings.extensions.builtIn.superCmd.title'),
         description: t('settings.extensions.builtIn.superCmd.description'),
-        owner: 'supercmd',
         iconDataUrl: undefined,
-        preferences: [],
         commands: systemCommands.map((cmd) => ({
           name: cmd.id,
           title: cmd.title,
@@ -339,7 +184,6 @@ const ExtensionsTab: React.FC<{
           mode: cmd.mode || 'no-view',
           interval: cmd.interval,
           disabledByDefault: Boolean(cmd.disabledByDefault),
-          preferences: [],
         })),
       });
     }
@@ -350,9 +194,7 @@ const ExtensionsTab: React.FC<{
         extName: SCRIPT_COMMANDS_EXTENSION_NAME,
         title: t('settings.extensions.builtIn.scriptCommands.title'),
         description: t('settings.extensions.builtIn.scriptCommands.description'),
-        owner: 'supercmd',
         iconDataUrl: undefined,
-        preferences: [],
         commands: scriptCommands.map((cmd) => ({
           name: cmd.id,
           title: cmd.title,
@@ -360,7 +202,6 @@ const ExtensionsTab: React.FC<{
           mode: cmd.mode || 'no-view',
           interval: cmd.interval,
           disabledByDefault: Boolean(cmd.disabledByDefault),
-          preferences: [],
         })),
       });
     }
@@ -375,9 +216,7 @@ const ExtensionsTab: React.FC<{
         extName: INSTALLED_APPLICATIONS_NAME,
         title: t('settings.extensions.builtIn.applications.title'),
         description: t('settings.extensions.builtIn.applications.description'),
-        owner: 'supercmd',
         iconDataUrl: finderIcon || fallbackIcon,
-        preferences: [],
         commands: installedApplications.map((cmd) => ({
           name: cmd.id,
           title: cmd.title,
@@ -385,7 +224,6 @@ const ExtensionsTab: React.FC<{
           mode: 'no-view',
           interval: cmd.interval,
           disabledByDefault: Boolean(cmd.disabledByDefault),
-          preferences: [],
         })),
       });
     }
@@ -398,9 +236,7 @@ const ExtensionsTab: React.FC<{
         extName: SYSTEM_SETTINGS_NAME,
         title: t('settings.extensions.builtIn.systemSettings.title'),
         description: t('settings.extensions.builtIn.systemSettings.description'),
-        owner: 'supercmd',
         iconDataUrl: systemSettingsCommands.find((cmd) => Boolean(cmd.iconDataUrl))?.iconDataUrl,
-        preferences: [],
         commands: systemSettingsCommands.map((cmd) => ({
           name: cmd.id,
           title: cmd.title,
@@ -408,7 +244,6 @@ const ExtensionsTab: React.FC<{
           mode: 'no-view',
           interval: cmd.interval,
           disabledByDefault: Boolean(cmd.disabledByDefault),
-          preferences: [],
         })),
       });
     }
@@ -424,7 +259,7 @@ const ExtensionsTab: React.FC<{
       if (b.extName === SCRIPT_COMMANDS_EXTENSION_NAME) return 1;
       return a.title.localeCompare(b.title);
     });
-  }, [schemas, commands]);
+  }, [commands, t]);
 
   const resolveCommandInfo = (extName: string, cmdName: string): CommandInfo | undefined =>
     commandBySchemaKey.get(`${extName}/${cmdName}`);
@@ -438,34 +273,6 @@ const ExtensionsTab: React.FC<{
     if (!selectedSchema || !selected?.cmdName) return null;
     return selectedSchema.commands.find((cmd) => cmd.name === selected.cmdName) || null;
   }, [selectedSchema, selected]);
-
-  // Check for OAuth tokens for the selected extension
-  useEffect(() => {
-    if (!selectedSchema) return;
-    const extName = selectedSchema.extName;
-    if (oauthTokens[extName] !== undefined) return; // already checked
-    (async () => {
-      try {
-        const token = await window.electron.oauthGetToken(extName);
-        setOauthTokens((prev) => ({ ...prev, [extName]: token ? { accessToken: token.accessToken, provider: extName } : null }));
-      } catch {
-        setOauthTokens((prev) => ({ ...prev, [extName]: null }));
-      }
-    })();
-  }, [selectedSchema, oauthTokens]);
-
-  const handleOAuthLogout = useCallback(async (extName: string) => {
-    try {
-      // Remove from main process store AND notify the launcher window to
-      // clear the in-memory token + reset the extension view.
-      await window.electron.oauthLogout(extName);
-      // Also clear localStorage in THIS window (settings window)
-      try {
-        localStorage.removeItem(`sc-oauth-token:${extName}`);
-      } catch {}
-      setOauthTokens((prev) => ({ ...prev, [extName]: null }));
-    } catch {}
-  }, []);
 
   const filteredSchemas = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -506,7 +313,7 @@ const ExtensionsTab: React.FC<{
         if (matchesExtensionText && commandsMatched.length === schema.commands.length) return schema;
         return { ...schema, commands: commandsMatched };
       })
-      .filter(Boolean) as InstalledExtensionSettingsSchema[];
+      .filter(Boolean) as CommandGroup[];
   }, [displaySchemas, search, statusFilter, settings]);
 
   useEffect(() => {
@@ -676,68 +483,6 @@ const ExtensionsTab: React.FC<{
     [cancelAliasEditing, getCommandAlias, settings]
   );
 
-  const getPreferenceValues = (extName: string, cmdName?: string): Record<string, any> => {
-    const primary = !cmdName
-      ? (extensionPreferencesSnapshot.extensions[extName] || {})
-      : (extensionPreferencesSnapshot.commands[`${extName}/${cmdName}`] || {});
-    const fallback = !cmdName
-      ? readJsonObject(getExtPrefsKey(extName))
-      : readJsonObject(getCmdPrefsKey(extName, cmdName));
-    return mergePreferenceSources(primary, fallback);
-  };
-
-  const setPreferenceValue = (extName: string, pref: ExtensionPreferenceSchema, value: any, cmdName?: string) => {
-    const storageKey = cmdName ? getCmdPrefsKey(extName, cmdName) : getExtPrefsKey(extName);
-    const current = readJsonObject(storageKey);
-    current[pref.name] = value;
-    writeJsonObject(storageKey, current);
-    setExtensionPreferencesSnapshot((prev) => {
-      if (cmdName) {
-        const commandKey = `${extName}/${cmdName}`;
-        return {
-          ...prev,
-          commands: {
-            ...prev.commands,
-            [commandKey]: {
-              ...(prev.commands[commandKey] || {}),
-              [pref.name]: value,
-            },
-          },
-        };
-      }
-      return {
-        ...prev,
-        extensions: {
-          ...prev.extensions,
-          [extName]: {
-            ...(prev.extensions[extName] || {}),
-            [pref.name]: value,
-          },
-        },
-      };
-    });
-    void window.electron.setExtensionPreference(extName, pref.name, value, cmdName);
-    window.dispatchEvent(new CustomEvent('sc-extension-storage-changed', { detail: { extensionName: extName } }));
-    // force rerender to reflect required/filled indicators
-    setSelected((prev) => (prev ? { ...prev } : prev));
-  };
-
-  const pickPathForPreference = async (
-    extName: string,
-    pref: ExtensionPreferenceSchema,
-    cmdName?: string
-  ) => {
-    const isDirectory = pref.type === 'directory' || pref.type === 'appPicker';
-    const paths = await window.electron.pickFiles({
-      allowMultipleSelection: false,
-      canChooseDirectories: isDirectory,
-      canChooseFiles: !isDirectory,
-    });
-    if (paths[0]) {
-      setPreferenceValue(extName, pref, paths[0], cmdName);
-    }
-  };
-
   const selectedCommandInfo = selectedCommandSchema
     ? resolveCommandInfo(selectedSchema?.extName || '', selectedCommandSchema.name)
     : undefined;
@@ -746,15 +491,13 @@ const ExtensionsTab: React.FC<{
     if (extName === SUPERCMD_EXTENSION_NAME) return t('settings.extensions.types.builtIn');
     if (extName === INSTALLED_APPLICATIONS_NAME) return t('settings.extensions.types.apps');
     if (extName === SYSTEM_SETTINGS_NAME) return t('settings.extensions.types.settings');
-    if (extName === SCRIPT_COMMANDS_EXTENSION_NAME) return t('settings.extensions.types.scripts');
-    return t('settings.extensions.types.extension');
+    return t('settings.extensions.types.scripts');
   };
 
   const getModeTypeLabel = (mode: string, command?: CommandInfo): string => {
     if (command?.id?.startsWith('quicklink-')) return t('settings.extensions.types.quickLink');
     if (command?.category === 'app') return t('settings.extensions.types.application');
     if (command?.category === 'settings') return t('settings.extensions.types.settings');
-    if (mode === 'menu-bar') return t('settings.extensions.types.menuBarCommand');
     return t('settings.extensions.types.command');
   };
 
@@ -786,129 +529,13 @@ const ExtensionsTab: React.FC<{
     return <TerminalSquare className="w-3.5 h-3.5 text-[var(--text-subtle)] flex-shrink-0" />;
   };
 
-  const setExtensionEnabled = async (schema: InstalledExtensionSettingsSchema, enabled: boolean) => {
+  const setExtensionEnabled = async (schema: CommandGroup, enabled: boolean) => {
     for (const cmd of schema.commands) {
       const commandInfo = resolveCommandInfo(schema.extName, cmd.name);
       if (!commandInfo) continue;
       await setCommandEnabled(commandInfo, enabled);
     }
   };
-
-  const canUninstallExtension = useCallback(
-    (extName: string): boolean => installedExtensionNames.has(extName),
-    [installedExtensionNames]
-  );
-
-  const handleUninstallExtension = useCallback(
-    async (extName: string, extensionTitle: string) => {
-      if (!canUninstallExtension(extName)) {
-        setExtensionContextMenu(null);
-        setUninstallDialog(null);
-        return;
-      }
-
-      setExtensionContextMenu(null);
-      setUninstallDialog(null);
-      setBusyUninstallExtName(extName);
-      try {
-        const success = await window.electron.uninstallExtension(extName);
-        if (success) {
-          setExtensionActionStatus({
-            type: 'success',
-            text: t('settings.extensions.uninstall.success', { name: extensionTitle }),
-          });
-          setTimeout(() => setExtensionActionStatus({ type: 'idle', text: '' }), 2200);
-          await loadData();
-        } else {
-          setExtensionActionStatus({
-            type: 'error',
-            text: t('settings.extensions.uninstall.failed', { name: extensionTitle }),
-          });
-          setTimeout(() => setExtensionActionStatus({ type: 'idle', text: '' }), 3200);
-        }
-      } catch (error) {
-        console.error('Failed to uninstall extension:', error);
-        setExtensionActionStatus({
-          type: 'error',
-          text: t('settings.extensions.uninstall.failed', { name: extensionTitle }),
-        });
-        setTimeout(() => setExtensionActionStatus({ type: 'idle', text: '' }), 3200);
-      } finally {
-        setBusyUninstallExtName(null);
-      }
-    },
-    [canUninstallExtension, loadData]
-  );
-
-  const updateCustomExtensionFolders = useCallback(
-    async (nextFolders: string[]) => {
-      const unique = Array.from(
-        new Set(nextFolders.map((value) => String(value || '').trim()).filter(Boolean))
-      );
-      await window.electron.saveSettings({ customExtensionFolders: unique });
-      setSettings((prev) => (prev ? { ...prev, customExtensionFolders: unique } : prev));
-      await loadData();
-    },
-    [loadData]
-  );
-
-  const handleAddCustomExtensionFolder = useCallback(async () => {
-    const picked = await window.electron.pickFiles({
-      allowMultipleSelection: false,
-      canChooseDirectories: true,
-      canChooseFiles: false,
-    });
-    const pickedPath = String(picked?.[0] || '').trim();
-    if (!pickedPath) return;
-    const existing = Array.isArray(settings?.customExtensionFolders)
-      ? settings?.customExtensionFolders
-      : [];
-    if (existing.includes(pickedPath)) {
-      setFolderStatus({ type: 'error', text: t('settings.extensions.folder.duplicate') });
-      setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 2200);
-      return;
-    }
-    setFolderBusy(true);
-    try {
-      await updateCustomExtensionFolders([...existing, pickedPath]);
-      setFolderStatus({ type: 'success', text: t('settings.extensions.folder.added') });
-      setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 1800);
-    } catch (error) {
-      console.error('Failed to add custom extension folder:', error);
-      setFolderStatus({
-        type: 'error',
-        text: t('settings.extensions.folder.failed', { action: t('common.add').toLowerCase() }),
-      });
-      setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 2800);
-    } finally {
-      setFolderBusy(false);
-    }
-  }, [settings, updateCustomExtensionFolders]);
-
-  const handleRemoveCustomExtensionFolder = useCallback(
-    async (folderPath: string) => {
-      const existing = Array.isArray(settings?.customExtensionFolders)
-        ? settings.customExtensionFolders
-        : [];
-      const next = existing.filter((value) => value !== folderPath);
-      setFolderBusy(true);
-      try {
-        await updateCustomExtensionFolders(next);
-        setFolderStatus({ type: 'success', text: t('settings.extensions.folder.removed') });
-        setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 1800);
-      } catch (error) {
-        console.error('Failed to remove custom extension folder:', error);
-        setFolderStatus({
-          type: 'error',
-          text: t('settings.extensions.folder.failed', { action: t('common.remove').toLowerCase() }),
-        });
-        setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 2800);
-      } finally {
-        setFolderBusy(false);
-      }
-    },
-    [settings, updateCustomExtensionFolders]
-  );
 
   const handleAddAppSearchScope = useCallback(async () => {
     const picked = await window.electron.pickFiles({
@@ -959,18 +586,6 @@ const ExtensionsTab: React.FC<{
   );
 
   useEffect(() => {
-    if (!showTopActionsMenu) return;
-    setExtensionContextMenu(null);
-    setUninstallDialog(null);
-    const onMouseDown = (event: MouseEvent) => {
-      if (topActionsMenuRef.current?.contains(event.target as Node)) return;
-      setShowTopActionsMenu(false);
-    };
-    window.addEventListener('mousedown', onMouseDown);
-    return () => window.removeEventListener('mousedown', onMouseDown);
-  }, [showTopActionsMenu]);
-
-  useEffect(() => {
     if (!statusFilterMenuOpen) return;
     const onMouseDown = (event: MouseEvent) => {
       if (statusFilterMenuRef.current?.contains(event.target as Node)) return;
@@ -987,32 +602,9 @@ const ExtensionsTab: React.FC<{
     };
   }, [statusFilterMenuOpen]);
 
-  useEffect(() => {
-    if (!extensionContextMenu && !uninstallDialog) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (!busyUninstallExtName) {
-          setExtensionContextMenu(null);
-          setUninstallDialog(null);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [extensionContextMenu, uninstallDialog, busyUninstallExtName]);
-
   if (isLoading) {
     return <div className="text-[var(--text-muted)] text-[13px]">{t('settings.extensions.loading')}</div>;
   }
-
-  const customExtensionFolders = Array.isArray(settings?.customExtensionFolders)
-    ? settings.customExtensionFolders
-    : [];
-  const getFolderName = (folderPath: string): string => {
-    const normalized = String(folderPath || '').replace(/[\\/]+$/, '');
-    const parts = normalized.split(/[\\/]/).filter(Boolean);
-    return parts[parts.length - 1] || folderPath;
-  };
 
   return (
     <div className="h-full min-h-0 flex flex-col">
@@ -1048,79 +640,37 @@ const ExtensionsTab: React.FC<{
                   {t('settings.extensions.search.commands')}
                 </button>
               </div>
-              <div className="relative" ref={topActionsMenuRef}>
-                <button
-                  onClick={() => setShowTopActionsMenu((prev) => !prev)}
-                  title={compactToolbar ? t('settings.extensions.installExtension') : undefined}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] hover:brightness-95 transition-colors whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {!compactToolbar && <span>{t('settings.extensions.installExtension')}</span>}
-                  {!compactToolbar && <ChevronDown className="w-3.5 h-3.5" />}
-                </button>
-                {showTopActionsMenu ? (
-                  <div
-                    className="absolute right-0 mt-1 w-48 rounded-lg border border-[var(--ui-panel-border)] shadow-2xl overflow-hidden z-20"
-                    style={{
-                      background:
-                        'linear-gradient(160deg, rgba(var(--on-surface-rgb), 0.08), rgba(var(--on-surface-rgb), 0.01)), rgba(var(--surface-base-rgb), 0.42)',
-                      backdropFilter: 'blur(96px) saturate(190%)',
-                      WebkitBackdropFilter: 'blur(96px) saturate(190%)',
-                      borderColor: 'rgba(var(--on-surface-rgb), 0.05)',
-                    }}
-                  >
-                    <button
-                      onClick={() => {
-                        setShowTopActionsMenu(false);
-                        window.electron.openExtensionStoreWindow();
-                      }}
-                      className="w-full px-2.5 py-2 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--ui-segment-hover-bg)] transition-colors"
-                    >
-                      {t('settings.extensions.installFromStore')}
-                    </button>
-                    <button
-                      onClick={() => {
-                        setShowTopActionsMenu(false);
-                        void handleAddCustomExtensionFolder();
-                      }}
-                      disabled={folderBusy}
-                      className="w-full px-2.5 py-2 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--ui-segment-hover-bg)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    >
-                      {t('settings.extensions.addFolder')}
-                    </button>
-                    <button
-                      onClick={async () => {
-                        setShowTopActionsMenu(false);
-                        setFolderBusy(true);
-                        try {
-                          const result = await window.electron.openCustomScriptsFolder();
-                          if (result?.success) {
-                            setFolderStatus({
-                              type: 'success',
-                              text: result.createdSample
-                                ? t('settings.extensions.scripts.opened')
-                                : t('settings.extensions.scripts.openedExisting'),
-                            });
-                            setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 2200);
-                          } else {
-                            setFolderStatus({ type: 'error', text: t('settings.extensions.scripts.failed') });
-                            setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 2800);
-                          }
-                        } catch {
-                          setFolderStatus({ type: 'error', text: t('settings.extensions.scripts.failed') });
-                          setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 2800);
-                        } finally {
-                          setFolderBusy(false);
-                        }
-                      }}
-                      disabled={folderBusy}
-                      className="w-full px-2.5 py-2 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--ui-segment-hover-bg)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    >
-                      {t('settings.extensions.customScript')}
-                    </button>
-                  </div>
-                ) : null}
-              </div>
+              <button
+                onClick={async () => {
+                  setFolderBusy(true);
+                  try {
+                    const result = await window.electron.openCustomScriptsFolder();
+                    if (result?.success) {
+                      setFolderStatus({
+                        type: 'success',
+                        text: result.createdSample
+                          ? t('settings.extensions.scripts.opened')
+                          : t('settings.extensions.scripts.openedExisting'),
+                      });
+                      setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 2200);
+                    } else {
+                      setFolderStatus({ type: 'error', text: t('settings.extensions.scripts.failed') });
+                      setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 2800);
+                    }
+                  } catch {
+                    setFolderStatus({ type: 'error', text: t('settings.extensions.scripts.failed') });
+                    setTimeout(() => setFolderStatus({ type: 'idle', text: '' }), 2800);
+                  } finally {
+                    setFolderBusy(false);
+                  }
+                }}
+                disabled={folderBusy}
+                title={compactToolbar ? t('settings.extensions.customScript') : undefined}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-[var(--accent-soft)] border border-[var(--accent)] text-[var(--accent)] hover:brightness-95 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              >
+                <TerminalSquare className="w-3.5 h-3.5" />
+                {!compactToolbar && <span>{t('settings.extensions.customScript')}</span>}
+              </button>
               {hotkeyStatus.type !== 'idle' ? (
                 <p
                   className={`text-xs whitespace-nowrap ${
@@ -1133,13 +683,13 @@ const ExtensionsTab: React.FC<{
                 </p>
               ) : null}
             </div>
-            {extensionActionStatus.type !== 'idle' ? (
+            {folderStatus.type !== 'idle' ? (
               <p
                 className={`mt-1 text-xs ${
-                  extensionActionStatus.type === 'error' ? 'text-red-300/90' : 'text-emerald-300/90'
+                  folderStatus.type === 'error' ? 'text-red-300/90' : 'text-emerald-300/90'
                 }`}
               >
-                {extensionActionStatus.text}
+                {folderStatus.text}
               </p>
             ) : null}
           </div>
@@ -1208,29 +758,12 @@ const ExtensionsTab: React.FC<{
             {filteredSchemas.length === 0 ? (
               <div className="px-4 py-8 text-center text-xs text-[var(--text-subtle)]">{t('settings.extensions.noResults')}</div>
             ) : (
-              filteredSchemas.map((schema) => {
-                const uninstallable = canUninstallExtension(schema.extName);
-                return (
+              filteredSchemas.map((schema) => (
                 <div key={schema.extName} className="border-b border-[var(--ui-divider)] last:border-b-0">
                   <button
                     onClick={() => {
                       setSelected({ extName: schema.extName });
                       toggleExtensionExpanded(schema.extName);
-                    }}
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      if (!uninstallable) {
-                        setExtensionContextMenu(null);
-                        return;
-                      }
-                      setSelected({ extName: schema.extName });
-                      setExtensionContextMenu({
-                        x: event.clientX,
-                        y: event.clientY,
-                        extName: schema.extName,
-                        title: schema.title,
-                        iconDataUrl: schema.iconDataUrl || extensionIconFallbackByName.get(schema.extName),
-                      });
                     }}
                     className={`w-full grid grid-cols-[1fr_120px_100px_130px_82px] items-center gap-2 px-4 py-1.5 text-left transition-colors ${
                       selected?.extName === schema.extName && !selected?.cmdName
@@ -1244,18 +777,14 @@ const ExtensionsTab: React.FC<{
                       ) : (
                         <ChevronRight className="w-3.5 h-3.5 text-[var(--text-subtle)] flex-shrink-0" />
                       )}
-                      {(schema.iconDataUrl || extensionIconFallbackByName.get(schema.extName)) ? (
-                        <img src={schema.iconDataUrl || extensionIconFallbackByName.get(schema.extName)} alt="" className="w-4 h-4 rounded-sm object-contain" draggable={false} />
+                      {schema.iconDataUrl ? (
+                        <img src={schema.iconDataUrl} alt="" className="w-4 h-4 rounded-sm object-contain" draggable={false} />
                       ) : schema.extName === SUPERCMD_EXTENSION_NAME ? (
                         <img src={supercmdLogo} alt="" className="w-4 h-4 object-contain" draggable={false} />
                       ) : schema.extName === SYSTEM_SETTINGS_NAME ? (
                         <Settings className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
-                      ) : schema.extName === INSTALLED_APPLICATIONS_NAME ? (
-                        <TerminalSquare className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
-                      ) : schema.extName === SCRIPT_COMMANDS_EXTENSION_NAME ? (
-                        <TerminalSquare className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
                       ) : (
-                        <Puzzle className="w-4 h-4 text-violet-300/80" />
+                        <TerminalSquare className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
                       )}
                       <span className="text-[13px] text-[var(--text-secondary)] truncate">{schema.title}</span>
                     </span>
@@ -1386,53 +915,12 @@ const ExtensionsTab: React.FC<{
                     );
                   })}
                 </div>
-              )})
+              ))
             )}
           </div>
         </div>
 
         <div className="flex-1 min-w-0 h-full min-h-0 overflow-hidden flex flex-col">
-          <div className="px-4 py-2 border-b border-[var(--ui-divider)]">
-            <div className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-[var(--text-subtle)]">
-              <Folder className="w-3.5 h-3.5 text-[var(--text-subtle)]" />
-              <span>{t('settings.extensions.customFolders.title')}</span>
-              <span className="text-[var(--text-subtle)]">({customExtensionFolders.length})</span>
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5">
-              {customExtensionFolders.length === 0 ? (
-                <span className="text-[11px] text-[var(--text-subtle)]">
-                  {t('settings.extensions.customFolders.empty')}
-                </span>
-              ) : (
-                customExtensionFolders.map((folderPath) => (
-                  <div
-                    key={folderPath}
-                    className="inline-flex max-w-[240px] items-center gap-1 rounded-md border border-[var(--ui-divider)] bg-[var(--ui-segment-bg)] px-2 py-1"
-                    title={folderPath}
-                  >
-                    <span className="truncate text-[11px] text-[var(--text-secondary)]">{getFolderName(folderPath)}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveCustomExtensionFolder(folderPath)}
-                      disabled={folderBusy}
-                      className="text-[11px] text-red-300/90 hover:text-red-200 disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {t('settings.extensions.customFolders.remove')}
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-            {folderStatus.type !== 'idle' ? (
-              <p
-                className={`mt-1 text-right text-[11px] ${
-                  folderStatus.type === 'error' ? 'text-red-300/90' : 'text-emerald-300/90'
-                }`}
-              >
-                {folderStatus.text}
-              </p>
-            ) : null}
-          </div>
           <div className="flex-1 min-h-0 overflow-hidden">
           {!selectedSchema ? (
             <div className="h-full flex items-center justify-center text-[13px] text-[var(--text-subtle)]">{t('settings.extensions.selectExtension')}</div>
@@ -1446,12 +934,8 @@ const ExtensionsTab: React.FC<{
                     <img src={supercmdLogo} alt="" className="w-5 h-5 object-contain" draggable={false} />
                   ) : selectedSchema.extName === SYSTEM_SETTINGS_NAME ? (
                     <Settings className="w-5 h-5 text-[var(--text-muted)]" />
-                  ) : selectedSchema.extName === INSTALLED_APPLICATIONS_NAME ? (
-                    <TerminalSquare className="w-5 h-5 text-[var(--text-muted)]" />
-                  ) : selectedSchema.extName === SCRIPT_COMMANDS_EXTENSION_NAME ? (
-                    <TerminalSquare className="w-5 h-5 text-[var(--text-muted)]" />
                   ) : (
-                    <Puzzle className="w-5 h-5 text-violet-300/80" />
+                    <TerminalSquare className="w-5 h-5 text-[var(--text-muted)]" />
                   )}
                   <div className="text-[13px] font-semibold text-[var(--text-secondary)]">
                     {selectedCommandSchema ? selectedCommandSchema.title : selectedSchema.title}
@@ -1481,23 +965,6 @@ const ExtensionsTab: React.FC<{
                         compact
                       />
                     </div>
-                  </div>
-                ) : null}
-
-                {oauthTokens[selectedSchema.extName]?.accessToken ? (
-                  <div className="space-y-2">
-                    <div className="text-xs text-[var(--text-muted)] flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 inline-block" />
-                      {t('settings.extensions.loggedIn', { name: selectedSchema.title })}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleOAuthLogout(selectedSchema.extName)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--ui-segment-hover-bg)] hover:bg-[var(--ui-segment-active-bg)] text-[var(--text-secondary)] transition-colors"
-                    >
-                      <LogOut className="w-3 h-3" />
-                      {t('settings.extensions.logout')}
-                    </button>
                   </div>
                 ) : null}
 
@@ -1544,229 +1011,13 @@ const ExtensionsTab: React.FC<{
                     commandId={selectedCommandInfo.id}
                     onDeleted={() => setSelected({ extName: selectedSchema.extName })}
                   />
-                ) : (
-                  <>
-                    <PreferenceSection
-                      title={t('settings.extensions.extensionPreferences')}
-                      extName={selectedSchema.extName}
-                      preferences={selectedSchema.preferences}
-                      values={getPreferenceValues(selectedSchema.extName)}
-                      setPreferenceValue={setPreferenceValue}
-                      pickPathForPreference={pickPathForPreference}
-                    />
-
-                    {selectedCommandSchema ? (
-                      <PreferenceSection
-                        title={t('settings.extensions.commandPreferences')}
-                        extName={selectedSchema.extName}
-                        cmdName={selectedCommandSchema.name}
-                        preferences={selectedCommandSchema.preferences}
-                        values={getPreferenceValues(selectedSchema.extName, selectedCommandSchema.name)}
-                        setPreferenceValue={setPreferenceValue}
-                        pickPathForPreference={pickPathForPreference}
-                      />
-                    ) : null}
-                  </>
-                )}
+                ) : null}
               </div>
             </div>
           )}
           </div>
         </div>
       </div>
-      {uninstallDialog ? (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/12"
-          onClick={() => {
-            if (!busyUninstallExtName) setUninstallDialog(null);
-          }}
-        >
-          <div
-            className="glass-effect w-[296px] max-w-[82vw] rounded-xl border border-[var(--ui-panel-border)] p-3 shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-md bg-[var(--ui-segment-bg)] border border-[var(--ui-divider)]">
-              {uninstallDialog.iconDataUrl ? (
-                <img
-                  src={uninstallDialog.iconDataUrl}
-                  alt=""
-                  className="h-5 w-5 rounded object-contain"
-                  draggable={false}
-                />
-              ) : (
-                <Puzzle className="h-4.5 w-4.5 text-[var(--text-muted)]" />
-              )}
-            </div>
-
-            <div className="text-center text-[18px] font-semibold leading-tight text-[var(--text-primary)]">
-              {t('settings.extensions.uninstall.title', { name: uninstallDialog.title })}
-            </div>
-            <p className="mt-1 text-center text-[11px] leading-snug text-[var(--text-subtle)]">
-              {t('settings.extensions.uninstall.description')}
-            </p>
-
-            <div className="mt-2.5 flex items-center gap-2">
-              <button
-                type="button"
-                disabled={Boolean(busyUninstallExtName)}
-                onClick={() => setUninstallDialog(null)}
-                className="flex-1 rounded-md border border-[var(--ui-segment-border)] bg-[var(--ui-segment-bg)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--ui-segment-hover-bg)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                {t('settings.extensions.uninstall.cancel')}
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(busyUninstallExtName)}
-                onClick={() => void handleUninstallExtension(uninstallDialog.extName, uninstallDialog.title)}
-                className="flex-1 rounded-md border border-red-400/25 bg-red-500/10 px-2.5 py-1.5 text-[12px] font-semibold text-red-200/90 hover:bg-red-500/18 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                {busyUninstallExtName ? t('settings.extensions.uninstall.uninstalling') : t('settings.extensions.uninstall.confirm')}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-      {extensionContextMenu ? (
-        <div
-          className="fixed inset-0 z-50"
-          onClick={() => setExtensionContextMenu(null)}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            setExtensionContextMenu(null);
-          }}
-        >
-          <div
-            className="absolute min-w-[150px] rounded-xl border border-[var(--ui-segment-border)] shadow-2xl p-1"
-            style={{
-              left: Math.min(extensionContextMenu.x, window.innerWidth - 180),
-              top: Math.min(extensionContextMenu.y, window.innerHeight - 120),
-              background:
-                'linear-gradient(160deg, rgba(var(--on-surface-rgb), 0.08), rgba(var(--on-surface-rgb), 0.01)), rgba(var(--surface-base-rgb), 0.42)',
-              backdropFilter: 'blur(96px) saturate(190%)',
-              WebkitBackdropFilter: 'blur(96px) saturate(190%)',
-              borderColor: 'rgba(var(--on-surface-rgb), 0.05)',
-            }}
-            onClick={(event) => event.stopPropagation()}
-            onContextMenu={(event) => event.preventDefault()}
-          >
-            <button
-              type="button"
-              disabled={busyUninstallExtName === extensionContextMenu.extName}
-              onClick={() => {
-                setUninstallDialog({
-                  extName: extensionContextMenu.extName,
-                  title: extensionContextMenu.title,
-                  iconDataUrl: extensionContextMenu.iconDataUrl,
-                });
-                setExtensionContextMenu(null);
-              }}
-              className="w-full rounded-lg px-3 py-2 text-left text-[13px] text-red-300/90 hover:text-red-200 hover:bg-[var(--ui-segment-hover-bg)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {busyUninstallExtName === extensionContextMenu.extName ? t('settings.extensions.uninstall.uninstalling') : t('settings.extensions.uninstall.confirm')}
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-};
-
-const PreferenceSection: React.FC<{
-  title: string;
-  extName: string;
-  cmdName?: string;
-  preferences: ExtensionPreferenceSchema[];
-  values: Record<string, any>;
-  setPreferenceValue: (extName: string, pref: ExtensionPreferenceSchema, value: any, cmdName?: string) => void;
-  pickPathForPreference: (extName: string, pref: ExtensionPreferenceSchema, cmdName?: string) => Promise<void>;
-}> = ({ title, extName, cmdName, preferences, values, setPreferenceValue, pickPathForPreference }) => {
-  const { t } = useI18n();
-
-  if (!preferences || preferences.length === 0) {
-    return (
-      <div className="space-y-2">
-        <div className="text-[11px] uppercase tracking-wider text-[var(--text-subtle)]">{title}</div>
-        <div className="text-xs text-[var(--text-subtle)]">{t('settings.extensions.noPreferences')}</div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-3">
-      <div className="text-[11px] uppercase tracking-wider text-[var(--text-subtle)]">{title}</div>
-      {preferences.map((pref) => {
-        const value = values[pref.name] ?? getDefaultValue(pref);
-        const missing = isPreferenceMissing(pref, value);
-        const type = pref.type || 'textfield';
-        const titleText = pref.title || pref.label || pref.name;
-        const textValue = typeof value === 'string' ? value : String(value ?? '');
-
-        return (
-          <div key={`${cmdName || 'extension'}:${pref.name}`} className="space-y-1">
-            {type === 'checkbox' ? (
-              <div className="flex items-center justify-between gap-3">
-                <div className="text-xs text-[var(--text-secondary)] font-medium">
-                  {titleText}
-                  {pref.required ? <span className="text-red-400"> *</span> : null}
-                  {missing ? <span className="text-red-300/80 ml-2">({t('common.required')})</span> : null}
-                </div>
-                <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] min-w-[140px] justify-end">
-                  <span>{pref.label || t('settings.extensions.enabled')}</span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(value)}
-                    onChange={(e) => setPreferenceValue(extName, pref, e.target.checked, cmdName)}
-                    className="settings-checkbox"
-                  />
-                </label>
-              </div>
-            ) : (
-              <>
-                <label className="text-xs text-[var(--text-secondary)] font-medium">
-                  {titleText}
-                  {pref.required ? <span className="text-red-400"> *</span> : null}
-                  {missing ? <span className="text-red-300/80 ml-2">({t('common.required')})</span> : null}
-                </label>
-                {type === 'dropdown' ? (
-                  <select
-                    value={textValue}
-                    onChange={(e) => setPreferenceValue(extName, pref, e.target.value, cmdName)}
-                    className="sc-select sc-select--sm"
-                  >
-                    <option value="">{t('settings.extensions.preferences.selectOption')}</option>
-                    {(pref.data || []).map((opt) => (
-                      <option key={opt?.value || opt?.title} value={opt?.value || ''}>
-                        {opt?.title || opt?.value || ''}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type={type === 'password' ? 'password' : 'text'}
-                      value={textValue}
-                      placeholder={pref.placeholder || ''}
-                      onChange={(e) => setPreferenceValue(extName, pref, e.target.value, cmdName)}
-                      className="sc-input sc-input--sm flex-1"
-                    />
-                    {(type === 'file' || type === 'directory' || type === 'appPicker') && (
-                      <button
-                        type="button"
-                        onClick={() => pickPathForPreference(extName, pref, cmdName)}
-                        className="px-2 py-1.5 text-[11px] rounded-md border border-[var(--ui-segment-border)] text-[var(--text-muted)] hover:bg-[var(--ui-segment-bg)]"
-                      >
-                        {t('common.browse')}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-
-            {pref.description ? <p className="text-[11px] text-[var(--text-subtle)]">{pref.description}</p> : null}
-          </div>
-        );
-      })}
     </div>
   );
 };

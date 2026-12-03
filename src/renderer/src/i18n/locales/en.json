@@ -2,7 +2,6 @@
   "common": {
     "actions": "Actions",
     "loading": "Loading...",
-    "noResults": "No results",
     "search": "Search...",
     "save": "Save",
     "saving": "Saving...",
@@ -10,8 +9,6 @@
     "close": "Close",
     "continue": "Continue",
     "back": "Back",
-    "remove": "Remove",
-    "add": "Add",
     "edit": "Edit",
     "delete": "Delete",
     "enable": "Enable",
@@ -38,7 +35,6 @@
     "yes": "Yes",
     "no": "No",
     "submit": "Submit",
-    "browse": "Browse",
     "choose": "Choose",
     "change": "Change",
     "update": "Update",
@@ -57,7 +53,6 @@
     "custom": "Custom",
     "other": "Other",
     "all": "All",
-    "required": "Required",
     "optional": "Optional",
     "preferences": "Preferences",
     "settings": "Settings",
@@ -297,20 +292,6 @@
         "enabled": "Enabled",
         "disabled": "Disabled"
       },
-      "install": {
-        "button": "Install Extension",
-        "fromStore": "Install from Store",
-        "addFolder": "Add Folder",
-        "customScript": "Custom Script"
-      },
-      "customFolders": {
-        "title": "Custom Folders",
-        "empty": "Add Folder from Install Extension",
-        "remove": "Remove"
-      },
-      "installExtension": "Install Extension",
-      "installFromStore": "Install from Store",
-      "addFolder": "Add Folder",
       "customScript": "Custom Script",
       "columns": {
         "name": "Name",
@@ -324,10 +305,8 @@
         "apps": "Apps",
         "settings": "Settings",
         "scripts": "Scripts",
-        "extension": "Extension",
         "application": "Application",
         "command": "Command",
-        "menuBarCommand": "Menu Bar Command",
         "quickLink": "Quick Link"
       },
       "alias": {
@@ -339,14 +318,8 @@
         "record": "Record Hotkey",
         "duplicateWithCommand": "Hotkey already used by \"{name}\"."
       },
-      "preferences": {
-        "selectOption": "Select an option"
-      },
       "noResults": "No matching extensions",
       "selectExtension": "Select an extension",
-      "extensionPreferences": "Extension Preferences",
-      "commandPreferences": "Command Preferences",
-      "noPreferences": "No preferences",
       "clipboardBlacklist": {
         "title": "Ignored Applications",
         "description": "Clipboard content copied while one of these apps is frontmost will not be saved to Griff's clipboard history.",
@@ -358,22 +331,8 @@
         "noApps": "No applications found"
       },
       "enabled": "Enabled",
-      "logout": "Logout",
-      "loggedIn": "Logged into {name}",
       "uninstall": {
-        "title": "Uninstall \"{name}\"?",
-        "description": "This extension and its commands will be removed from Griff.",
-        "cancel": "Cancel",
-        "confirm": "Uninstall",
-        "uninstalling": "Uninstalling...",
-        "success": "Uninstalled \"{name}\".",
-        "failed": "Failed to uninstall \"{name}\"."
-      },
-      "folder": {
-        "added": "Extension folder added.",
-        "removed": "Extension folder removed.",
-        "failed": "Failed to {action} extension folder.",
-        "duplicate": "Folder already added."
+        "uninstalling": "Uninstalling..."
       },
       "scripts": {
         "opened": "Opened custom scripts folder with sample script.",
@@ -676,8 +635,6 @@
       "actions": "Actions",
       "pinCommand": "Pin Command",
       "unpinCommand": "Unpin Command",
-      "pinExtension": "Pin Extension",
-      "unpinExtension": "Unpin Extension",
       "disableCommand": "Disable Command",
       "moveUp": "Move Up",
       "moveDown": "Move Down",
@@ -708,7 +665,6 @@
     },
     "badges": {
       "application": "Application",
-      "extension": "Extension",
       "script": "Script",
       "settings": "Settings",
       "quickLink": "Quick Link",
@@ -729,16 +685,6 @@
       "noOutput": "(No output)"
     }
   },
-  "extension": {
-    "setup": {
-      "title": "Configure {name}",
-      "description": "Add required settings before running this command.",
-      "arguments": "Arguments",
-      "preferences": "Preferences",
-      "continue": "Continue",
-      "selectOption": "Select an option"
-    }
-  },
   "cursorPrompt": {
     "placeholder": "Tell AI what to do with selected text...",
     "processing": "Processing...",
@@ -748,54 +694,6 @@
     "accept": "Accept",
     "submit": "Submit",
     "enterToSubmit": "Enter"
-  },
-  "store": {
-    "title": "Store",
-    "community": "Community",
-    "searchPlaceholder": "Search extensions...",
-    "installedFirst": "Installed extensions appear first.",
-    "refresh": "Refresh",
-    "loading": "Loading extension catalog...",
-    "noResults": "No extensions match your search",
-    "noExtensions": "No extensions available",
-    "tryAgain": "Try a shorter query, another keyword, or a fuzzy match like part of the extension name.",
-    "refreshCatalog": "Refresh the catalog or try again in a moment.",
-    "clearSearch": "Clear Search",
-    "refreshButton": "Refresh Catalog",
-    "installed": "Installed",
-    "install": "Install Extension",
-    "update": "Update Extension",
-    "uninstall": "Uninstall Extension",
-    "openReadme": "Open README",
-    "viewSource": "View Source",
-    "installing": "Installing Extension",
-    "installedSuccess": "Extension Installed",
-    "installFailed": "Install Failed",
-    "tabs": {
-      "overview": "Overview",
-      "commands": "Commands",
-      "screenshots": "Screenshots",
-      "team": "Team"
-    },
-    "sections": {
-      "description": "Description",
-      "screenshots": "Screenshots",
-      "topCommands": "Top Commands",
-      "categories": "Categories",
-      "noDescription": "No description provided.",
-      "noScreenshots": "No screenshots declared.",
-      "noScreenshotsAvailable": "No screenshots available for this extension.",
-      "noCommands": "No commands declared.",
-      "moreCommands": "+{count} more commands",
-      "noContributors": "No contributors declared."
-    },
-    "actions": {
-      "title": "Actions"
-    },
-    "errorBoundary": {
-      "title": "Something went wrong loading the extension store.",
-      "retry": "Try Again"
-    }
   },
   "canvas": {
     "searchPlaceholder": "Search canvases...",

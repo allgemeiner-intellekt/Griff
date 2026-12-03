@@ -23,12 +23,6 @@ function run(cmd) {
 const swift = [
   ['dist/native/get-selected-text', 'src/native/get-selected-text.swift',
     '-framework Foundation -framework ApplicationServices -framework AppKit'],
-  ['dist/native/color-picker', 'src/native/color-picker.swift',
-    '-framework AppKit'],
-  ['dist/native/keyboard-lock', 'src/native/keyboard-lock.swift',
-    '-framework CoreGraphics -framework Foundation'],
-  ['dist/native/screen-ocr', 'src/native/screen-ocr.swift',
-    '-framework AppKit -framework CoreGraphics -framework Foundation -framework Vision'],
   ['dist/native/snippet-expander', 'src/native/snippet-expander.swift',
     '-framework AppKit'],
   ['dist/native/menu-item-search', 'src/native/menu-item-search.swift',

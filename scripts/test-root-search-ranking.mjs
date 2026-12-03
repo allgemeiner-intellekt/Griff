@@ -179,7 +179,7 @@ test('internal "Search Notes" extension outranks browser history containing the 
     query,
     id: 'ext-search-notes',
     title: 'Search Notes',
-    subtype: 'extension-command',
+    subtype: 'script-command',
     source: 'command',
     fields: [{ value: 'Search Notes', kind: 'label' }],
   });
@@ -231,7 +231,7 @@ test('a weak keyword-only internal command still outranks browser history', () =
     query,
     id: 'ext-create-note',
     title: 'Create Note',
-    subtype: 'extension-command',
+    subtype: 'script-command',
     source: 'command',
     fields: [
       { value: 'Create Note', kind: 'label' },
@@ -287,7 +287,7 @@ test('bookmark nickname is a protected tier-one match', () => {
     query,
     id: 'weak-command',
     title: 'GitHub Issues',
-    subtype: 'extension-command',
+    subtype: 'script-command',
     fields: [{ value: 'GitHub Issues', kind: 'label' }],
   });
   assert.equal(rankRootSearchCandidates([commandMatch, nickname])[0].command.id, 'nick-gh');

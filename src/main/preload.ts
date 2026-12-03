@@ -9,7 +9,6 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   ClipboardActivation,
   ClipboardDetail,
-  ClipboardOffsetContent,
   ClipboardQuery,
   ClipboardQueryResult,
 } from '../shared/clipboard-view';
@@ -19,10 +18,9 @@ import type {
 const _homeDir = process.env.HOME || process.env.USERPROFILE || '/tmp';
 const _platform = process.platform;
 
-// The launcher window runs with contextIsolation: false so that Raycast
-// extensions can use real Node classes (EventEmitter, Buffer, etc.) without
-// going through contextBridge's class-mangling serialization. Other windows
-// still run contextIsolated. Use the right exposure mechanism for each.
+// The launcher window still runs with contextIsolation: false (a leftover from
+// the removed Raycast extension runtime). Other windows run contextIsolated.
+// Use the right exposure mechanism for each.
 //
 // contextBridge.exposeInMainWorld() THROWS when contextIsolation is off,
 // so we must branch.
@@ -48,8 +46,8 @@ const electronAPI = {
   rendererReady: (): void => { ipcRenderer.send('renderer-ready'); },
   /** Kinds of view currently mounted. Kept here until main takes a memory sample. */
   setMemoryDiagnosticsViews: (views: string[]): void => {
-    // Extensions can call this too: never retain anything large. Main checks the
-    // allowlist; a sandboxed preload cannot import it.
+    // Never retain anything large. Main checks the allowlist; a sandboxed
+    // preload cannot import it.
     const isShort = Array.isArray(views) && views.length <= 22
       && views.every((view) => typeof view === 'string' && view.length <= 32);
     mountedViews = isShort ? Array.from(views) : [];
@@ -75,11 +73,9 @@ const electronAPI = {
     ipcRenderer.invoke('execute-command-from-widget', commandId),
   hideWindow: (): Promise<void> => ipcRenderer.invoke('hide-window'),
   resizeLauncherWindow: (expanded: boolean): Promise<void> => ipcRenderer.invoke('resize-launcher-window', expanded),
-  showWindow: (): Promise<void> => ipcRenderer.invoke('show-window'),
   activateLastFrontmostApp: (): Promise<void> => ipcRenderer.invoke('activate-last-frontmost-app'),
   reportNoViewStatus: (variant: 'processing' | 'success' | 'error', text: string): Promise<void> =>
     ipcRenderer.invoke('no-view-status', variant, text),
-  showConfetti: (): Promise<void> => ipcRenderer.invoke('show-confetti'),
   dismissUpdateBanner: (): Promise<void> => ipcRenderer.invoke('dismiss-update-banner'),
   resetLauncherPosition: (): Promise<void> => ipcRenderer.invoke('reset-launcher-position'),
   openDevTools: (): Promise<boolean> => ipcRenderer.invoke('open-devtools'),
@@ -137,31 +133,6 @@ const electronAPI = {
     ipcRenderer.on('onboarding-hotkey-pressed', listener);
     return () => {
       ipcRenderer.removeListener('onboarding-hotkey-pressed', listener);
-    };
-  },
-
-  onOAuthCallback: (callback: (url: string) => void) => {
-    const listener = (_event: any, url: string) => callback(url);
-    ipcRenderer.on('oauth-callback', listener);
-    return () => {
-      ipcRenderer.removeListener('oauth-callback', listener);
-    };
-  },
-  oauthGetToken: (provider: string): Promise<{ accessToken: string; tokenType?: string; scope?: string; expiresIn?: number; obtainedAt: string } | null> =>
-    ipcRenderer.invoke('oauth-get-token', provider),
-  oauthSetToken: (provider: string, token: { accessToken: string; tokenType?: string; scope?: string; expiresIn?: number; obtainedAt: string }): Promise<void> =>
-    ipcRenderer.invoke('oauth-set-token', provider, token),
-  oauthRemoveToken: (provider: string): Promise<void> =>
-    ipcRenderer.invoke('oauth-remove-token', provider),
-  oauthLogout: (provider: string): Promise<void> =>
-    ipcRenderer.invoke('oauth-logout', provider),
-  oauthSetFlowActive: (active: boolean): Promise<void> =>
-    ipcRenderer.invoke('oauth-set-flow-active', active),
-  onOAuthLogout: (callback: (provider: string) => void) => {
-    const listener = (_event: any, provider: string) => callback(provider);
-    ipcRenderer.on('oauth-logout', listener);
-    return () => {
-      ipcRenderer.removeListener('oauth-logout', listener);
     };
   },
 
@@ -259,16 +230,6 @@ const electronAPI = {
     ipcRenderer.invoke('delete-ai-chat-conversation', id),
   mergeAiChatSnapshot: (snapshot: any): Promise<any> =>
     ipcRenderer.invoke('merge-ai-chat-snapshot', snapshot),
-  getExtensionPreferencesSnapshot: (): Promise<any> =>
-    ipcRenderer.invoke('get-extension-preferences-snapshot'),
-  getExtensionPreferences: (extName: string, cmdName?: string): Promise<Record<string, any>> =>
-    ipcRenderer.invoke('get-extension-preferences', extName, cmdName),
-  setExtensionPreference: (extName: string, preferenceName: string, value: any, cmdName?: string): Promise<Record<string, any>> =>
-    ipcRenderer.invoke('set-extension-preference', extName, preferenceName, value, cmdName),
-  setExtensionPreferences: (extName: string, values: Record<string, any>, cmdName?: string): Promise<Record<string, any>> =>
-    ipcRenderer.invoke('set-extension-preferences', extName, values, cmdName),
-  mergeExtensionPreferencesSnapshot: (snapshot: any): Promise<any> =>
-    ipcRenderer.invoke('merge-extension-preferences-snapshot', snapshot),
   getAllCommands: (): Promise<any[]> =>
     ipcRenderer.invoke('get-all-commands'),
   updateGlobalShortcut: (shortcut: string): Promise<boolean> =>
@@ -301,14 +262,6 @@ const electronAPI = {
     enabled: boolean
   ): Promise<boolean> =>
     ipcRenderer.invoke('toggle-command-enabled', commandId, enabled),
-  openSettings: (): Promise<void> => ipcRenderer.invoke('open-settings'),
-  openSettingsTab: (
-    tab: 'general' | 'ai' | 'extensions' | 'advanced',
-    target?: { extensionName?: string; commandName?: string }
-  ): Promise<void> =>
-    ipcRenderer.invoke('open-settings-tab', { tab, target }),
-  openExtensionStoreWindow: (): Promise<void> =>
-    ipcRenderer.invoke('open-extension-store-window'),
   openCustomScriptsFolder: (): Promise<{ success: boolean; folderPath: string; createdSample: boolean }> =>
     ipcRenderer.invoke('open-custom-scripts-folder'),
   onSettingsTabChanged: (callback: (payload: any) => void) => {
@@ -321,108 +274,24 @@ const electronAPI = {
       ipcRenderer.removeListener('settings-updated', listener);
     };
   },
-  onExtensionPreferencesUpdated: (callback: (payload: { extensionName: string }) => void) => {
-    const listener = (_event: any, payload: { extensionName: string }) => callback(payload);
-    ipcRenderer.on('extension-preferences-updated', listener);
-    return () => {
-      ipcRenderer.removeListener('extension-preferences-updated', listener);
-    };
-  },
 
-  // ─── Extension Runner ────────────────────────────────────────────
-  runExtension: (extName: string, cmdName: string): Promise<any> =>
-    ipcRenderer.invoke('run-extension', extName, cmdName),
+  // ─── Script Commands ─────────────────────────────────────────────
   runScriptCommand: (payload: {
     commandId: string;
     arguments?: Record<string, any>;
     background?: boolean;
   }): Promise<any> =>
     ipcRenderer.invoke('run-script-command', payload),
-  getInstalledExtensionsSettingsSchema: (): Promise<any[]> =>
-    ipcRenderer.invoke('get-installed-extensions-settings-schema'),
-
-  // Launch command (for launchCommand API)
-  launchCommand: (options: any): Promise<void> =>
-    ipcRenderer.invoke('launch-command', options),
-
-  // Update command metadata (for updateCommandMetadata API)
-  updateCommandMetadata: (commandId: string, metadata: { subtitle?: string | null }): Promise<void> =>
-    ipcRenderer.invoke('update-command-metadata', commandId, metadata),
 
   // ─── App Management ────────────────────────────────────────────
   quitApp: (appPath: string, force?: boolean): Promise<boolean> =>
     ipcRenderer.invoke('quit-app', appPath, force),
 
-  // ─── Open URL (for extensions) ────────────────────────────────────
+  // ─── Open URL / Files / Shell ────────────────────────────────────
   openUrl: (url: string, application?: string): Promise<boolean> =>
     ipcRenderer.invoke('open-url', url, application),
 
-  // ─── Store ────────────────────────────────────────────────────
-  getCatalog: (forceRefresh?: boolean): Promise<any[]> =>
-    ipcRenderer.invoke('get-catalog', forceRefresh),
-  getExtensionScreenshots: (extensionName: string): Promise<string[]> =>
-    ipcRenderer.invoke('get-extension-screenshots', extensionName),
-  getInstalledExtensionNames: (): Promise<string[]> =>
-    ipcRenderer.invoke('get-installed-extension-names'),
-  installExtension: (name: string): Promise<boolean> =>
-    ipcRenderer.invoke('install-extension', name),
-  uninstallExtension: (name: string): Promise<boolean> =>
-    ipcRenderer.invoke('uninstall-extension', name),
-  searchExtensions: (
-    query: string,
-    options?: { category?: string; limit?: number; offset?: number },
-  ): Promise<{ results: any[]; total: number }> =>
-    ipcRenderer.invoke('search-extensions', query, options),
-  getPopularExtensions: (limit?: number): Promise<any[]> =>
-    ipcRenderer.invoke('get-popular-extensions', limit),
-  getExtensionDetails: (name: string): Promise<any | null> =>
-    ipcRenderer.invoke('get-extension-details', name),
-  onExtensionsChanged: (callback: () => void): (() => void) => {
-    const listener = () => callback();
-    ipcRenderer.on('extensions-updated', listener);
-    return () => {
-      ipcRenderer.removeListener('extensions-updated', listener);
-    };
-  },
-  onExtensionUninstalled: (callback: (extensionName: string) => void): (() => void) => {
-    const listener = (_event: any, payload: { extensionName?: string }) => {
-      const name = String(payload?.extensionName || '').trim();
-      if (name) callback(name);
-    };
-    ipcRenderer.on('extension-uninstalled', listener);
-    return () => {
-      ipcRenderer.removeListener('extension-uninstalled', listener);
-    };
-  },
-  onExtensionInstallStatus: (callback: (message: string) => void): (() => void) => {
-    const listener = (_event: any, message: string) => callback(message);
-    ipcRenderer.on('extension-install-status', listener);
-    return () => {
-      ipcRenderer.removeListener('extension-install-status', listener);
-    };
-  },
-
-  // ─── Extension APIs (for @raycast/api compatibility) ─────────────
-
-  // HTTP request proxy (Node.js HTTP, bypasses CORS)
-  httpRequest: (options: {
-    url: string;
-    method?: string;
-    headers?: Record<string, string>;
-    body?: string;
-  }): Promise<{
-    status: number;
-    statusText: string;
-    headers: Record<string, string>;
-    bodyText: string;
-    url: string;
-  }> => ipcRenderer.invoke('http-request', options),
-
-  // Download a URL via Node.js (avoids renderer CORS restrictions for binary CDN downloads)
-  httpDownloadBinary: (url: string): Promise<Uint8Array> =>
-    ipcRenderer.invoke('http-download-binary', url),
-
-  // Write raw binary data to a file (used by extension download/install flows)
+  // Write raw binary data to a file (used by the camera capture flow)
   fsWriteBinaryFile: (filePath: string, data: Uint8Array): Promise<void> =>
     ipcRenderer.invoke('fs-write-binary-file', filePath, data),
 
@@ -433,47 +302,6 @@ const electronAPI = {
     options?: { shell?: boolean | string; input?: string; env?: Record<string, string>; cwd?: string }
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> =>
     ipcRenderer.invoke('exec-command', command, args, options),
-  execCommandSync: (
-    command: string,
-    args: string[],
-    options?: { shell?: boolean | string; input?: string; env?: Record<string, string>; cwd?: string }
-  ): { stdout: string; stderr: string; exitCode: number } =>
-    ipcRenderer.sendSync('exec-command-sync', command, args, options),
-
-  // Streaming spawn — real-time stdout/stderr for long-running processes (generic, works for all extensions)
-  spawnProcess: (file: string, args: string[], options?: { shell?: boolean | string; env?: Record<string, string>; cwd?: string }): Promise<{ pid: number }> =>
-    ipcRenderer.invoke('spawn-process', file, args, options),
-  killSpawnProcess: (pid: number, signal?: string | number): Promise<void> =>
-    ipcRenderer.invoke('spawn-kill', pid, signal),
-  writeSpawnStdin: (pid: number, data: Uint8Array | string, end?: boolean): void =>
-    ipcRenderer.send('spawn-stdin', pid, data, end),
-  onSpawnStdout: (callback: (pid: number, data: Uint8Array) => void): (() => void) => {
-    const handler = (_e: any, pid: number, data: Uint8Array) => callback(pid, data);
-    ipcRenderer.on('spawn-stdout', handler);
-    return () => ipcRenderer.removeListener('spawn-stdout', handler);
-  },
-  onSpawnStderr: (callback: (pid: number, data: Uint8Array) => void): (() => void) => {
-    const handler = (_e: any, pid: number, data: Uint8Array) => callback(pid, data);
-    ipcRenderer.on('spawn-stderr', handler);
-    return () => ipcRenderer.removeListener('spawn-stderr', handler);
-  },
-  onSpawnExit: (callback: (pid: number, code: number) => void): (() => void) => {
-    const handler = (_e: any, pid: number, code: number) => callback(pid, code);
-    ipcRenderer.on('spawn-exit', handler);
-    return () => ipcRenderer.removeListener('spawn-exit', handler);
-  },
-  onSpawnError: (callback: (pid: number, message: string) => void): (() => void) => {
-    const handler = (_e: any, pid: number, message: string) => callback(pid, message);
-    ipcRenderer.on('spawn-error', handler);
-    return () => ipcRenderer.removeListener('spawn-error', handler);
-  },
-  onSpawnEvent: (
-    callback: (event: { pid: number; seq: number; type: 'stdout' | 'stderr' | 'exit' | 'error'; data?: Uint8Array; code?: number; message?: string }) => void
-  ): (() => void) => {
-    const handler = (_e: any, payload: any) => callback(payload);
-    ipcRenderer.on('spawn-event', handler);
-    return () => ipcRenderer.removeListener('spawn-event', handler);
-  },
 
   // Get installed applications
   getApplications: (path?: string): Promise<Array<{ name: string; path: string; bundleId?: string; iconDataUrl?: string }>> =>
@@ -503,10 +331,6 @@ const electronAPI = {
   getCalendarEvents: (payload: { start: string; end: string }): Promise<any> =>
     ipcRenderer.invoke('calendar-get-events', payload),
 
-  // Move to trash
-  moveToTrash: (paths: string[]): Promise<void> =>
-    ipcRenderer.invoke('move-to-trash', paths),
-
   // App uninstall
   appUninstallScan: (appPath: string) =>
     ipcRenderer.invoke('app-uninstall-scan', appPath),
@@ -525,29 +349,8 @@ const electronAPI = {
   autoQuitSetDefaultTimeout: (seconds: number): Promise<void> =>
     ipcRenderer.invoke('auto-quit-set-default-timeout', seconds),
 
-  // Read file (for extensions that need filesystem access)
-  readFile: (filePath: string): Promise<string> =>
-    ipcRenderer.invoke('read-file', filePath),
-
-  // Synchronous file operations (for extensions that use readFileSync etc.)
-  readFileSync: (filePath: string): { data: string | null; error: string | null } =>
-    ipcRenderer.sendSync('read-file-sync', filePath),
-  fileExistsSync: (filePath: string): boolean =>
-    ipcRenderer.sendSync('file-exists-sync', filePath),
   statSync: (filePath: string): { exists: boolean; isDirectory: boolean; isFile: boolean; size: number } =>
     ipcRenderer.sendSync('stat-sync', filePath),
-
-  // Write file
-  writeFile: (filePath: string, content: string): Promise<void> =>
-    ipcRenderer.invoke('write-file', filePath, content),
-
-  // Check if file exists
-  fileExists: (filePath: string): Promise<boolean> =>
-    ipcRenderer.invoke('file-exists', filePath),
-
-  // Read directory
-  readDir: (dirPath: string): Promise<string[]> =>
-    ipcRenderer.invoke('read-dir', dirPath),
 
   getFileIconDataUrl: (filePath: string, size = 20): Promise<string | null> =>
     ipcRenderer.invoke('get-file-icon-data-url', filePath, size),
@@ -589,10 +392,6 @@ const electronAPI = {
   getAppearance: (): Promise<'dark' | 'light'> =>
     ipcRenderer.invoke('get-appearance'),
 
-  // SQLite query execution (for extensions that use useSQL)
-  runSqliteQuery: (dbPath: string, query: string): Promise<{ data: any; error: string | null }> =>
-    ipcRenderer.invoke('run-sqlite-query', dbPath, query),
-
   // ─── Clipboard Manager ────────────────────────────────────────────
   clipboardSessionOpen: (sessionId: string): Promise<void> =>
     ipcRenderer.invoke('clipboard-session-open', sessionId),
@@ -616,8 +415,6 @@ const electronAPI = {
       ipcRenderer.removeListener('clipboard-session-ended', listener);
     };
   },
-  clipboardReadOffset: (offset: number): Promise<ClipboardOffsetContent | null> =>
-    ipcRenderer.invoke('clipboard-read-offset', offset),
   clipboardClearHistory: (): Promise<string[]> =>
     ipcRenderer.invoke('clipboard-clear-history'),
   clipboardDeleteItem: (id: string): Promise<boolean> =>
@@ -638,8 +435,6 @@ const electronAPI = {
     ipcRenderer.invoke('clipboard-set-enabled', enabled),
   clipboardWrite: (payload: { text?: string; html?: string; file?: string }): Promise<boolean> =>
     ipcRenderer.invoke('clipboard-write', payload),
-  clipboardReadText: (): Promise<string> =>
-    ipcRenderer.invoke('clipboard-read-text'),
 
   // ─── Browser Search ───────────────────────────────────────────────
   browserSearchOpen: (input: string): Promise<{ ok: boolean; type: 'url' | 'search' | 'bookmark' | null; url: string | null }> =>
@@ -891,10 +686,6 @@ const electronAPI = {
     ipcRenderer.invoke('quicklink-duplicate', id),
   quickLinkOpen: (id: string, dynamicValues?: Record<string, string>): Promise<boolean> =>
     ipcRenderer.invoke('quicklink-open', id, dynamicValues),
-  pasteText: (text: string): Promise<boolean> =>
-    ipcRenderer.invoke('paste-text', text),
-  pasteFile: (filePath: string): Promise<boolean> =>
-    ipcRenderer.invoke('paste-file', filePath),
   typeTextLive: (text: string): Promise<boolean> =>
     ipcRenderer.invoke('type-text-live', text),
 
@@ -904,14 +695,6 @@ const electronAPI = {
     ipcRenderer.invoke('prompt-apply-generated-text', payload),
 
   // ─── Native Helpers ─────────────────────────────────────────────
-  nativePickColor: (): Promise<{ red: number; green: number; blue: number; alpha: number; colorSpace: string } | null> =>
-    ipcRenderer.invoke('native-pick-color'),
-  keyboardLockStart: (durationSec: number): Promise<{ ok: boolean; error?: string }> =>
-    ipcRenderer.invoke('keyboard-lock:start', durationSec),
-  keyboardLockStop: (): Promise<{ ok: boolean }> =>
-    ipcRenderer.invoke('keyboard-lock:stop'),
-  screenOcrRun: (mode: 'recognize' | 'barcode', options: any): Promise<{ ok: boolean; text?: string; error?: string }> =>
-    ipcRenderer.invoke('screen-ocr:run', mode, options),
   pickFiles: (options?: {
     allowMultipleSelection?: boolean;
     canChooseDirectories?: boolean;
@@ -921,16 +704,6 @@ const electronAPI = {
     ipcRenderer.invoke('pick-files', options),
   pickLauncherBackgroundImage: (): Promise<string | null> =>
     ipcRenderer.invoke('pick-launcher-background-image'),
-
-  // ─── Extension Preferences (synced) ────────────────────────────
-  saveExtensionPreferences: (
-    args: { extName: string; cmdName?: string; extPrefs?: Record<string, unknown>; cmdPrefs?: Record<string, unknown> }
-  ): Promise<any> =>
-    ipcRenderer.invoke('save-extension-preferences', args),
-  saveExtensionCommandArguments: (
-    args: { extName: string; cmdName: string; values: Record<string, unknown> }
-  ): Promise<any> =>
-    ipcRenderer.invoke('save-extension-command-arguments', args),
 
   // ─── Settings Folder Location ──────────────────────────────────
   getSettingsLocation: (): Promise<{ path: string | null; defaultPath: string }> =>
@@ -943,17 +716,6 @@ const electronAPI = {
     ipcRenderer.invoke('relocate-settings', args),
   resetSettingsLocation: (): Promise<{ ok: boolean; settings?: any; path?: string; error?: string }> =>
     ipcRenderer.invoke('reset-settings-location'),
-
-  // ─── Menu Bar (Tray) Extensions ────────────────────────────────
-  getMenuBarExtensions: (): Promise<any[]> =>
-    ipcRenderer.invoke('get-menubar-extensions'),
-  updateMenuBar: (data: any) =>
-    ipcRenderer.send('menubar-update', data),
-  removeMenuBar: (extId: string): void =>
-    ipcRenderer.send('menubar-remove', { extId }),
-  onMenuBarItemClick: (callback: (data: { extId: string; itemId: string }) => void) => {
-    ipcRenderer.on('menubar-item-click', (_event: any, data: any) => callback(data));
-  },
 
   // ─── AI ────────────────────────────────────────────────────────
   aiAsk: (requestId: string, prompt: string, options?: { model?: string; creativity?: number; systemPrompt?: string }): Promise<void> =>
@@ -1025,8 +787,6 @@ const electronAPI = {
     ipcRenderer.invoke('window-management-get-windows-on-active-desktop'),
   getDesktops: (): Promise<any[]> =>
     ipcRenderer.invoke('window-management-get-desktops'),
-  setWindowBounds: (options: any): Promise<boolean> =>
-    ipcRenderer.invoke('window-management-set-window-bounds', options),
   setWindowLayout: (items: any[]): Promise<boolean> =>
     ipcRenderer.invoke('window-management-set-window-layout', items),
   getWindowManagementSnapshot: (): Promise<any> =>
@@ -1035,35 +795,10 @@ const electronAPI = {
 
 exposeToRenderer('electron', electronAPI);
 
-// ─── Real Node require for extensions ───────────────────────────
-// Windows that run Raycast extensions (currently: the main launcher) have
-// `sandbox: false` + `nodeIntegration: true` + `contextIsolation: false`.
-// In that configuration, `require`, `process`, `Buffer`, etc. are already
-// present on the main world — extensions get real Node natively, no bridge
-// needed. For safety (and for any future window that opts into sandboxed
-// extension execution), we still expose a guarded passthrough.
-{
-  const maybeRequire: ((id: string) => any) | undefined =
-    typeof (globalThis as any).require === 'function'
-      ? (globalThis as any).require
-      : undefined;
-
-  exposeToRenderer('__scNodeRequire', (name: string): any => {
-    if (!maybeRequire) {
-      throw new Error('Node require is not available in this window (sandboxed).');
-    }
-    return maybeRequire(name);
-  });
-
-  // Flag so the renderer can detect whether real Node is available without
-  // having to catch on every call.
-  exposeToRenderer('__scHasRealNode', Boolean(maybeRequire));
-}
-
 // ─── Local memory record ────────────────────────────────────────
 // Only the launcher runs without context isolation. It answers main's requests;
-// there is no timer here. Numbers only. Captured at load, before extension code
-// runs in this world and can replace these globals.
+// there is no timer here. Numbers only. Captured at load, before other code in
+// this world can replace these globals.
 if (!_contextIsolated) {
   const proc = process as any;
   let v8: any = null;

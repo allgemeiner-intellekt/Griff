@@ -1,25 +1,12 @@
 import { useCallback } from 'react';
 import type React from 'react';
-import type { CommandInfo, ExtensionBundle, QuickLinkDynamicField } from '../../types/electron';
-import { LAST_EXT_KEY } from '../utils/constants';
-import {
-  getCmdArgsKey,
-  getScriptCmdArgsKey,
-  hydrateExtensionBundlePreferences,
-  readJsonObject,
-  shouldOpenCommandSetup,
-  writeJsonObject,
-} from '../utils/extension-preferences';
+import type { CommandInfo, QuickLinkDynamicField } from '../../types/electron';
+import { getScriptCmdArgsKey, readJsonObject } from '../utils/script-command-arguments';
 import {
   MAX_INLINE_QUICK_LINK_ARGUMENTS,
-  getExtensionIdentityFromCommand,
   getQuickLinkIdFromCommandId,
 } from '../utils/launcher-misc';
-import type {
-  ExtensionPreferenceSetup,
-  ScriptCommandOutput,
-  ScriptCommandSetup,
-} from './useAppViewManager';
+import type { ScriptCommandOutput, ScriptCommandSetup } from './useAppViewManager';
 import type { LauncherContextMenuState } from '../components/LauncherContextMenuOverlay';
 import type { QuickLinkDynamicPromptState } from '../components/QuickLinkDynamicPromptOverlay';
 
@@ -43,8 +30,6 @@ type UseLauncherCommandExecutionOptions = {
 
   setScriptCommandSetup: React.Dispatch<React.SetStateAction<ScriptCommandSetup | null>>;
   setScriptCommandOutput: React.Dispatch<React.SetStateAction<ScriptCommandOutput | null>>;
-  setExtensionPreferenceSetup: React.Dispatch<React.SetStateAction<ExtensionPreferenceSetup | null>>;
-  setExtensionView: React.Dispatch<React.SetStateAction<ExtensionBundle | null>>;
 
   inputRef: React.RefObject<HTMLInputElement>;
 
@@ -60,19 +45,6 @@ type UseLauncherCommandExecutionOptions = {
 
   clearInlineQuickLinkDynamicValuesForId: (quickLinkId: string) => void;
   setQuickLinkDynamicPrompt: React.Dispatch<React.SetStateAction<QuickLinkDynamicPromptState | null>>;
-
-  getInlineExtensionArgumentsForCommand: (command: CommandInfo) => Record<string, any>;
-  clearInlineExtensionArgumentsForCommand: (command: CommandInfo) => void;
-
-  queueNoViewBundleRun: (
-    bundle: ExtensionBundle,
-    launchType?: 'userInitiated' | 'background',
-    reportStatus?: boolean
-  ) => void;
-
-  isMenuBarExtensionMounted: (bundle: Partial<ExtensionBundle>) => boolean;
-  hideMenuBarExtension: (bundle: Partial<ExtensionBundle>) => void;
-  upsertMenuBarExtension: (bundle: ExtensionBundle, options?: { remount?: boolean }) => void;
 };
 
 export function useLauncherCommandExecution(
@@ -88,8 +60,6 @@ export function useLauncherCommandExecution(
     command: CommandInfo,
     options?: ExecuteQuickLinkCommandOptions
   ) => Promise<boolean>;
-
-  executeExtensionCommand: (command: CommandInfo) => Promise<boolean>;
 } {
   const {
     fetchCommands,
@@ -99,8 +69,6 @@ export function useLauncherCommandExecution(
     setContextMenu,
     setScriptCommandSetup,
     setScriptCommandOutput,
-    setExtensionPreferenceSetup,
-    setExtensionView,
     inputRef,
     getDynamicFieldsForQuickLink,
     inlineQuickLinkDynamicValuesById,
@@ -109,12 +77,6 @@ export function useLauncherCommandExecution(
     inlineQuickLinkInputRefs,
     clearInlineQuickLinkDynamicValuesForId,
     setQuickLinkDynamicPrompt,
-    getInlineExtensionArgumentsForCommand,
-    clearInlineExtensionArgumentsForCommand,
-    queueNoViewBundleRun,
-    isMenuBarExtensionMounted,
-    hideMenuBarExtension,
-    upsertMenuBarExtension,
   } = options;
 
   const runScriptCommand = useCallback(
@@ -247,103 +209,8 @@ export function useLauncherCommandExecution(
     ]
   );
 
-  const executeExtensionCommand = useCallback(
-    async (command: CommandInfo): Promise<boolean> => {
-      // Extension command — build and show extension view
-      const extensionIdentity = getExtensionIdentityFromCommand(command);
-      if (!extensionIdentity) return false;
-      const { extName, cmdName } = extensionIdentity;
-      const result = await window.electron.runExtension(extName, cmdName);
-      if (result && result.code) {
-        const hydrated = hydrateExtensionBundlePreferences(result);
-        const inlineArguments = getInlineExtensionArgumentsForCommand(command);
-        const hydratedWithInlineArguments: ExtensionBundle = {
-          ...hydrated,
-          launchArguments: {
-            ...((hydrated as any).launchArguments || {}),
-            ...inlineArguments,
-          } as any,
-        };
-
-        if (Object.keys(inlineArguments).length > 0 && command.mode === 'no-view') {
-          writeJsonObject(
-            getCmdArgsKey(extName, cmdName),
-            { ...((hydratedWithInlineArguments as any).launchArguments || {}) }
-          );
-        }
-
-        if (shouldOpenCommandSetup(hydratedWithInlineArguments)) {
-          setShowFileSearch(false);
-          setExtensionPreferenceSetup({
-            bundle: hydratedWithInlineArguments,
-            values: { ...(hydratedWithInlineArguments.preferences || {}) },
-            argumentValues: { ...((hydratedWithInlineArguments as any).launchArguments || {}) },
-          });
-          return true;
-        }
-
-        // Menu-bar commands run in the hidden tray runners, not in the overlay.
-        // Toggle behavior matches Raycast: running the same menu-bar command again hides it.
-        if (hydratedWithInlineArguments.mode === 'menu-bar') {
-          clearInlineExtensionArgumentsForCommand(command);
-          if (isMenuBarExtensionMounted(hydratedWithInlineArguments)) {
-            hideMenuBarExtension(hydratedWithInlineArguments);
-          } else {
-            upsertMenuBarExtension(hydratedWithInlineArguments);
-          }
-          try { window.electron.hideWindow(); } catch {}
-          await updateRecentCommands(command.id);
-          return true;
-        }
-        if (hydratedWithInlineArguments.mode === 'no-view') {
-          queueNoViewBundleRun(hydratedWithInlineArguments, 'userInitiated');
-          localStorage.removeItem(LAST_EXT_KEY);
-          clearInlineExtensionArgumentsForCommand(command);
-          await updateRecentCommands(command.id);
-          return true;
-        }
-        setShowFileSearch(false);
-        setExtensionView(hydratedWithInlineArguments);
-        clearInlineExtensionArgumentsForCommand(command);
-        if (hydratedWithInlineArguments.mode === 'view') {
-          localStorage.setItem(LAST_EXT_KEY, JSON.stringify({ extName, cmdName }));
-        } else {
-          localStorage.removeItem(LAST_EXT_KEY);
-        }
-        await updateRecentCommands(command.id);
-        return true;
-      }
-      const errMsg = result?.error || 'Failed to build extension';
-      console.error('Extension load failed:', errMsg);
-      // Show the error in the extension view
-      setShowFileSearch(false);
-      setExtensionView({
-        code: '',
-        title: command.title,
-        mode: 'view',
-        extName,
-        cmdName,
-        error: errMsg,
-      } as any);
-      return false;
-    },
-    [
-      clearInlineExtensionArgumentsForCommand,
-      getInlineExtensionArgumentsForCommand,
-      hideMenuBarExtension,
-      isMenuBarExtensionMounted,
-      queueNoViewBundleRun,
-      setExtensionPreferenceSetup,
-      setExtensionView,
-      setShowFileSearch,
-      updateRecentCommands,
-      upsertMenuBarExtension,
-    ]
-  );
-
   return {
     runScriptCommand,
     executeQuickLinkCommand,
-    executeExtensionCommand,
   };
 }
