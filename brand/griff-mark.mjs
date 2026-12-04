@@ -60,19 +60,18 @@ const STROKES = [
 
 const BAR = Object.freeze({ x0: SX1 - 80, x1: SX2 + 120, y: 446 });
 
-// Optical masters. `weight` thickens strokes and enlarges balls towards a
-// silhouette; `height` is how tall the glyph stands in the tile; `shadow`
+// Optical masters, chosen by point size: macOS icon slots are 16, 32, 128,
+// 256 and 512 pt (each also @2x). `weight` thickens strokes and enlarges balls
+// towards a silhouette; `height` is how tall the glyph stands in the tile; `shadow`
 // draws the shadow line.
 export const OPTICAL = Object.freeze({
   large: Object.freeze({ weight: 0, height: 630, shadow: true }),
-  medium: Object.freeze({ weight: 0.45, height: 760, shadow: false }),
   silhouette: Object.freeze({ weight: 1, height: 780, shadow: false }),
 });
 
 /** The optical master for an icon drawn at `points` (not device pixels). */
 export function opticalFor(points) {
   if (points <= 32) return OPTICAL.silhouette;
-  if (points <= 64) return OPTICAL.medium;
   return OPTICAL.large;
 }
 

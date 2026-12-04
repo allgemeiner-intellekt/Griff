@@ -165,10 +165,10 @@ const S={pat:PAT[q.get('pat')]?q.get('pat'):'shadow', tray:q.get('tray')==='spli
 
 let uid=0;
 function icon({size=1024, tray=false, view='art'}={}){
-  const small = tray ? 1 : size<=32 ? 1 : size<=64 ? 0.45 : 0;
+  const small = tray || size<=32 ? 1 : 0;
   const pat = size>=128 ? S.pat : 'solid';
   const g=glyph({stem:S.stem, hair:S.hair, slant:S.slant, small, tray});
-  const tf=fit(g, tray?940:(small===1?780:small?760:630), 512, tray?512:520); // heights match OPTICAL in brand/griff-mark.mjs
+  const tf=fit(g, tray?940:(small?780:630), 512, tray?512:520); // heights match OPTICAL in brand/griff-mark.mjs
   const u='g'+(uid++);
   const body = `${g.shapes.map(poly).map(d=>`<path d="${d}"/>`).join('')}${g.balls.map(([x,y,r])=>`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}"/>`).join('')}<path d="${poly(g.bar)}"/>`;
   if (tray) return traySVG();
@@ -221,7 +221,7 @@ function render(){
   document.getElementById('big').innerHTML=icon({size:1024, view:S.view}).replace(/width="1024" height="1024"/,'');
   const d=()=>nb('#4aa3ff')+nb('#2a2b2f')+icon({size:128}).replace(/width="128" height="128"/,'')+nb('#f2f2f0')+nb('#8e9198');
   document.getElementById('dock1').innerHTML=d(); document.getElementById('dock2').innerHTML=d();
-  document.getElementById('sizes').innerHTML=[128,64,32,16].map(s=>`<figure><div class="pair"><span class="d">${icon({size:s})}</span><span class="l">${icon({size:s})}</span></div>${s}px</figure>`).join('');
+  document.getElementById('sizes').innerHTML=[128,32,16].map(s=>`<figure><div class="pair"><span class="d">${icon({size:s})}</span><span class="l">${icon({size:s})}</span></div>${s}px</figure>`).join('');
   seg('trayv',Object.fromEntries(Object.entries(TRAY).map(([k,v])=>[k,v.n])),'tray');
   const t=traySVG(S.tray,'currentColor');
   document.getElementById('mb').innerHTML=['l','d'].map(c=>`<div class="mb ${c}">${t}<span class="t">100%　周五 14:32</span></div>`).join('');
