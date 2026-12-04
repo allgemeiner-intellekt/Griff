@@ -9,8 +9,6 @@
 <p align="center">A personal launcher for daily Apple Silicon use, independently maintained from <a href="https://github.com/SuperCmdLabs/SuperCmd">SuperCmdLabs/SuperCmd</a> (MIT).</p>
 </div>
 
-![Griff Screenshot](./assets/supercmd.png)
-
 ## Maintenance and Scope
 
 Griff is maintained for the owner's daily macOS (Apple Silicon) workflows.

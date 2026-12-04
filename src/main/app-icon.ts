@@ -39,8 +39,11 @@ export function trayTemplatePath(app: AppIconElectron['app'], resourcesPath: str
 export function loadTrayTemplate(electron: AppIconElectron, resourcesPath: string): NativeImage {
   const file = trayTemplatePath(electron.app, resourcesPath);
   const image = electron.nativeImage.createFromPath(file);
-  if (image.isEmpty()) {
-    throw new Error(`Menu bar icon is missing or unreadable: ${file}`);
+  // Electron loads the @2x sibling into the same image; require both scales so
+  // a missing file is an error rather than a silently upscaled or downscaled icon.
+  const scales = image.isEmpty() ? [] : image.getScaleFactors();
+  if (!scales.includes(1) || !scales.includes(2)) {
+    throw new Error(`Menu bar icon is missing or unreadable: ${file} (loaded scales: ${scales.join(', ') || 'none'})`);
   }
   image.setTemplateImage(true);
   return image;

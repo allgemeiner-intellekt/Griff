@@ -14,7 +14,9 @@ const { createAppTray } = await importBundle(fileURLToPath(new URL('../src/main/
 
 const RESOURCES = '/Applications/Griff.app/Contents/Resources';
 
-function fakeElectron({ packaged, files = new Set() }) {
+// `files` lists the readable @1x paths; their @2x siblings are readable unless
+// listed in `missing2x`, mirroring how Electron loads `name@2x.png` alongside.
+function fakeElectron({ packaged, files = new Set(), missing2x = new Set() }) {
   const loaded = [];
   const trays = [];
   const electron = {
@@ -24,7 +26,8 @@ function fakeElectron({ packaged, files = new Set() }) {
         loaded.push(file);
         const image = { file, template: false };
         return Object.assign(image, {
-          isEmpty: () => !files.has(file),
+          isEmpty: () => !files.has(file) && !missing2x.has(file),
+          getScaleFactors: () => [files.has(file) ? 1 : null, missing2x.has(file) ? null : 2].filter(Boolean),
           setTemplateImage: (value) => { image.template = value; },
         });
       },
@@ -85,6 +88,17 @@ test('a missing tray image is an error and no other icon is substituted', () => 
   assert.throws(() => createAppTray(options(electron)), /Menu bar icon is missing or unreadable: .*griffTrayTemplate\.png/);
   assert.equal(loaded.length, 1);
   assert.equal(trays.length, 0);
+});
+
+test('either missing scale is an error, not a resampled icon', () => {
+  const file = `${RESOURCES}/griffTrayTemplate.png`;
+  for (const fake of [
+    fakeElectron({ packaged: true, files: new Set([file]), missing2x: new Set([file]) }),
+    fakeElectron({ packaged: true, files: new Set(), missing2x: new Set() }),
+  ]) {
+    assert.throws(() => createAppTray(options(fake.electron)), /Menu bar icon is missing or unreadable/);
+    assert.equal(fake.trays.length, 0);
+  }
 });
 
 test('the macOS "Show menu bar icon" setting is respected', () => {

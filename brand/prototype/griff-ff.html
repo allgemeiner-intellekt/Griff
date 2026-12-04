@@ -168,7 +168,7 @@ function icon({size=1024, tray=false, view='art'}={}){
   const small = tray ? 1 : size<=32 ? 1 : size<=64 ? 0.45 : 0;
   const pat = size>=128 ? S.pat : 'solid';
   const g=glyph({stem:S.stem, hair:S.hair, slant:S.slant, small, tray});
-  const tf=fit(g, tray?940:(small?760:630), 512, tray?512:520);
+  const tf=fit(g, tray?940:(small===1?780:small?760:630), 512, tray?512:520); // heights match OPTICAL in brand/griff-mark.mjs
   const u='g'+(uid++);
   const body = `${g.shapes.map(poly).map(d=>`<path d="${d}"/>`).join('')}${g.balls.map(([x,y,r])=>`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}"/>`).join('')}<path d="${poly(g.bar)}"/>`;
   if (tray) return traySVG();
