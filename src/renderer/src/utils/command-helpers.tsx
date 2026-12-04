@@ -3,7 +3,7 @@
  *
  * Pure utility functions and types for the launcher command list.
  * - filterCommands: text search + hidden-command filtering
- * - Icon renderers: renderCommandIcon, renderSuperCmdLogoIcon, getSystemCommandFallbackIcon
+ * - Icon renderers: renderCommandIcon, renderGriffMarkIcon, getSystemCommandFallbackIcon
  * - Display helpers: getCommandDisplayTitle, getCategoryLabel, getCommandAccessoryLabel, formatShortcutLabel, renderShortcutLabel
  * - parseIntervalToMs: converts interval strings like "1m", "12h" to milliseconds
  * - Types: LauncherAction, MemoryFeedback
@@ -14,7 +14,7 @@
 import React from 'react';
 import { Search, Power, Settings, Sparkles, FileText, Mic, Volume2, Brain, TerminalSquare, RefreshCw, LayoutGrid, Lock, Trash2, Globe, PanelTop, Bookmark, Clock, Menu } from 'lucide-react';
 import type { CommandInfo } from '../../types/electron';
-import supercmdLogo from '../../../../supercmd.svg';
+import { GriffMark } from '../brand/GriffMark';
 import IconCalendar from '../icons/Calendar';
 import IconCamera from '../icons/Camera';
 import IconClipboard from '../icons/Clipboard';
@@ -432,15 +432,8 @@ export function isSuperCmdSystemCommand(commandId: string): boolean {
   );
 }
 
-export function renderSuperCmdLogoIcon(): React.ReactNode {
-  return (
-    <img
-      src={supercmdLogo}
-      alt=""
-      className="w-5 h-5 object-contain"
-      draggable={false}
-    />
-  );
+export function renderGriffMarkIcon(): React.ReactNode {
+  return <GriffMark className="w-5 h-5 object-contain" />;
 }
 
 export function getCommandDisplayTitle(command: CommandInfo, t?: Translator): string {
@@ -917,7 +910,7 @@ function renderWindowManagementCommandIcon(commandId: string): React.ReactNode |
 
 export function renderCommandIcon(command: CommandInfo): React.ReactNode {
   if (command.category === 'app' && isOwnAppTitle(command.title)) {
-    return renderSuperCmdLogoIcon();
+    return renderGriffMarkIcon();
   }
   if (command.iconDataUrl) {
     return (
@@ -1019,7 +1012,7 @@ function renderBrowserFaviconIcon(faviconUrl: string, kind?: CommandInfo['browse
 
 export function getSystemCommandFallbackIcon(commandId: string): React.ReactNode {
   if (isSuperCmdSystemCommand(commandId)) {
-    return renderSuperCmdLogoIcon();
+    return renderGriffMarkIcon();
   }
 
   if (commandId === 'system-cursor-prompt') {

@@ -6,7 +6,6 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo, useDeferredValue } from 'react';
-import supercmdLogo from '../../../supercmd.png';
 import type {
   CommandInfo,
   AppSettings,
@@ -2532,7 +2531,6 @@ const App: React.FC = () => {
 
       launcherViewMode={launcherViewMode}
       isCompactCollapsed={isCompactCollapsed}
-      logoSrc={supercmdLogo}
       onShowCompactLauncher={showCompactLauncher}
 
       listRef={listRef}

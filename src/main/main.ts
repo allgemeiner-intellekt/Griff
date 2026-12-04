@@ -22,6 +22,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { fork, execFileSync, type ChildProcess } from 'child_process';
 import { getNativeBinaryPath, resolvePackagedUnpackedPath } from './native-binary';
+import { createAppTray, type AppTray } from './app-icon';
 import { getAvailableCommands, executeCommand, invalidateCache, initCommandsCache, onCommandsPublished, refreshCommandsNow } from './commands';
 import {
   loadSettings,
@@ -3948,140 +3949,25 @@ app.on('open-url', (event: any, url: string) => {
 
 // ─── Menu Bar (Tray) Management ─────────────────────────────────────
 
-let appTray: InstanceType<typeof Tray> | null = null;
-
-function buildDefaultMacTrayTemplateIcon(): any | null {
-  if (process.platform !== 'darwin') return null;
-  try {
-    // Keep a deterministic monochrome glyph so the menu bar icon stays visible
-    // even when packaged bitmap resources are missing or unsuitable for template mode.
-    const svg = [
-      '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">',
-      '<rect x="2.4" y="2.4" width="13.2" height="13.2" rx="3.1" fill="none" stroke="#000" stroke-width="1.8"/>',
-      '<path d="M5.6 9.2l2.25 2.25L12.7 6.8" fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>',
-      '</svg>',
-    ].join('');
-    const dataUrl = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
-    const icon = nativeImage.createFromDataURL(dataUrl);
-    if (!icon || icon.isEmpty()) return null;
-    try { icon.setTemplateImage(true); } catch {}
-    return icon;
-  } catch {
-    return null;
-  }
-}
-
-function isInvisibleTrayIcon(icon: any): boolean {
-  try {
-    if (!icon || icon.isEmpty?.()) return true;
-    const bitmap: Buffer | undefined = icon.getBitmap?.();
-    if (!bitmap || bitmap.length < 4) return false;
-    let visiblePixels = 0;
-    for (let i = 3; i < bitmap.length; i += 4) {
-      if (bitmap[i] > 8) {
-        visiblePixels += 1;
-        if (visiblePixels > 24) return false;
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function loadAppTrayIcon(): any {
-  const fs = require('fs');
-  // SVG via createFromPath is handled by macOS NSImage natively → resolution-independent.
-  // PNG is the fallback for environments where SVG loading fails.
-  const candidates = [
-    path.join(process.cwd(), 'supercmd.svg'),
-    path.join(app.getAppPath(), 'supercmd.svg'),
-    path.join(process.resourcesPath || '', 'supercmd.svg'),
-    path.join(process.cwd(), 'supercmd.png'),
-    path.join(app.getAppPath(), 'supercmd.png'),
-    path.join(process.resourcesPath || '', 'supercmd.png'),
-    path.join(process.resourcesPath || '', 'supercmd.icns'),
-    path.join(process.resourcesPath || '', 'icon.png'),
-    path.join(process.resourcesPath || '', 'icon.icns'),
-  ].filter(Boolean);
-
-  const tryBuildTrayImage = (icon: any): any | null => {
-    try {
-      if (!icon || icon.isEmpty()) return null;
-      const resized = icon.resize({ width: 18, height: 18 });
-      if (!resized || resized.isEmpty()) return null;
-      // Template image adapts automatically to light/dark menu bar on macOS.
-      if (process.platform === 'darwin') {
-        try { resized.setTemplateImage(true); } catch {}
-      }
-      return resized;
-    } catch {
-      return null;
-    }
-  };
-
-  for (const candidate of candidates) {
-    try {
-      if (!candidate || !fs.existsSync(candidate)) continue;
-      const trayImage = tryBuildTrayImage(nativeImage.createFromPath(candidate));
-      if (trayImage) return trayImage;
-    } catch {}
-  }
-
-  const defaultTemplateIcon = buildDefaultMacTrayTemplateIcon();
-  if (defaultTemplateIcon) {
-    return defaultTemplateIcon;
-  }
-
-  if (process.platform === 'darwin') {
-    try {
-      const dockIcon = app.dock?.getIcon?.();
-      const trayImage = tryBuildTrayImage(dockIcon);
-      if (trayImage) return trayImage;
-    } catch {}
-  }
-
-  return nativeImage.createEmpty();
-}
+let appTray: AppTray | null = null;
 
 function ensureAppTray(): void {
   if (appTray) return;
-  // On macOS the menu bar icon can be disabled in Settings → Advanced. The
-  // toggle is macOS-only, so other platforms always keep their tray icon.
-  if (process.platform === 'darwin') {
-    try {
-      if ((loadSettings() as any).showMenuBarIcon === false) return;
-    } catch {}
-  }
-
+  let showMenuBarIcon = true;
   try {
-    const icon = loadAppTrayIcon();
-    const iconInvisible = isInvisibleTrayIcon(icon);
-    appTray = new Tray(iconInvisible ? nativeImage.createEmpty() : icon);
-    if (process.platform === 'darwin' && iconInvisible) {
-      appTray.setTitle('⌘');
-    }
-    appTray.setToolTip('Griff');
-    appTray.setContextMenu(
-      Menu.buildFromTemplate([
-        {
-          label: 'Open Griff',
-          click: () => {
-            void openLauncherFromUserEntry();
-          },
-        },
-        { type: 'separator' },
-        {
-          label: 'Quit Griff',
-          click: () => {
-            app.quit();
-          },
-        },
-      ])
-    );
-
+    showMenuBarIcon = (loadSettings() as any).showMenuBarIcon !== false;
+  } catch {}
+  try {
+    appTray = createAppTray({
+      electron: { app, nativeImage, Tray, Menu },
+      resourcesPath: process.resourcesPath || '',
+      platform: process.platform,
+      showMenuBarIcon,
+      onOpen: () => { void openLauncherFromUserEntry(); },
+      onQuit: () => app.quit(),
+    });
   } catch (error) {
-    console.warn('[Tray] Failed to create app tray:', error);
+    console.error('[Tray] Failed to create the menu bar icon:', error);
     appTray = null;
   }
 }

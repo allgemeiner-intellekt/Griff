@@ -1,6 +1,6 @@
 <div align="center">
 <p align="center">
-  <img src="./supercmd.svg" width="96" height="96" alt="Griff logo">
+  <img src="./brand/generated/griff-mark.svg" width="96" height="96" alt="Griff logo">
 </p>
 
 <h1 align="center"><b>Griff</b></h1>
@@ -8,8 +8,6 @@
 
 <p align="center">A personal launcher for daily Apple Silicon use, independently maintained from <a href="https://github.com/SuperCmdLabs/SuperCmd">SuperCmdLabs/SuperCmd</a> (MIT).</p>
 </div>
-
-![Griff Screenshot](./assets/supercmd.png)
 
 ## Maintenance and Scope
 
