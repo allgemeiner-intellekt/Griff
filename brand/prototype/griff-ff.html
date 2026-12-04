@@ -1,0 +1,238 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Griff ff Drawing</title>
+<style>
+  * { box-sizing:border-box; }
+  .proto { font-size:13px; }
+  .ctl { border:1px dashed var(--border); border-radius:var(--radius); padding:12px; display:flex; flex-wrap:wrap; gap:12px 22px; align-items:flex-end; margin-bottom:16px; }
+  .ctl .lab { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted-foreground); margin-bottom:4px; }
+  .ctl label { display:flex; align-items:center; gap:6px; }
+  .ctl input[type=range] { width:110px; }
+  .seg { display:inline-flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; background:transparent; color:var(--muted-foreground); padding:5px 10px; font:inherit; cursor:pointer; }
+  .seg button[aria-pressed=true] { background:var(--foreground); color:var(--background); }
+  .hero { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:14px; }
+  @media (max-width:560px){ .hero { grid-template-columns:1fr; } }
+  .hero .big svg { width:100%; height:auto; display:block; }
+  .box { background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:12px; }
+  h4 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted-foreground); margin:16px 0 8px; font-weight:600; }
+  .side h4:first-child { margin-top:0; }
+  .sizes { display:flex; align-items:flex-end; gap:10px; flex-wrap:wrap; }
+  .sizes figure { margin:0; text-align:center; font-size:10px; color:var(--muted-foreground); }
+  .sizes .pair { display:flex; gap:4px; }
+  .sizes .pair span { padding:4px; border-radius:5px; display:flex; } .sizes .pair .d { background:#22252d; } .sizes .pair .l { background:#f6f6f4; }
+  .mb { height:24px; border-radius:5px; display:flex; align-items:center; gap:10px; padding:0 10px; font-size:11px; margin-bottom:6px; }
+  .mb.l { background:#ececec; color:#111; } .mb.d { background:#1e1e20; color:#eee; }
+  .mb .t { margin-left:auto; opacity:.7; }
+  .scene { border-radius:var(--radius); padding:12px; }
+  .scene.d { background:linear-gradient(160deg,#4d5a78,#1a1d29); } .scene.l { background:linear-gradient(160deg,#e3e9f3,#9aa9c6); }
+  .dock { display:flex; gap:8px; padding:7px 9px; border-radius:16px; background:rgba(255,255,255,.18); border:1px solid rgba(255,255,255,.3); width:max-content; max-width:100%; margin:auto; }
+  .dock svg { width:48px; height:48px; display:block; flex:none; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .exp { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .exp button { border:1px solid var(--border); background:var(--secondary); color:var(--secondary-foreground); border-radius:8px; padding:6px 10px; font:inherit; font-size:12px; cursor:pointer; }
+  .pz { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; } .pz figure { margin:0; text-align:center; font-size:10px; color:var(--muted-foreground); } .pz canvas { width:110px; height:110px; display:block; border-radius:4px; image-rendering:pixelated; }
+  .note { font-size:11.5px; color:var(--muted-foreground); line-height:1.5; margin-top:6px; }
+</style>
+<div class="proto">
+  <div class="ctl" aria-label="原型控制（不属于产品 UI）">
+    <div><div class="lab">纹样</div><div class="seg" id="pat"></div></div>
+    <div><div class="lab">视图</div><div class="seg" id="view"></div></div>
+    <label>竖干 <input type="range" id="stem" min="84" max="140" step="2"><span id="stemv"></span></label>
+    <label>发丝线 <input type="range" id="hair" min="8" max="40" step="1"><span id="hairv"></span></label>
+    <label>倾斜 <input type="range" id="slant" min="0" max="18" step="1"><span id="slantv"></span></label>
+  </div>
+
+  <div class="hero">
+    <div class="box big" id="big"></div>
+    <div class="side">
+      <h4>Dock</h4>
+      <div class="scene d"><div class="dock" id="dock1"></div></div>
+      <div style="height:6px"></div>
+      <div class="scene l"><div class="dock" id="dock2"></div></div>
+      <h4>各尺寸（按光学尺寸分别出图）</h4>
+      <div class="box"><div class="sizes" id="sizes"></div>
+        <div class="note">≥128px 用完整字形加纹样；64px 去掉纹样；32/16px 发丝线和横杠自动加粗、球形收尾放大，不是简单缩小。</div></div>
+      <h4>菜单栏模板图</h4>
+      <div class="box"><div class="seg" id="trayv" style="margin-bottom:8px"></div><div id="mb"></div>
+        <div class="pz" id="pz"></div>
+        <div class="note">菜单栏不再缩小应用图标字形，而是在 18pt 网格上单独画：两根 2pt 竖干、四分之一圆环的肩部、平直的弯钩。竖干和弯钩的边缘在 @1x 和 @2x 下都落在整像素上，横杠 1.5pt 在 @2x 下对齐。上面是放大后的实际像素。</div></div>
+      <div class="exp"><button id="dl1">下载 icon-1024.svg</button><button id="dl2">下载 icon-32.svg</button><button id="dl3">下载 tray.svg</button></div>
+    </div>
+  </div>
+</div>
+<script>
+/* ====== palette: Bone ====== */
+const BONE = { bg:['#f3f0ea','#d9d4cb'], fg:'#2b2926', mid:'#e6e2da' };
+
+/* ====== squircle (superellipse n=5, 824 body on 1024 grid) ====== */
+function squircle(cx=512, cy=512, r=412, n=5, steps=120){
+  const p=[]; for(let i=0;i<steps;i++){const t=i/steps*2*Math.PI,c=Math.cos(t),s=Math.sin(t);
+    p.push((cx+r*Math.sign(c)*Math.abs(c)**(2/n)).toFixed(1)+' '+(cy+r*Math.sign(s)*Math.abs(s)**(2/n)).toFixed(1));}
+  return 'M'+p.join('L')+'Z';
+}
+const SQ=squircle();
+
+/* ====== skeleton: every node and handle placed by hand (upright, before slant) ====== */
+const sx1=360, sx2=580;
+// Each stroke: list of cubic segments [p0,c1,c2,p1] and a width at every node.
+// w: 'H' = hairline, 'S' = stem, numbers are multipliers of those.
+function strokes(){
+  return {
+    // second f: complete letter, ball terminal on the hook, short tucked tail
+    f2: { segs:[
+        [[sx2+176,214],[sx2+171,170],[sx2+138,140],[sx2+92,140]],
+        [[sx2+92,140],[sx2+34,140],[sx2+2,190],[sx2,292]],
+        [[sx2,292],[sx2,430],[sx2,600],[sx2,722]],
+        [[sx2,722],[sx2-2,806],[sx2-28,852],[sx2-76,857]],
+        [[sx2-76,857],[sx2-100,859],[sx2-117,848],[sx2-124,830]] ],
+      w:[['H',1.3],['H',1],['S',0.93],['S',1.02],['H',1.1],['H',1.5]],
+      b:[0, 0.55, 0.22, -0.12, -0.6, 0],
+      ballStart:42, ballEnd:33 },
+    // first f: lower ascender; its hook is a hairline that lands inside f2's stem (the ligature join)
+    f1: { segs:[
+        [[sx2+12,352],[sx2-6,262],[sx2-50,198],[sx1+112,196]],
+        [[sx1+112,196],[sx1+38,196],[sx1+2,244],[sx1,336]],
+        [[sx1,336],[sx1,470],[sx1,610],[sx1,722]],
+        [[sx1,722],[sx1-2,814],[sx1-34,868],[sx1-96,871]],
+        [[sx1-96,871],[sx1-138,873],[sx1-164,852],[sx1-172,818]] ],
+      w:[['B',1],['H',1],['S',0.93],['S',1.02],['H',1.1],['H',1.5]],
+      b:[0.35, 0.55, 0.22, -0.12, -0.6, 0],
+      ballStart:0, ballEnd:40 },
+  };
+}
+const bez=(s,t)=>{const u=1-t;return [0,1].map(i=>u*u*u*s[0][i]+3*u*u*t*s[1][i]+3*u*t*t*s[2][i]+t*t*t*s[3][i]);};
+const dbez=(s,t)=>{const u=1-t;return [0,1].map(i=>3*u*u*(s[1][i]-s[0][i])+6*u*t*(s[2][i]-s[1][i])+3*t*t*(s[3][i]-s[2][i]));};
+const ease=t=>t*t*(3-2*t);
+
+/* ====== build the glyph as filled outlines ====== */
+function glyph(o){ // o: {stem, hair, slant, small(0..1)}
+  const H=o.hair + o.small*46 + (o.tray?26:0), S=o.stem + o.small*40 + (o.tray?34:0), B=Math.max(H*2.6, 46+o.small*20);
+  const k=Math.tan(o.slant*Math.PI/180), cy=520;
+  const sk=([x,y])=>[x-k*(y-cy), y];
+  const shapes=[], inlines=[], skel=[], balls=[];
+  for (const [name,st] of Object.entries(strokes())){
+    const W=st.w.map(([t,m])=>({H,S,B})[t]*m), BI=st.b;
+    const L=[],R=[],C=[],IW=[];
+    st.segs.forEach((s,si)=>{
+      const N=56;
+      for(let i=(si?1:0);i<=N;i++){
+        const t=i/N, p=bez(s,t), d=dbez(s,t), len=Math.hypot(d[0],d[1])||1;
+        const nx=-d[1]/len, ny=d[0]/len;
+        // thickening follows the curve: bias toward the end that is a stem
+        const e=ease(t), w=W[si]+(W[si+1]-W[si])*e, b=BI[si]+(BI[si+1]-BI[si])*e;
+        // stress: the stroke is not centred on its skeleton; b moves weight to the outside of each turn
+        const wl=w/2*(1+b), wr=w/2*(1-b);
+        L.push(sk([p[0]+nx*wl,p[1]+ny*wl])); R.push(sk([p[0]-nx*wr,p[1]-ny*wr]));
+        C.push(sk(p)); IW.push([w,nx,ny,p,si,t]);
+      }
+      skel.push(s.map(sk));
+    });
+    shapes.push(L.concat(R.reverse()));
+    // engraved inline: lives only where the stroke is heavy, so it tapers out by itself
+    const IL=[],IR=[];
+    IW.forEach(([w,nx,ny,p,si,t])=>{
+      // a tapered slit confined to the straight stem, widest at its middle like a quill's vane
+      const tt = si===2 ? t : (si===1 ? Math.max(0,(t-0.7)/0.3)*0 : 0);
+      const iw = si===2 ? S*0.085*Math.pow(Math.sin(Math.PI*(0.04+0.92*t)),0.7) : 0, off=-w*0.07;
+      IL.push(sk([p[0]+nx*(off+iw/2),p[1]+ny*(off+iw/2)])); IR.push(sk([p[0]+nx*(off-iw/2),p[1]+ny*(off-iw/2)]));});
+    inlines.push(IL.concat(IR.reverse()));
+    const first=st.segs[0][0], last=st.segs.at(-1)[3];
+    if(st.ballStart) balls.push([...sk(first), st.ballStart*(1+o.small*0.55+(o.tray?0.25:0))]);
+    if(st.ballEnd) balls.push([...sk(last), st.ballEnd*(1+o.small*0.55+(o.tray?0.25:0))]);
+  }
+  // shared crossbar: hairline weight, ends cut along the slant, a hair thicker on the right
+  const bx0=sx1-80, bx1=sx2+120, by=446, t0=Math.max(H*1.35,24)+o.small*8, t1=Math.max(H*1.55,28)+o.small*8;
+  const bar=[[bx0,by-t0/2],[bx1,by-t1/2],[bx1,by+t1/2],[bx0,by+t0/2]].map(sk);
+  return {shapes, inlines, balls, bar, skel};
+}
+const poly=pts=>'M'+pts.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')+'Z';
+
+/* ====== fit into the icon body ====== */
+function fit(g, H=600, cx=512, cy=520){
+  const all=g.shapes.flat().concat(g.bar);
+  g.balls.forEach(([x,y,r])=>all.push([x-r,y-r],[x+r,y+r]));
+  const xs=all.map(p=>p[0]), ys=all.map(p=>p[1]);
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const s=H/(y1-y0), ox=cx-(x0+x1)/2*s, oy=cy-(y0+y1)/2*s;
+  return `translate(${ox.toFixed(2)} ${oy.toFixed(2)}) scale(${s.toFixed(4)})`;
+}
+
+const PAT={solid:'实心', inline:'内线雕刻', shadow:'阴影线'};
+const VIEW={art:'成品', build:'构造线'};
+const q=new URLSearchParams(location.search);
+const S={pat:PAT[q.get('pat')]?q.get('pat'):'shadow', tray:q.get('tray')==='split'?'split':'shared', view:'art', stem:+q.get('stem')||114, hair:+q.get('hair')||14, slant:q.has('slant')?+q.get('slant'):11};
+
+let uid=0;
+function icon({size=1024, tray=false, view='art'}={}){
+  const small = tray ? 1 : size<=32 ? 1 : size<=64 ? 0.45 : 0;
+  const pat = size>=128 ? S.pat : 'solid';
+  const g=glyph({stem:S.stem, hair:S.hair, slant:S.slant, small, tray});
+  const tf=fit(g, tray?940:(small?760:630), 512, tray?512:520);
+  const u='g'+(uid++);
+  const body = `${g.shapes.map(poly).map(d=>`<path d="${d}"/>`).join('')}${g.balls.map(([x,y,r])=>`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}"/>`).join('')}<path d="${poly(g.bar)}"/>`;
+  if (tray) return traySVG();
+  let art='';
+  if (pat==='shadow'){
+    art += `<mask id="m${u}" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#000"/>
+      <g transform="translate(15 11) ${tf}" fill="#fff">${body}</g><g transform="translate(7 5) ${tf}" fill="#000">${body}</g></mask>
+      <rect width="1024" height="1024" fill="${BONE.fg}" mask="url(#m${u})" opacity=".85"/>`;
+  }
+  art += `<g transform="${tf}" fill="${BONE.fg}">${body}</g>`;
+  if (pat==='inline') art += `<g transform="${tf}" fill="url(#bg${u})">${g.inlines.map(poly).map(d=>`<path d="${d}"/>`).join('')}</g>`;
+  if (view==='build'){
+    art = `<g transform="${tf}" fill="${BONE.fg}" opacity=".16">${body}</g>
+      <g transform="${tf}" fill="none" stroke="#e5482a" stroke-width="2.2">${g.skel.map(s=>`<path d="M${s[0]}C${s[1]} ${s[2]} ${s[3]}"/>`).join('')}</g>
+      <g transform="${tf}" stroke="#3b7bff" stroke-width="1.4" fill="#fff">${g.skel.map(s=>`<path d="M${s[0]}L${s[1]}M${s[3]}L${s[2]}" fill="none"/><circle cx="${s[1][0]}" cy="${s[1][1]}" r="4"/><circle cx="${s[2][0]}" cy="${s[2][1]}" r="4"/>`).join('')}</g>
+      <g transform="${tf}" fill="#e5482a">${g.skel.map(s=>`<rect x="${s[0][0]-5}" y="${s[0][1]-5}" width="10" height="10"/><rect x="${s[3][0]-5}" y="${s[3][1]-5}" width="10" height="10"/>`).join('')}</g>
+      <g transform="${tf}" fill="none" stroke="#3b7bff" stroke-dasharray="6 5" stroke-width="1.4">${g.balls.map(([x,y,r])=>`<circle cx="${x}" cy="${y}" r="${r}"/>`).join('')}<path d="${poly(g.bar)}"/></g>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="${size}" height="${size}">
+<defs><linearGradient id="bg${u}" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924"><stop offset="0" stop-color="${BONE.bg[0]}"/><stop offset="1" stop-color="${BONE.bg[1]}"/></linearGradient>
+<linearGradient id="hl${u}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".3" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+<path d="${SQ}" fill="url(#bg${u})"/><path d="${SQ}" fill="none" stroke="url(#hl${u})" stroke-width="5"/><path d="${SQ}" fill="none" stroke="rgba(0,0,0,.08)" stroke-width="2"/>
+${art}</svg>`;
+}
+
+/* ====== menu bar glyph: drawn directly on the 18pt grid, every edge on a whole @2x pixel ====== */
+// one upright f: 2pt stem, quarter-ring shoulder (outer r 4.5, inner r 2.5), flat hook
+const fShape=(xL,hookEnd)=>{const cx=xL+4.5; return `M${xL} 16V6.5A4.5 4.5 0 0 1 ${cx} 2H${hookEnd}V4H${cx}A2.5 2.5 0 0 0 ${xL+2} 6.5V16Z`;};
+const TRAY={
+  shared:{n:'共用横杠', d:fShape(3,9)+fShape(10,16)+'M2 8H14V9.5H2Z'},
+  split:{n:'各自横杠', d:fShape(3,9)+fShape(10,16)+'M2 8H7V9.5H2ZM8.5 8H14V9.5H8.5Z'},
+};
+function traySVG(v=S.tray, color='#000'){return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="18" height="18"><path fill="${color}" d="${TRAY[v].d}"/></svg>`;}
+function pixelZoom(el, v, scale, color, bg){
+  const img=new Image(), n=18*scale, c=document.createElement('canvas'), z=document.createElement('canvas');
+  c.width=c.height=n; z.width=z.height=144; el.appendChild(z);
+  img.onload=()=>{const x=c.getContext('2d'); x.drawImage(img,0,0,n,n);
+    const y=z.getContext('2d'); y.fillStyle=bg; y.fillRect(0,0,144,144); y.imageSmoothingEnabled=false; y.drawImage(c,0,0,144,144);
+    y.strokeStyle='rgba(128,128,128,.25)'; y.lineWidth=1; const st=144/n;
+    for(let i=1;i<n;i++){y.beginPath();y.moveTo(i*st+.5,0);y.lineTo(i*st+.5,144);y.moveTo(0,i*st+.5);y.lineTo(144,i*st+.5);y.stroke();}};
+  img.src='data:image/svg+xml;base64,'+btoa(traySVG(v,color).replace(/width="18" height="18"/,`width="${n}" height="${n}"`));
+}
+function seg(id,map,key){const el=document.getElementById(id);
+  el.innerHTML=Object.entries(map).map(([k,v])=>`<button data-k="${k}" aria-pressed="${S[key]===k}">${v}</button>`).join('');
+  el.onclick=e=>{const b=e.target.closest('button'); if(b){S[key]=b.dataset.k; render();}};}
+const nb=c=>`<svg viewBox="0 0 1024 1024"><path d="${SQ}" fill="${c}"/></svg>`;
+function render(){
+  seg('pat',PAT,'pat'); seg('view',VIEW,'view');
+  for(const k of ['stem','hair','slant']){document.getElementById(k).value=S[k]; document.getElementById(k+'v').textContent=S[k]+(k==='slant'?'°':'');}
+  document.getElementById('big').innerHTML=icon({size:1024, view:S.view}).replace(/width="1024" height="1024"/,'');
+  const d=()=>nb('#4aa3ff')+nb('#2a2b2f')+icon({size:128}).replace(/width="128" height="128"/,'')+nb('#f2f2f0')+nb('#8e9198');
+  document.getElementById('dock1').innerHTML=d(); document.getElementById('dock2').innerHTML=d();
+  document.getElementById('sizes').innerHTML=[128,64,32,16].map(s=>`<figure><div class="pair"><span class="d">${icon({size:s})}</span><span class="l">${icon({size:s})}</span></div>${s}px</figure>`).join('');
+  seg('trayv',Object.fromEntries(Object.entries(TRAY).map(([k,v])=>[k,v.n])),'tray');
+  const t=traySVG(S.tray,'currentColor');
+  document.getElementById('mb').innerHTML=['l','d'].map(c=>`<div class="mb ${c}">${t}<span class="t">100%　周五 14:32</span></div>`).join('');
+  const pz=document.getElementById('pz'); pz.innerHTML='';
+  [[1,'#111','#ececec'],[2,'#111','#ececec'],[2,'#eee','#1e1e20']].forEach(([sc,c,b])=>{const f=document.createElement('figure'); pz.appendChild(f); pixelZoom(f,S.tray,sc,c,b); f.insertAdjacentHTML('beforeend',`<figcaption>@${sc}x · ${18*sc}px</figcaption>`);});
+  const u=new URL(location.href); ['pat','stem','hair','slant'].forEach(k=>u.searchParams.set(k,S[k])); try{history.replaceState(null,'',u);}catch{}
+}
+for(const k of ['stem','hair','slant']) document.getElementById(k).oninput=e=>{S[k]=+e.target.value; render();};
+const dl=(n,t)=>{const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([t],{type:'image/svg+xml'})); a.download=n; a.click();};
+document.getElementById('dl1').onclick=()=>dl('griff-icon-1024.svg',icon({size:1024}));
+document.getElementById('dl2').onclick=()=>dl('griff-icon-32.svg',icon({size:32}));
+document.getElementById('dl3').onclick=()=>dl('griff-tray.svg',traySVG());
+render();
+</script>
