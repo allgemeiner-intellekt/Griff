@@ -8,10 +8,12 @@ import { fileURLToPath } from 'node:url';
 import {
   GENERATED_DIR,
   ICNS_ENTRIES,
+  ARGB_TYPES,
   ICNS_FILE,
   TRAY_2X_FILE,
   TRAY_FILE,
   decodeIcns,
+  decodeIcnsImage,
   decodePng,
   renderBrandAssets,
   renderIcon,
@@ -23,9 +25,10 @@ const generated = renderBrandAssets();
 const icnsPngs = new Map(decodeIcns(committed(ICNS_FILE)));
 
 // PNG bytes depend on the zlib build, so compare what the images contain.
-function assertSameImage(actual, expected, label) {
-  const a = decodePng(actual);
-  const b = decodePng(expected);
+// The decoder is strict, so a malformed file fails even when its pixels match.
+function assertSameImage(actual, expected, label, decode = decodePng) {
+  const a = decode(actual);
+  const b = decode(expected);
   assert.deepEqual([a.width, a.height], [b.width, b.height], label);
   assert.ok(a.rgba.equals(b.rgba), `${label}: pixels differ; run npm run generate:brand`);
 }
@@ -40,15 +43,20 @@ test('brand/generated holds exactly the generator output', () => {
     } else {
       const fresh = decodeIcns(data);
       assert.deepEqual([...icnsPngs.keys()], fresh.map(([type]) => type), name);
-      for (const [type, png] of fresh) assertSameImage(icnsPngs.get(type), png, `${name} ${type}`);
+      for (const [type, payload] of fresh) {
+        assertSameImage(icnsPngs.get(type), payload, `${name} ${type}`, (buf) => decodeIcnsImage(type, buf));
+      }
     }
   }
 });
 
-test('the .icns holds every icon size as a PNG of the right dimensions', () => {
-  assert.deepEqual([...icnsPngs.keys()], ICNS_ENTRIES.map(([type]) => type));
+test('the .icns holds every icon size at the right dimensions, ARGB at 16/32 @1x and PNG elsewhere', () => {
+  assert.deepEqual([...icnsPngs.keys()], ['ic04', 'ic11', 'ic05', 'ic12', 'ic07', 'ic13', 'ic08', 'ic14', 'ic09', 'ic10']);
   for (const [type, pixels] of ICNS_ENTRIES) {
-    const { width, height } = decodePng(icnsPngs.get(type));
+    const payload = icnsPngs.get(type);
+    const isPng = payload.subarray(1, 4).toString('ascii') === 'PNG';
+    assert.equal(isPng, !ARGB_TYPES.has(type), `${type} payload format`);
+    const { width, height } = decodeIcnsImage(type, payload);
     assert.deepEqual([width, height], [pixels, pixels], type);
   }
 });
@@ -63,10 +71,16 @@ const inkPixels = ({ rgba }) => {
 
 test('16 and 32 pt icons use the bold silhouette, not a reduced 1024 drawing', () => {
   for (const [type, pixels, points] of ICNS_ENTRIES.filter(([, , pt]) => pt <= 32)) {
-    const shipped = inkPixels(decodePng(icnsPngs.get(type)));
+    const shipped = inkPixels(decodeIcnsImage(type, icnsPngs.get(type)));
     const reduced = inkPixels({ rgba: renderIcon(pixels, 1024) });
     assert.ok(shipped > reduced * 1.5, `${type} (${points} pt @ ${pixels} px): ${shipped} ink pixels vs ${reduced} when reduced`);
   }
+});
+
+test('malformed PNGs are rejected even when their pixels are intact', () => {
+  const png = committed(TRAY_2X_FILE);
+  assert.throws(() => decodePng(png.subarray(0, png.length - 12)), /Unexpected PNG chunks/);
+  assert.throws(() => decodePng(Buffer.concat([png, png.subarray(png.length - 12)])), /Unexpected PNG chunks/);
 });
 
 test('menu bar template is black plus alpha with stems on whole pixels', () => {

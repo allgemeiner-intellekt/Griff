@@ -29,10 +29,14 @@ export const MARK_SMALL_SVG_FILE = 'griff-mark-small.svg';
 // [OSType, pixel size, point size]. Each entry is drawn from the optical
 // master for its point size, so 16@2x is a sharper silhouette, not a reduced
 // 1024 drawing.
+//
+// The 16 and 32 px @1x slots hold ARGB (ic04/ic05), not PNG (icp4/icp5):
+// macOS 15 Finder renders PNG payloads in those slots as noise on @1x displays.
+// Every other slot holds a PNG.
 export const ICNS_ENTRIES = Object.freeze([
-  ['icp4', 16, 16],
+  ['ic04', 16, 16],
   ['ic11', 32, 16],
-  ['icp5', 32, 32],
+  ['ic05', 32, 32],
   ['ic12', 64, 32],
   ['ic07', 128, 128],
   ['ic13', 256, 128],
@@ -313,31 +317,46 @@ export function decodePng(png) {
   if (!png.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
     throw new Error('Not a PNG');
   }
+  // Strict: exactly IHDR, IDAT…, IEND in that order, nothing after IEND, the
+  // one layout this module writes (8-bit RGBA, no interlace).
   let offset = 8;
   let width = 0;
   let height = 0;
+  const types = [];
   const idat = [];
   while (offset < png.length) {
+    if (offset + 12 > png.length) throw new Error('Truncated PNG chunk');
     const length = png.readUInt32BE(offset);
     const type = png.toString('ascii', offset + 4, offset + 8);
+    if (offset + 12 + length > png.length) throw new Error(`Truncated ${type}`);
     const data = png.subarray(offset + 8, offset + 8 + length);
     if (crc32(png.subarray(offset + 4, offset + 8 + length)) !== png.readUInt32BE(offset + 8 + length)) {
       throw new Error(`Bad CRC in ${type}`);
     }
+    types.push(type);
     if (type === 'IHDR') {
+      if (length !== 13) throw new Error('Bad IHDR length');
       width = data.readUInt32BE(0);
       height = data.readUInt32BE(4);
-      if (data[8] !== 8 || data[9] !== 6) throw new Error('Expected 8-bit RGBA');
+      if (data[8] !== 8 || data[9] !== 6 || data[10] !== 0 || data[11] !== 0 || data[12] !== 0) {
+        throw new Error('Expected non-interlaced 8-bit RGBA');
+      }
     } else if (type === 'IDAT') {
       idat.push(data);
+    } else if (type === 'IEND') {
+      if (length !== 0) throw new Error('Bad IEND');
     }
     offset += 12 + length;
   }
+  const layout = types.join(',');
+  if (!/^IHDR(,IDAT)+,IEND$/.test(layout)) throw new Error(`Unexpected PNG chunks: ${layout}`);
   const raw = inflateSync(Buffer.concat(idat));
   const stride = width * 4;
+  if (!width || !height || raw.length !== (stride + 1) * height) throw new Error('PNG data length mismatch');
   const out = Buffer.alloc(stride * height);
   for (let y = 0; y < height; y += 1) {
     const f = raw[y * (stride + 1)];
+    if (f > 4) throw new Error(`Bad PNG filter ${f}`);
     for (let i = 0; i < stride; i += 1) {
       const v = raw[y * (stride + 1) + 1 + i];
       const a = i >= 4 ? out[y * stride + i - 4] : 0;
@@ -348,6 +367,72 @@ export function decodePng(png) {
     }
   }
   return { width, height, rgba: out };
+}
+
+// ic04/ic05 payload: 'ARGB', then the A, R, G and B planes, each compressed
+// with the icns PackBits variant (0–127: n+1 literals; 128–255: next byte
+// repeated n−125 times).
+export const ARGB_TYPES = new Set(['ic04', 'ic05']);
+
+function packBits(plane) {
+  const out = [];
+  let i = 0;
+  while (i < plane.length) {
+    let run = 1;
+    while (i + run < plane.length && run < 130 && plane[i + run] === plane[i]) run += 1;
+    if (run >= 3) {
+      out.push(run + 125, plane[i]);
+      i += run;
+      continue;
+    }
+    const start = i;
+    while (i < plane.length && i - start < 128) {
+      if (i + 2 < plane.length && plane[i] === plane[i + 1] && plane[i] === plane[i + 2]) break;
+      i += 1;
+    }
+    out.push(i - start - 1, ...plane.subarray(start, i));
+  }
+  return Buffer.from(out);
+}
+
+export function encodeArgb(rgba) {
+  const n = rgba.length / 4;
+  const planes = [3, 0, 1, 2].map((c) => {
+    const plane = Buffer.alloc(n);
+    for (let i = 0; i < n; i += 1) plane[i] = rgba[i * 4 + c];
+    return packBits(plane);
+  });
+  return Buffer.concat([Buffer.from('ARGB', 'ascii'), ...planes]);
+}
+
+export function decodeArgb(buf, pixels) {
+  if (buf.toString('ascii', 0, 4) !== 'ARGB') throw new Error('Not an ARGB icns payload');
+  const n = pixels * pixels;
+  const rgba = Buffer.alloc(n * 4);
+  let offset = 4;
+  for (const c of [3, 0, 1, 2]) {
+    let i = 0;
+    while (i < n) {
+      if (offset >= buf.length) throw new Error('Truncated ARGB payload');
+      const control = buf[offset++];
+      if (control < 128) {
+        for (let k = 0; k <= control; k += 1) rgba[(i++) * 4 + c] = buf[offset++];
+      } else {
+        const value = buf[offset++];
+        for (let k = 0; k < control - 125; k += 1) rgba[(i++) * 4 + c] = value;
+      }
+      if (i > n) throw new Error('ARGB plane overruns the image');
+    }
+  }
+  if (offset !== buf.length) throw new Error('Trailing bytes in ARGB payload');
+  return { width: pixels, height: pixels, rgba };
+}
+
+/** Decode one .icns entry payload (ARGB or PNG) to RGBA. */
+export function decodeIcnsImage(type, payload) {
+  const entry = ICNS_ENTRIES.find(([t]) => t === type);
+  if (!entry) throw new Error(`Unexpected icns entry ${type}`);
+  return ARGB_TYPES.has(type) ? decodeArgb(payload, entry[1]) : decodePng(payload);
 }
 
 export function encodeIcns(entries) {
@@ -389,7 +474,10 @@ export function renderBrandAssets() {
     return pngs.get(key);
   };
   return new Map([
-    [ICNS_FILE, encodeIcns(ICNS_ENTRIES.map(([type, pixels, points]) => [type, iconPng(pixels, points)]))],
+    [ICNS_FILE, encodeIcns(ICNS_ENTRIES.map(([type, pixels, points]) => [
+      type,
+      ARGB_TYPES.has(type) ? encodeArgb(renderIcon(pixels, points)) : iconPng(pixels, points),
+    ]))],
     [ICON_PNG_FILE, iconPng(1024, 512)],
     [TRAY_FILE, encodePng(renderTray(1), TRAY.size)],
     [TRAY_2X_FILE, encodePng(renderTray(2), TRAY.size * 2)],
