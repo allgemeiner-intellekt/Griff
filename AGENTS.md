@@ -45,6 +45,9 @@ These invariants hold unless the owner explicitly changes them:
   visibility; test overlapping operations.
 - Prefer a small interface that owns a real responsibility over pass-through
   wrappers.
+- Icons and logos are generated: edit `brand/griff-mark.mjs`, run
+  `npm run generate:brand`, and commit `brand/generated/`. The renderer shows
+  the mark only through `src/renderer/src/brand/GriffMark.tsx`.
 
 ## Copy and verification
 

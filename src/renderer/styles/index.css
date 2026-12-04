@@ -21,8 +21,8 @@
   --onboarding-content-bg-step0: radial-gradient(circle at 10% 0%, rgba(255, 90, 118, 0.16), transparent 34%), radial-gradient(circle at 92% 2%, rgba(255, 84, 70, 0.14), transparent 36%), linear-gradient(180deg, rgba(242, 246, 252, 0.96) 0%, rgba(236, 242, 250, 0.95) 48%, rgba(232, 238, 247, 0.94) 100%);
   --onboarding-content-bg-default: radial-gradient(circle at 5% 0%, rgba(255, 92, 127, 0.2), transparent 36%), radial-gradient(circle at 100% 10%, rgba(255, 87, 73, 0.16), transparent 38%), radial-gradient(circle at 82% 100%, rgba(84, 212, 255, 0.12), transparent 34%), transparent;
   --onboarding-shell-bg: linear-gradient(140deg, rgba(240, 246, 252, 0.9) 0%, rgba(235, 241, 250, 0.88) 52%, rgba(241, 236, 240, 0.86) 100%);
-  --onboarding-video-bg: rgba(244, 248, 253, 0.96);
-  --onboarding-video-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.12), 0 14px 30px rgba(var(--backdrop-rgb), 0.16);
+  --onboarding-mark-bg: rgba(244, 248, 253, 0.96);
+  --onboarding-mark-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.12), 0 14px 30px rgba(var(--backdrop-rgb), 0.16);
   --onboarding-panel-bg: linear-gradient(168deg, rgba(242, 247, 252, 0.9) 0%, rgba(237, 242, 249, 0.82) 48%, rgba(243, 236, 239, 0.76) 100%);
   --onboarding-panel-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.12), inset 0 -14px 34px rgba(var(--backdrop-rgb), 0.08), 0 14px 38px rgba(var(--backdrop-rgb), 0.14);
   --onboarding-feature-card-bg: linear-gradient(160deg, rgba(var(--on-surface-rgb), 0.06), rgba(var(--on-surface-rgb), 0.02));
@@ -137,8 +137,8 @@
   --onboarding-content-bg-step0: radial-gradient(circle at 10% 0%, rgba(255, 90, 118, 0.26), transparent 34%), radial-gradient(circle at 92% 2%, rgba(255, 84, 70, 0.19), transparent 36%), linear-gradient(180deg, rgba(5, 5, 7, 0.98) 0%, rgba(8, 8, 11, 0.95) 48%, rgba(10, 10, 13, 0.93) 100%);
   --onboarding-content-bg-default: radial-gradient(circle at 5% 0%, rgba(255, 92, 127, 0.3), transparent 36%), radial-gradient(circle at 100% 10%, rgba(255, 87, 73, 0.24), transparent 38%), radial-gradient(circle at 82% 100%, rgba(84, 212, 255, 0.12), transparent 34%), transparent;
   --onboarding-shell-bg: linear-gradient(140deg, rgba(6, 8, 12, 0.8) 0%, rgba(12, 14, 20, 0.78) 52%, rgba(20, 11, 13, 0.76) 100%);
-  --onboarding-video-bg: rgba(0, 0, 0, 0.92);
-  --onboarding-video-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.16), 0 14px 30px rgba(var(--backdrop-rgb), 0.46);
+  --onboarding-mark-bg: rgba(0, 0, 0, 0.92);
+  --onboarding-mark-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.16), 0 14px 30px rgba(var(--backdrop-rgb), 0.46);
   --onboarding-panel-bg: linear-gradient(168deg, rgba(20, 20, 24, 0.86) 0%, rgba(26, 26, 31, 0.72) 48%, rgba(34, 20, 20, 0.52) 100%);
   --onboarding-panel-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.18), inset 0 -14px 34px rgba(7, 7, 10, 0.45), 0 14px 38px rgba(var(--backdrop-rgb), 0.36);
   --onboarding-feature-card-bg: linear-gradient(160deg, rgba(var(--on-surface-rgb), 0.1), rgba(var(--on-surface-rgb), 0.03));

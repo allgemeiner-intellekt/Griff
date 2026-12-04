@@ -14,8 +14,7 @@ import {
 } from 'lucide-react';
 import HotkeyRecorder from './settings/HotkeyRecorder';
 import { useI18n } from './i18n';
-import supercmdLogo from '../../../supercmd.png';
-import onboardingIconVideo from '../../../assets/icon.mp4';
+import { GriffMark } from './brand/GriffMark';
 
 interface OnboardingExtensionProps {
   initialShortcut: string;
@@ -126,7 +125,6 @@ const OnboardingExtension: React.FC<OnboardingExtensionProps> = ({
   const [permissionNotes, setPermissionNotes] = useState<Record<string, string>>({});
   const [openAtLogin, setOpenAtLogin] = useState(true);
 
-  const introVideoRef = useRef<HTMLVideoElement | null>(null);
   const openedPermissionsRef = useRef<Record<string, boolean>>({});
   const requestedPermissionsRef = useRef<Record<string, boolean>>({});
   const finalStepHotkeyBaselineRef = useRef(0);
@@ -196,57 +194,6 @@ const OnboardingExtension: React.FC<OnboardingExtensionProps> = ({
     window.addEventListener('focus', handleFocus);
     return () => window.removeEventListener('focus', handleFocus);
   }, [step]);
-
-  useEffect(() => {
-    const video = introVideoRef.current;
-    if (!video) return;
-    let reverseRaf = 0;
-    let holdTimer: ReturnType<typeof setTimeout> | null = null;
-    let disposed = false;
-
-    const stopReverse = () => {
-      if (reverseRaf) {
-        cancelAnimationFrame(reverseRaf);
-        reverseRaf = 0;
-      }
-    };
-    const stopHold = () => {
-      if (holdTimer) {
-        clearTimeout(holdTimer);
-        holdTimer = null;
-      }
-    };
-
-    const reverseTick = () => {
-      if (disposed) return;
-      const current = introVideoRef.current;
-      if (!current) return;
-      if (current.currentTime <= 0.04) {
-        current.currentTime = 0;
-        void current.play().catch(() => {});
-        return;
-      }
-      current.currentTime = Math.max(0, current.currentTime - 1 / 30);
-      reverseRaf = requestAnimationFrame(reverseTick);
-    };
-
-    const onEnded = () => {
-      stopReverse();
-      stopHold();
-      video.pause();
-      holdTimer = setTimeout(() => {
-        reverseRaf = requestAnimationFrame(reverseTick);
-      }, 450);
-    };
-
-    video.addEventListener('ended', onEnded);
-    return () => {
-      disposed = true;
-      stopReverse();
-      stopHold();
-      video.removeEventListener('ended', onEnded);
-    };
-  }, []);
 
   useEffect(() => {
     if (step !== STEPS.length - 1) return;
@@ -409,18 +356,11 @@ const OnboardingExtension: React.FC<OnboardingExtensionProps> = ({
                 <div
                   className="relative w-full aspect-square rounded-3xl overflow-hidden border border-white/[0.10]"
                   style={{
-                    background: 'var(--onboarding-video-bg)',
-                    boxShadow: 'var(--onboarding-video-shadow)',
+                    background: 'var(--onboarding-mark-bg)',
+                    boxShadow: 'var(--onboarding-mark-shadow)',
                   }}
                 >
-                  <video
-                    ref={introVideoRef}
-                    src={onboardingIconVideo}
-                    className="w-full h-full object-cover"
-                    autoPlay
-                    muted
-                    playsInline
-                  />
+                  <GriffMark variant="large" alt="Griff logo" className="w-full h-full object-contain" />
                 </div>
 
                 <div
@@ -456,12 +396,7 @@ const OnboardingExtension: React.FC<OnboardingExtensionProps> = ({
             <div className="max-w-6xl mx-auto h-full">
               <div className="grid grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)] gap-5 min-h-[460px]">
                 <div className="p-2 flex items-center justify-center">
-                  <img
-                    src={supercmdLogo}
-                    alt="Griff logo"
-                    className="w-full max-w-[240px] h-auto object-contain drop-shadow-[0_22px_54px_rgba(255,58,98,0.68)]"
-                    draggable={false}
-                  />
+                  <GriffMark variant="large" alt="Griff logo" className="w-full max-w-[240px] h-auto object-contain" />
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

@@ -22,7 +22,7 @@ import {
   Plus,
   X,
 } from 'lucide-react';
-import supercmdLogo from '../../../../supercmd.svg';
+import { GriffMark } from '../brand/GriffMark';
 import HotkeyRecorder from './HotkeyRecorder';
 import type { AppSettings, CommandInfo } from '../../types/electron';
 import { useI18n } from '../i18n';
@@ -780,7 +780,7 @@ const ExtensionsTab: React.FC<{
                       {schema.iconDataUrl ? (
                         <img src={schema.iconDataUrl} alt="" className="w-4 h-4 rounded-sm object-contain" draggable={false} />
                       ) : schema.extName === SUPERCMD_EXTENSION_NAME ? (
-                        <img src={supercmdLogo} alt="" className="w-4 h-4 object-contain" draggable={false} />
+                        <GriffMark className="w-4 h-4 object-contain" />
                       ) : schema.extName === SYSTEM_SETTINGS_NAME ? (
                         <Settings className="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
                       ) : (
@@ -931,7 +931,7 @@ const ExtensionsTab: React.FC<{
                   {selectedSchema.iconDataUrl ? (
                     <img src={selectedSchema.iconDataUrl} alt="" className="w-5 h-5 rounded object-contain" draggable={false} />
                   ) : selectedSchema.extName === SUPERCMD_EXTENSION_NAME ? (
-                    <img src={supercmdLogo} alt="" className="w-5 h-5 object-contain" draggable={false} />
+                    <GriffMark className="w-5 h-5 object-contain" />
                   ) : selectedSchema.extName === SYSTEM_SETTINGS_NAME ? (
                     <Settings className="w-5 h-5 text-[var(--text-muted)]" />
                   ) : (

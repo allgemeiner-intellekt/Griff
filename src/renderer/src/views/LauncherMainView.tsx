@@ -52,7 +52,6 @@ type LauncherMainViewProps = {
 
   launcherViewMode: 'expanded' | 'compact';
   isCompactCollapsed: boolean;
-  logoSrc: string;
   onShowCompactLauncher: () => void;
 
   listRef: React.RefObject<HTMLDivElement>;
@@ -140,7 +139,6 @@ const LauncherMainView: React.FC<LauncherMainViewProps> = ({
   onClearSearch,
   launcherViewMode,
   isCompactCollapsed,
-  logoSrc,
   onShowCompactLauncher,
   listRef,
   itemRefs,
@@ -224,7 +222,6 @@ const LauncherMainView: React.FC<LauncherMainViewProps> = ({
 
       {launcherViewMode === 'compact' && isCompactCollapsed && (
         <LauncherCompactShowMoreRow
-          logoSrc={logoSrc}
           onShowMore={onShowCompactLauncher}
           t={t}
         />

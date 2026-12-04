@@ -24,6 +24,7 @@
     "check:i18n": "node scripts/check-i18n.mjs",
     "test": "node --test 'scripts/test-*.mjs'",
     "build:native": "node scripts/build-native.mjs",
+    "generate:brand": "node scripts/generate-brand-assets.mjs",
     "postinstall": "electron-builder install-app-deps",
     "start": "electron .",
     "package": "cross-env NODE_ENV=production npm run build && electron-builder",
@@ -74,7 +75,7 @@
     ],
     "publish": null,
     "artifactName": "${productName}-${version}-${arch}.${ext}",
-    "icon": "supercmd.icns",
+    "icon": "brand/generated/griff.icns",
     "asarUnpack": [
       "dist/native/**",
       "dist/main/window-manager-worker.js",
@@ -90,12 +91,12 @@
     ],
     "extraResources": [
       {
-        "from": "supercmd.svg",
-        "to": "supercmd.svg"
+        "from": "brand/generated/griffTrayTemplate.png",
+        "to": "griffTrayTemplate.png"
       },
       {
-        "from": "supercmd.png",
-        "to": "supercmd.png"
+        "from": "brand/generated/griffTrayTemplate@2x.png",
+        "to": "griffTrayTemplate@2x.png"
       }
     ],
     "directories": {
@@ -103,7 +104,7 @@
     },
     "mac": {
       "category": "public.app-category.utilities",
-      "icon": "supercmd.icns",
+      "icon": "brand/generated/griff.icns",
       "target": [
         {
           "target": "dmg",
@@ -124,7 +125,7 @@
       }
     },
     "linux": {
-      "icon": "supercmd.svg"
+      "icon": "brand/generated/griff-1024.png"
     }
   }
 }

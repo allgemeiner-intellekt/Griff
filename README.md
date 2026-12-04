@@ -1,6 +1,6 @@
 <div align="center">
 <p align="center">
-  <img src="./supercmd.svg" width="96" height="96" alt="Griff logo">
+  <img src="./brand/generated/griff-mark.svg" width="96" height="96" alt="Griff logo">
 </p>
 
 <h1 align="center"><b>Griff</b></h1>
