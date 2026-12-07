@@ -166,7 +166,10 @@ export function getBrowserSearchStats() {
 }
 
 export function clearHistory(): void {
-  commit([], load().length > 0);
+  load();
+  // Clearing only memory would let the old history return on the next launch.
+  if (unreadable) throw new Error('Browser history could not be read, so it was not cleared.');
+  commit([], cache!.length > 0);
 }
 
 export function removeEntriesForProfile(profileSourceId: string): number {

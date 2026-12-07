@@ -13,7 +13,7 @@ const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
 const compiled = new Map();
 
 /** Loads real main-process modules against a temporary userData folder. */
-function fixture(t, { readFault = null, renameFault = null } = {}) {
+function fixture(t, { readFault = null, renameFault = null, encryption = false } = {}) {
   const userData = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'griff-collection-test-'));
   t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
   const state = { readFault, renameFault, unlinked: [] };
@@ -40,7 +40,10 @@ function fixture(t, { readFault = null, renameFault = null } = {}) {
     },
   };
   const unexpectedProcess = () => assert.fail('unexpected native invocation');
-  const electron = { app: { isPackaged: false, getPath: () => userData }, dialog: {}, shell: {}, safeStorage: { isEncryptionAvailable: () => false } };
+  const safeStorage = encryption
+    ? { isEncryptionAvailable: () => true, encryptString: (text) => Buffer.from(`enc:${text}`), decryptString: (buf) => buf.toString().replace(/^enc:/, '') }
+    : { isEncryptionAvailable: () => false };
+  const electron = { app: { isPackaged: false, getPath: () => userData }, dialog: {}, shell: {}, safeStorage };
   const modules = new Map();
   const load = (relative) => {
     const filename = path.join(srcDir, `${relative}.ts`);
@@ -69,11 +72,13 @@ function fixture(t, { readFault = null, renameFault = null } = {}) {
     }, module, module.exports);
     return module.exports;
   };
-  return { userData, state, load };
+  /** Forget loaded modules, as a restart would. */
+  const restart = () => modules.clear();
+  return { userData, state, load, restart };
 }
 
 // Failed reads and saves log on purpose.
-test.before(() => { console.error = () => {}; console.log = () => {}; });
+test.before(() => { console.error = () => {}; console.log = () => {}; console.warn = () => {}; });
 
 test('an unreadable canvas index refuses edits and is not written over', (t) => {
   const h = fixture(t, { readFault: 'canvas.json' });
@@ -245,7 +250,8 @@ for (const [name, contents] of [['corrupt', '[{"query":'], ['not a list', '{"ent
     const history = h.load('main/browser-search-history');
     history.pruneByRetentionNow();
     history.recordResolvedInput('example', { type: 'search', url: 'https://example.com/?q=example', host: 'example.com' });
-    history.clearHistory();
+    // Clearing would only clear memory: it says so instead of seeming to work.
+    assert.throws(() => history.clearHistory(), /not cleared/);
     assert.equal(fs.readFileSync(file, 'utf8'), contents);
   });
 }
@@ -257,4 +263,28 @@ test('browser-search history saves normally when the file is missing', (t) => {
   history.recordResolvedInput('example', { type: 'search', url: 'https://example.com/?q=example', host: 'example.com' });
   const file = path.join(h.userData, 'browser-search', 'history.json');
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).map((e) => e.query), ['example']);
+});
+
+test('settings that cannot be read keep the vault keys and the file', (t) => {
+  const h = fixture(t, { encryption: true });
+  const file = path.join(h.userData, 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ ai: { openaiApiKey: 'sk-kept' } }));
+  // First launch moves the key into the vault.
+  assert.equal(h.load('main/settings-store').loadSettings().ai.openaiApiKey, 'sk-kept');
+  assert.equal(h.load('main/safe-storage').getSecret('ai.openaiApiKey'), 'sk-kept');
+
+  fs.writeFileSync(file, '{"ai": {');
+  h.restart();
+  const settings = h.load('main/settings-store');
+  assert.equal(settings.loadSettings().ai.openaiApiKey, 'sk-kept');
+  settings.saveSettings({ debugMode: true });
+  assert.equal(h.load('main/safe-storage').getSecret('ai.openaiApiKey'), 'sk-kept');
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"ai": {');
+});
+
+test('a missing default settings file is a fresh install that saves', (t) => {
+  const h = fixture(t, { encryption: true });
+  const settings = h.load('main/settings-store');
+  settings.saveSettings({ debugMode: true });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(h.userData, 'settings.json'), 'utf8')).debugMode, true);
 });

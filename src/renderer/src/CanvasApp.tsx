@@ -18,6 +18,8 @@ const CanvasApp: React.FC = () => {
   useAppearance();
   const [mode, setMode] = useState(getInitialMode);
   const [canvasId, setCanvasId] = useState<string | null>(getInitialCanvasId);
+  // Each request to open a canvas, so opening the same one again (say, after it failed) reloads it.
+  const [openRequest, setOpenRequest] = useState(0);
 
 
 
@@ -28,7 +30,7 @@ const CanvasApp: React.FC = () => {
       if (payload.canvasJson) {
         try {
           const data = JSON.parse(payload.canvasJson);
-          if (data.id) setCanvasId(data.id);
+          if (data.id) { setCanvasId(data.id); setOpenRequest((n) => n + 1); }
         } catch {}
       }
     });
@@ -37,7 +39,7 @@ const CanvasApp: React.FC = () => {
 
   return (
     <div className="h-screen glass-effect text-white select-none flex flex-col overflow-hidden">
-      <CanvasEditorView mode={mode} canvasId={canvasId} />
+      <CanvasEditorView mode={mode} canvasId={canvasId} openRequest={openRequest} />
     </div>
   );
 };

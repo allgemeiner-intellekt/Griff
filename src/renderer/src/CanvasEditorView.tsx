@@ -67,6 +67,7 @@ async function generateCanvasTitle(): Promise<string> {
 interface CanvasEditorViewProps {
   mode: 'create' | 'edit';
   canvasId: string | null;
+  openRequest?: number;
 }
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -75,7 +76,7 @@ type Scene = { elements: any[]; appState: any; files: any };
 /** openError for a canvas the index does not list; translated when shown. */
 const NOT_LISTED = 'canvas-not-listed';
 
-const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) => {
+const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, openRequest }) => {
   const { t } = useI18n();
   const [title, setTitle] = useState('Untitled Canvas');
   const [currentCanvasId, setCurrentCanvasId] = useState<string | null>(canvasId);
@@ -122,16 +123,17 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
 
   // Open the canvas (or create one), loading its scene before Excalidraw mounts.
   useEffect(() => {
-    // Switching canvases in this window: save the open one now, then take its editor
-    // down, so nothing can pair the next canvas's id with this drawing.
-    if (excalidrawApiRef.current) {
-      if (saveTimerRef.current) void saveNow();
-      excalidrawApiRef.current = null;
-    }
-    setSceneReady(false);
-    setOpenError(null);
     let stale = false;
     void (async () => {
+      // Switching canvases in this window: the open drawing is saved first and stays
+      // open if that fails. Then its editor goes, so nothing can pair the next
+      // canvas's id with this drawing.
+      while (excalidrawApiRef.current && saveTimerRef.current) {
+        if (!(await saveNow()) || stale) return;
+      }
+      excalidrawApiRef.current = null;
+      setSceneReady(false);
+      setOpenError(null);
       let id = canvasId;
       try {
       if (mode === 'edit' && id) {
@@ -141,7 +143,9 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
         if (stale) return;
         setTitle(canvas.title);
       } else {
-        const canvas = await window.electron.canvasCreate({ title: await generateCanvasTitle() });
+        const title = await generateCanvasTitle();
+        if (stale) return;
+        const canvas = await window.electron.canvasCreate({ title });
         id = canvas.id;
         if (stale) return;
         setTitle(canvas.title);
@@ -167,7 +171,7 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
       }
     })();
     return () => { stale = true; };
-  }, [mode, canvasId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, canvasId, openRequest]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load the Excalidraw bundle (and its CSS) once installed and the scene is known.
   useEffect(() => {
@@ -223,16 +227,18 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
       await window.electron.canvasSaveThumbnail(currentCanvasId, svg.outerHTML);
     } catch { /* a missing thumbnail is not worth an error */ }
   }, [currentCanvasId, theme]);
-  /** Saves the scene and its thumbnail, showing the status for `statusMs`. */
-  const save = useCallback(async (scene: Scene | null, statusMs: number) => {
-    if (!currentCanvasId || !scene) return;
+  /** Saves the scene and its thumbnail, showing the status for `statusMs`; false if the scene could not be saved. */
+  const save = useCallback(async (scene: Scene | null, statusMs: number): Promise<boolean> => {
+    if (!currentCanvasId || !scene) return true;
     setSaveStatus('saving');
     try {
       await window.electron.canvasSaveScene(currentCanvasId, scene);
       void saveThumbnail(scene);
       flashStatus('saved', statusMs);
+      return true;
     } catch {
       setSaveStatus('error');
+      return false;
     }
   }, [currentCanvasId, saveThumbnail]);
   const saveNow = () => {
@@ -288,7 +294,8 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
     }
   };
   const newCanvas = async () => {
-    await saveNow();
+    // A drawing that could not be saved stays on screen.
+    if (!(await saveNow())) return;
     const canvas = await window.electron.canvasCreate({ title: await generateCanvasTitle() });
     setCurrentCanvasId(canvas.id);
     setTitle(canvas.title);
@@ -329,8 +336,8 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
         void saveNow();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        // A failed save keeps the window (and the drawing) open, showing the error.
-        void saveForClose().then(() => window.close(), () => setSaveStatus('error'));
+        // Closing asks for the final save (see onCanvasSaveBeforeClose); a failed save keeps the window open.
+        window.close();
       }
     };
     window.addEventListener('keydown', onKey, true);
@@ -511,7 +518,7 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
         leftContent={<span className="truncate">{renderSaveStatus()}</span>}
         primaryAction={{
           label: 'Save',
-          onClick: saveNow,
+          onClick: () => void saveNow(),
           shortcut: ['⌘', 'S'],
         }}
         actionsButton={{

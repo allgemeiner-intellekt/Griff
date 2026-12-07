@@ -550,14 +550,21 @@ export function loadSettings(): AppSettings {
     const raw = { ...readJson(settingsPath), ...readLocal() };
     cache = normalize(raw, hydrateAI(raw.ai));
     loadDegraded = false;
-  } catch {
-    // Missing or malformed. At the default location that is a fresh install;
-    // an evicted iCloud file or a configured sync folder that lost its file is
-    // a delivery gap, so block synced writes until it arrives.
-    cache = { ...DEFAULT_SETTINGS, ...readLocal() } as AppSettings;
+  } catch (error: any) {
+    // Only a missing file at the default location is a fresh install. An evicted
+    // iCloud file or a configured sync folder that lost its file is a delivery
+    // gap, and a file that exists but cannot be read is a failure: block synced
+    // writes rather than replace it with defaults.
+    const local = readLocal();
+    // AI keys live in the vault: without them, the next save would blank them there.
+    cache = { ...DEFAULT_SETTINGS, ...local, ai: hydrateAI(local.ai) } as AppSettings;
     const evicted = isInICloud(settingsPath) && hasICloudSentinel(settingsPath);
-    loadDegraded = evicted || loadSettingsLocation() !== null;
-    if (loadDegraded) console.warn(`[Settings] ${evicted ? 'iCloud-evicted settings could not be materialized' : 'Configured sync location has no readable settings.json'} at ${settingsPath}; writes to the synced file are blocked until it is delivered.`);
+    const unreadable = error?.code !== 'ENOENT';
+    loadDegraded = evicted || unreadable || loadSettingsLocation() !== null;
+    if (loadDegraded) {
+      const reason = evicted ? 'iCloud-evicted settings could not be materialized' : unreadable ? 'settings.json could not be read' : 'Configured sync location has no readable settings.json';
+      console.warn(`[Settings] ${reason} at ${settingsPath}; writes to the synced file are blocked until it can be read.`, unreadable ? error : '');
+    }
   }
   migrateAISecrets();
   return { ...cache };

@@ -174,6 +174,8 @@ function openLibraryBrowser(url: string): void {
 export function openCanvasWindow(mode?: 'create' | 'edit'): void {
   enterRegularPolicy();
   if (L.canvas) {
+    // A failed close of the previous drawing says nothing about the next one.
+    canvasClose.failedOnce = false;
     L.canvas.webContents.send('canvas-mode-changed', { mode: mode || 'create', canvasJson: pending.canvasJson });
     pending.canvasJson = null;
     L.canvas.show();
