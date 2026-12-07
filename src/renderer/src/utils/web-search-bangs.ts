@@ -219,47 +219,6 @@ export function parseSearchBangState(input: string, bangs: SearchBangDefinition[
   return { mode: 'none' };
 }
 
-export function parseSearchBang(input: string): {
-  rawQuery: string;
-  query: string;
-  bang: SearchBangDefinition | null;
-  activeBangPrefix: string | null;
-} {
-  const rawQuery = String(input || '');
-  const parts = rawQuery.trim().split(/\s+/).filter(Boolean);
-  let bang: SearchBangDefinition | null = null;
-  let activeBangPrefix: string | null = null;
-  let bangIndex = -1;
-  let activeBangIndex = -1;
-
-  for (let index = 0; index < parts.length; index += 1) {
-    const part = parts[index];
-    if (!part.startsWith('!')) continue;
-    if (part.length === 1) {
-      activeBangPrefix = '';
-      activeBangIndex = index;
-      continue;
-    }
-    const key = part.slice(1).toLowerCase();
-    const match = SEARCH_BANGS_BY_KEY.get(key);
-    if (match) {
-      bang = match;
-      bangIndex = index;
-      break;
-    }
-    if (/^[a-z0-9]*$/i.test(key)) {
-      activeBangPrefix = key;
-      activeBangIndex = index;
-    }
-  }
-
-  const omittedIndex = bangIndex >= 0 ? bangIndex : activeBangIndex;
-  const query = omittedIndex >= 0
-    ? parts.filter((_, index) => index !== omittedIndex).join(' ')
-    : parts.join(' ');
-  return { rawQuery, query, bang, activeBangPrefix };
-}
-
 export function getSearchBangByKey(key: string | undefined): SearchBangDefinition {
   return SEARCH_BANGS_BY_KEY.get(String(key || '').trim().toLowerCase().replace(/^!+/, '')) || SEARCH_BANGS_BY_KEY.get('g') || SEARCH_BANGS[0];
 }

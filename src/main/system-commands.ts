@@ -82,7 +82,7 @@ const SETTINGS_COMMANDS: Record<string, () => void> = {
 const LAUNCHER_VIEWS = new Set([
   'system-clipboard-manager', 'system-search-snippets', 'system-create-snippet', 'system-search-notes', 'system-search-canvases',
   'system-search-quicklinks', 'system-create-quicklink', 'system-search-files', 'system-search-open-tabs', 'system-search-bookmarks',
-  'system-search-history', 'system-my-schedule', 'system-menu-item-search', 'system-camera',
+  'system-search-history', 'system-my-schedule', 'system-menu-item-search', 'system-camera', 'system-search-web',
 ]);
 
 export async function openQuickLink(id: string, dynamicValues?: Record<string, string>): Promise<boolean> {

@@ -170,7 +170,6 @@ const App: React.FC = () => {
   const popToRootTimeoutMsRef = useRef(DEFAULT_POP_TO_ROOT_TIMEOUT_SECONDS * 1000);
   const executingCommandRef = useRef(false);
   const fileSearchSeqRef = useRef(0);
-  const submitBrowserSearchRef = useRef<(query: string, options?: any) => void | Promise<boolean>>(() => Promise.resolve(false));
 
   const focusSearch = useCallback(() => requestAnimationFrame(() => inputRef.current?.focus()), []);
   const setCompactCollapsed = useCallback((collapsed: boolean) => {
@@ -204,12 +203,8 @@ const App: React.FC = () => {
   const web = useWebSearchController({
     launcherInputRef: inputRef,
     expandLauncherForDirectLaunch,
-    submitBrowserSearchRef,
-    setLauncherSearchQuery: setSearchQuery,
-    setLauncherSelectedIndex: setSelectedIndex,
     rootSearchQuery: deferredSearchQuery,
     aiMode: views.aiMode,
-    t,
     browserSearchEnabled: browserSearch.enabled,
   });
 
@@ -599,7 +594,6 @@ const App: React.FC = () => {
     if (ok) try { window.electron.hideWindow(); } catch {}
     return Boolean(ok);
   }, [browserSearch, web.webSearchDefaultBangKey, web.effectiveSearchBangs, web.enabledSearchBangs]);
-  submitBrowserSearchRef.current = submitBrowserSearch;
 
   const browserSubject = (command: CommandInfo) => String(command.browserActionInput || searchQuery).trim();
   const openInBrowser = (command: CommandInfo, options: { focusExistingTab?: boolean; event?: { altKey?: boolean; numberKey?: string | null } }) =>
@@ -975,17 +969,13 @@ const App: React.FC = () => {
     if (views.showCursorPrompt && !cursorPromptPortal) return <CursorPromptView variant="inline" {...promptProps} />;
     if (web.webSearchQuery !== null) {
       return (
-        <WebSearchView alwaysMountedRunners={null} {...backgroundProps} {...glass}
-          query={web.webSearchQuery} setQuery={web.setWebSearchQuery} inputRef={web.webSearchInputRef} onClose={web.closeWebSearch}
-          results={web.webSearchResults} visibleSections={web.visibleWebSearchSections} selectedIndex={web.webSearchSelectedIndex}
-          setSelectedIndex={web.setWebSearchSelectedIndex} selectedResult={web.selectedWebSearchResult} activateResult={web.activateWebSearchResult}
-          submitSearch={(query) => { void submitBrowserSearch(query); }} loadMoreResults={web.loadMoreWebSearchResults}
-          effectiveSearchBangs={web.effectiveSearchBangs} activeBang={web.activeWebSearchBang} isBangManager={web.isWebSearchBangManager}
-          showHiddenBangs={web.webSearchShowHiddenBangs} toggleShowHidden={web.toggleWebSearchShowHidden} bangPrompt={web.webSearchBangPrompt}
-          bangInputRef={web.webSearchBangInputRef} setBangPrompt={web.setWebSearchBangPrompt} openBangPrompt={web.openWebSearchBangPrompt}
-          saveBangAliases={web.saveWebSearchBangAliases} customBangPrompt={web.webSearchCustomBangPrompt} setCustomBangPrompt={web.setWebSearchCustomBangPrompt}
-          openCustomBangPrompt={web.openWebSearchCustomBangPrompt} closeCustomBangPrompt={web.closeWebSearchCustomBangPrompt}
-          saveCustomBang={web.saveWebSearchCustomBang} toggleBangDisabled={web.toggleWebSearchBangDisabled} />
+        <WebSearchView web={web} background={backgroundProps} submitSearch={submitBrowserSearch}
+          applyBang={(query) => {
+            web.setWebSearchQuery(null);
+            setSearchQuery(query);
+            setSelectedIndex(0);
+            window.setTimeout(() => inputRef.current?.focus(), 0);
+          }} />
       );
     }
     if (browserResults.browserResultsViewQuery !== null) {

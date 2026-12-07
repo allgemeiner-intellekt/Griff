@@ -1,243 +1,200 @@
-import React from 'react';
+/** Web Search: search the web with the default engine or a bang, and manage bangs. */
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Plus } from 'lucide-react';
-import LauncherViewShell from '../components/LauncherViewShell';
-import { getQuickLinkPromptPanelStyle } from '../components/launcher-overlay-style';
+import type { CommandInfo, WebSearchBangUsageSetting } from '../../types/electron';
+import LauncherSurface from '../components/LauncherSurface';
+import { FillValuesDialog } from '../components/ManagerKit';
+import { Kbd } from '../components/ActionPanel';
 import { renderCommandIcon } from '../utils/command-helpers';
+import { useI18n } from '../i18n';
+import { useSearchSuggestions, type WebSearchController } from '../hooks/useWebSearchController';
 import {
-  getFaviconUrlForHost,
-  parseSearchBangFromList,
-  type SearchBangDefinition,
-  type WebSearchResult,
+  type SearchBangDefinition, type WebSearchResult, WEB_SEARCH_ACTIVE_BANG_SUGGESTION_LIMIT, WEB_SEARCH_INITIAL_VISIBLE_RESULTS, WEB_SEARCH_RECENT_BANG_LIMIT,
+  WEB_SEARCH_VISIBLE_RESULTS_INCREMENT, formatWebSearchBangAliasSummary, formatWebSearchBangAliases, getBangUsageScore, getFaviconUrlForHost,
+  getSearchBangByKeyFromList, getSortedSearchBangs, getWebSearchBangSection, getWebSearchBangSectionTitleKey, parseSearchBangFromList, parseSearchBangState,
 } from '../utils/web-search-bangs';
+import { MAX_LAUNCHER_FILE_RESULTS } from '../utils/launcher-file-results';
 
-export type WebSearchViewSection = {
-  key: WebSearchResult['section'];
-  titleKey: string;
-  items: WebSearchResult[];
-  startIndex: number;
-};
+type T = (key: string, params?: Record<string, string | number>) => string;
+const CUSTOM_BANG_FIELDS = ['key', 'aliases', 'name', 'host', 'template'];
+const CHIP = 'inline-flex h-5 flex-shrink-0 items-center rounded-md border border-[var(--launcher-chip-border)] bg-[var(--launcher-chip-bg)] px-1.5 text-[0.625rem] leading-none text-[var(--text-subtle)]';
 
-export type WebSearchBangPromptState = {
-  result: WebSearchResult;
-  value: string;
-};
+const searchIcon = (id: string, title: string, faviconUrl?: string) =>
+  renderCommandIcon({ id, title, category: 'system', browserResultKind: 'search', browserFaviconUrl: faviconUrl } as CommandInfo);
 
-export type WebSearchCustomBangPromptState = {
-  key: string;
-  aliases: string;
-  name: string;
-  host: string;
-  template: string;
-};
+/** The search rows for a query, or the bang list when the query is a bang being typed (or empty). */
+function buildResults(o: {
+  query: string; web: WebSearchController; suggestions: string[]; usage: Record<string, WebSearchBangUsageSetting>; t: T;
+}): WebSearchResult[] {
+  const { web, usage, t } = o;
+  const raw = o.query.trim();
+  const state = parseSearchBangState(o.query, web.enabledSearchBangs);
+  if (raw && state.mode !== 'selecting') {
+    const active = state.mode === 'active' ? state.bang : null;
+    const subject = (active && state.mode === 'active' ? state.query : raw).trim();
+    if (!subject) return [];
+    const provider = active || getSearchBangByKeyFromList(web.webSearchDefaultBangKey, web.effectiveSearchBangs);
+    const row = (id: string, kind: 'search' | 'suggestion', title: string, query: string): WebSearchResult => ({
+      id, kind, section: 'search', title,
+      subtitle: active ? t('launcher.browserSearch.bangSubtitle', { bang: active.key }) : t('launcher.browserSearch.defaultSearch'),
+      query: active ? `${query} !${active.key}` : query, bangKey: active?.key, bang: active || undefined, faviconUrl: getFaviconUrlForHost(provider.host),
+    });
+    return [
+      row('web-search-mode:direct', 'search', active
+        ? t('launcher.browserSearch.searchProviderFor', { provider: provider.name, query: subject })
+        : t('launcher.browserSearch.searchFor', { query: subject }), subject),
+      ...o.suggestions.map((s) => String(s || '').trim()).filter((s) => s && s.toLowerCase() !== subject.toLowerCase())
+        .map((s) => row(`web-search-mode:suggestion:${s}`, 'suggestion', s, s)),
+    ];
+  }
 
-type WebSearchViewProps = {
-  alwaysMountedRunners: React.ReactNode;
+  const parsed = parseSearchBangFromList(raw, web.enabledSearchBangs);
+  const filter = parsed.activeBangPrefix ?? raw.replace(/^!+/, '');
+  const sectionFilter = parsed.bang && !parsed.query ? '' : filter;
+  const hidden = web.showHiddenBangs;
+  const source = hidden ? web.effectiveSearchBangs.filter((bang) => web.disabledKeys.has(bang.key)) : web.enabledSearchBangs;
+  const sorted: SearchBangDefinition[] = parsed.bang && !parsed.query
+    ? [parsed.bang, ...getSortedSearchBangs(source, null, usage).filter((bang) => bang.key !== parsed.bang?.key)]
+    : getSortedSearchBangs(source, filter, usage);
+  // Without a filter, recently used bangs lead.
+  const recent = !sectionFilter && !hidden
+    ? sorted.filter((bang) => getBangUsageScore(usage[bang.key]) > 0)
+      .sort((a, b) => getBangUsageScore(usage[b.key]) - getBangUsageScore(usage[a.key])).slice(0, WEB_SEARCH_RECENT_BANG_LIMIT)
+    : [];
+  const recentKeys = new Set(recent.map((bang) => bang.key));
+  return [...recent, ...sorted.filter((bang) => !recentKeys.has(bang.key))].map((bang) => {
+    const defaultAliases = [bang.key, ...(bang.aliases || [])];
+    const summary = formatWebSearchBangAliasSummary(defaultAliases);
+    const subtitle = [bang.category, bang.subcategory, bang.host].filter(Boolean).join(' - ') || bang.host;
+    const override = web.overrides.find((o) => o.key === bang.key);
+    return {
+      id: `web-search-result:bang:${bang.key}`,
+      kind: 'bang',
+      section: hidden ? 'hidden' : recentKeys.has(bang.key) ? 'recent' : getWebSearchBangSection(bang, sectionFilter, usage),
+      title: `!${bang.key} ${bang.name}`,
+      subtitle: summary ? `${subtitle} - ${summary}` : subtitle,
+      query: `!${bang.key} `,
+      bangKey: bang.key,
+      defaultAliases,
+      customAliases: override?.aliases,
+      isCustom: Boolean(override),
+      isDisabled: web.disabledKeys.has(bang.key),
+      bang,
+      faviconUrl: getFaviconUrlForHost(bang.host),
+    } as WebSearchResult;
+  });
+}
 
-  backgroundImageUrl: string;
-  showBackground: boolean;
-  backgroundBlurPercent: number;
-  backgroundOpacityPercent: number;
+const WebSearchView: React.FC<{
+  web: WebSearchController;
+  background: Omit<React.ComponentProps<typeof LauncherSurface>, 'children'>;
+  submitSearch: (query: string) => unknown;
+  /** Puts a bang into the launcher search field. */
+  applyBang: (query: string) => void;
+}> = ({ web, background, submitSearch, applyBang }) => {
+  const { t } = useI18n();
+  const query = web.webSearchQuery ?? '';
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(WEB_SEARCH_INITIAL_VISIBLE_RESULTS);
+  const [aliasPrompt, setAliasPrompt] = useState<{ result: WebSearchResult; value: string } | null>(null);
+  const [customPrompt, setCustomPrompt] = useState<Record<string, string> | null>(null);
 
-  query: string;
-  setQuery: React.Dispatch<React.SetStateAction<string | null>>;
-  inputRef: React.RefObject<HTMLInputElement>;
-  onClose: () => void;
+  const state = useMemo(() => parseSearchBangState(query, web.enabledSearchBangs), [query, web.enabledSearchBangs]);
+  web.useRecordActiveBang(state);
+  const active = state.mode === 'active' ? state : null;
+  const subject = state.mode === 'selecting' ? '' : (active ? active.query : query).trim();
+  const suggestions = useSearchSuggestions(subject, active ? WEB_SEARCH_ACTIVE_BANG_SUGGESTION_LIMIT : MAX_LAUNCHER_FILE_RESULTS,
+    active?.bang || getSearchBangByKeyFromList(web.webSearchDefaultBangKey, web.effectiveSearchBangs));
+  const results = useMemo(() => buildResults({ query, web, suggestions, usage: web.webSearchBangUsage, t }),
+    [query, web.enabledSearchBangs, web.effectiveSearchBangs, web.disabledKeys, web.overrides, web.showHiddenBangs, web.webSearchBangUsage, web.webSearchDefaultBangKey, suggestions, t]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sections = useMemo(() => {
+    const out: Array<{ key: string; titleKey: string; items: WebSearchResult[]; start: number }> = [];
+    results.slice(0, visibleCount).forEach((result, index) => {
+      const section = out.find((s) => s.key === result.section);
+      if (section) section.items.push(result);
+      else out.push({ key: result.section, titleKey: getWebSearchBangSectionTitleKey(result.section), items: [result], start: index });
+    });
+    return out;
+  }, [results, visibleCount]);
+  const selected = results[selectedIndex] || null;
+  const isBangManager = !query.trim() || state.mode === 'selecting' || web.showHiddenBangs;
+  const loadMore = () => setVisibleCount((count) => Math.min(results.length, count + WEB_SEARCH_VISIBLE_RESULTS_INCREMENT));
 
-  results: WebSearchResult[];
-  visibleSections: WebSearchViewSection[];
-  selectedIndex: number;
-  setSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
-  selectedResult: WebSearchResult | null;
-  activateResult: (result: WebSearchResult | null) => void | Promise<void>;
-  submitSearch: (query: string) => void | Promise<void>;
-  loadMoreResults: () => void;
+  useEffect(() => { setSelectedIndex(0); setVisibleCount(WEB_SEARCH_INITIAL_VISIBLE_RESULTS); }, [query, web.showHiddenBangs]);
+  useEffect(() => setSelectedIndex((i) => Math.min(i, Math.max(0, results.length - 1))), [results.length]);
+  useEffect(() => { if (selectedIndex >= visibleCount - 12) loadMore(); }, [selectedIndex, visibleCount, results.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  effectiveSearchBangs: SearchBangDefinition[];
-  activeBang: SearchBangDefinition | null;
-  isBangManager: boolean;
-  showHiddenBangs: boolean;
-  toggleShowHidden: () => void | Promise<void>;
+  const activate = (result: WebSearchResult | null) => {
+    if (!result) return;
+    if (result.kind === 'bang') applyBang(result.query);
+    else void submitSearch(result.query);
+  };
+  const editBang = (result: WebSearchResult | null) => {
+    if (result?.kind === 'bang' && result.bangKey) setAliasPrompt({ result, value: formatWebSearchBangAliases(result.customAliases || result.defaultAliases || [result.bangKey]) });
+    else setCustomPrompt({ key: '', aliases: '', name: '', host: '', template: 'https://example.com/search?q={query}' });
+  };
+  const closePrompt = () => { setAliasPrompt(null); setCustomPrompt(null); setTimeout(() => inputRef.current?.focus(), 0); };
 
-  bangPrompt: WebSearchBangPromptState | null;
-  bangInputRef: React.RefObject<HTMLInputElement>;
-  setBangPrompt: React.Dispatch<React.SetStateAction<WebSearchBangPromptState | null>>;
-  openBangPrompt: (result: WebSearchResult | null) => void;
-  saveBangAliases: () => void | Promise<void>;
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const command = event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey ? event.key.toLowerCase() : '';
+    if (command === 'n') {
+      event.preventDefault();
+      return editBang(selected);
+    }
+    if (command === 'd' && selected?.kind === 'bang' && selected.bangKey) {
+      event.preventDefault();
+      return void web.toggleDisabled(selected.bangKey);
+    }
+    if (event.key === 'Escape' || (event.key === 'Backspace' && !query)) {
+      event.preventDefault();
+      return web.closeWebSearch();
+    }
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    if (step) {
+      event.preventDefault();
+      return setSelectedIndex((i) => Math.min(Math.max(i + step, 0), Math.max(0, results.length - 1)));
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (selected) activate(selected);
+      else if (query.trim()) void submitSearch(query);
+    }
+  };
 
-  customBangPrompt: WebSearchCustomBangPromptState | null;
-  setCustomBangPrompt: React.Dispatch<React.SetStateAction<WebSearchCustomBangPromptState | null>>;
-  openCustomBangPrompt: () => void;
-  closeCustomBangPrompt: () => void;
-  saveCustomBang: () => void | Promise<void>;
-
-  toggleBangDisabled: (result: WebSearchResult | null) => void | Promise<void>;
-
-  isNativeLiquidGlass: boolean;
-  isGlassyTheme: boolean;
-
-  t: (key: string, params?: Record<string, string | number>) => string;
-};
-
-const WebSearchView: React.FC<WebSearchViewProps> = ({
-  alwaysMountedRunners,
-  backgroundImageUrl,
-  showBackground,
-  backgroundBlurPercent,
-  backgroundOpacityPercent,
-  query,
-  setQuery,
-  inputRef,
-  onClose,
-  results,
-  visibleSections,
-  selectedIndex,
-  setSelectedIndex,
-  selectedResult,
-  activateResult,
-  submitSearch,
-  loadMoreResults,
-  effectiveSearchBangs,
-  activeBang,
-  isBangManager,
-  showHiddenBangs,
-  toggleShowHidden,
-  bangPrompt,
-  bangInputRef,
-  setBangPrompt,
-  openBangPrompt,
-  saveBangAliases,
-  customBangPrompt,
-  setCustomBangPrompt,
-  openCustomBangPrompt,
-  closeCustomBangPrompt,
-  saveCustomBang,
-  toggleBangDisabled,
-  isNativeLiquidGlass,
-  isGlassyTheme,
-  t,
-}) => {
-  const customBangFields: Array<[keyof WebSearchCustomBangPromptState, string]> = [
-    ['key', t('launcher.browserSearch.customBangFields.key')],
-    ['aliases', t('launcher.browserSearch.customBangFields.aliases')],
-    ['name', t('launcher.browserSearch.customBangFields.name')],
-    ['host', t('launcher.browserSearch.customBangFields.host')],
-    ['template', t('launcher.browserSearch.customBangFields.template')],
-  ];
-
+  const hint = (label: string, keys: string[]) => (
+    <><span className="ml-2 text-xs font-normal text-[var(--text-muted)]">{label}</span><Kbd keys={keys} /></>
+  );
   return (
     <>
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={backgroundImageUrl}
-        showBackground={showBackground}
-        backgroundBlurPercent={backgroundBlurPercent}
-        backgroundOpacityPercent={backgroundOpacityPercent}
-      >
+      <LauncherSurface {...background}>
         <div className="h-full flex flex-col">
           <div className="flex items-center gap-2 px-3 py-2 border-b border-[var(--ui-divider)]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-white/[0.06]"
-              aria-label={t('common.back')}
-            >
+            <button type="button" onClick={web.closeWebSearch} aria-label={t('common.back')}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-white/[0.06]">
               <ArrowLeft className="h-4 w-4" />
             </button>
-            <input
-              ref={inputRef}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (bangPrompt || customBangPrompt) return;
-                if (event.key === 'Escape' || (event.key === 'Backspace' && !query)) {
-                  event.preventDefault();
-                  onClose();
-                  return;
-                }
-                if (
-                  event.metaKey &&
-                  !event.ctrlKey &&
-                  !event.altKey &&
-                  !event.shiftKey &&
-                  (event.key === 'n' || event.key === 'N')
-                ) {
-                  if (!isBangManager) return;
-                  event.preventDefault();
-                  if (selectedResult?.kind === 'bang') {
-                    openBangPrompt(selectedResult);
-                  } else {
-                    openCustomBangPrompt();
-                  }
-                  return;
-                }
-                if (
-                  event.metaKey &&
-                  !event.ctrlKey &&
-                  !event.altKey &&
-                  !event.shiftKey &&
-                  (event.key === 'd' || event.key === 'D') &&
-                  selectedResult?.kind === 'bang'
-                ) {
-                  if (!isBangManager) return;
-                  event.preventDefault();
-                  void toggleBangDisabled(selectedResult);
-                  return;
-                }
-                if (event.key === 'ArrowDown') {
-                  event.preventDefault();
-                  setSelectedIndex((index) => Math.min(index + 1, Math.max(0, results.length - 1)));
-                  return;
-                }
-                if (event.key === 'ArrowUp') {
-                  event.preventDefault();
-                  setSelectedIndex((index) => Math.max(index - 1, 0));
-                  return;
-                }
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  if (selectedResult) {
-                    void activateResult(selectedResult);
-                  } else if (query.trim()) {
-                    void submitSearch(query);
-                  }
-                }
-              }}
+            <input ref={inputRef} autoFocus value={query} onChange={(event) => web.setWebSearchQuery(event.target.value)} onKeyDown={onKeyDown}
               placeholder={t('launcher.browserSearch.webSearchPlaceholder')}
-              className="flex-1 bg-transparent outline-none text-[0.95rem] text-[var(--text-primary)] placeholder:text-[var(--text-subtle)]"
-            />
-            {activeBang ? (
+              className="flex-1 bg-transparent outline-none text-[0.95rem] text-[var(--text-primary)] placeholder:text-[var(--text-subtle)]" />
+            {active ? (
               <div className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--launcher-chip-border)] bg-[var(--launcher-chip-bg)] px-2 text-xs text-[var(--text-secondary)]">
                 <span className="w-4 h-4 flex items-center justify-center overflow-hidden">
-                  {renderCommandIcon({
-                    id: `web-search-bang-active:${activeBang.key}`,
-                    title: activeBang.name,
-                    subtitle: activeBang.host,
-                    category: 'system',
-                    browserResultKind: 'search',
-                    browserFaviconUrl: getFaviconUrlForHost(activeBang.host),
-                  })}
+                  {searchIcon(`web-search-bang-active:${active.bang.key}`, active.bang.name, getFaviconUrlForHost(active.bang.host))}
                 </span>
-                <span>!{activeBang.key}</span>
+                <span>!{active.bang.key}</span>
               </div>
             ) : null}
             {isBangManager ? (
               <>
-                <button
-                  type="button"
-                  onClick={toggleShowHidden}
-                  className={`inline-flex h-7 items-center rounded-md border px-2 text-xs ${
-                    showHiddenBangs
-                      ? 'border-[var(--launcher-chip-border)] bg-[var(--launcher-chip-bg)] text-[var(--text-secondary)]'
-                      : 'border-transparent text-[var(--text-muted)] hover:bg-white/[0.06]'
-                  }`}
-                >
-                  {showHiddenBangs ? t('launcher.browserSearch.hideHidden') : t('launcher.browserSearch.showHidden')}
+                <button type="button" onClick={web.toggleShowHidden}
+                  className={`inline-flex h-7 items-center rounded-md border px-2 text-xs ${web.showHiddenBangs
+                    ? 'border-[var(--launcher-chip-border)] bg-[var(--launcher-chip-bg)] text-[var(--text-secondary)]'
+                    : 'border-transparent text-[var(--text-muted)] hover:bg-white/[0.06]'}`}>
+                  {t(web.showHiddenBangs ? 'launcher.browserSearch.hideHidden' : 'launcher.browserSearch.showHidden')}
                 </button>
-                <button
-                  type="button"
-                  onClick={openCustomBangPrompt}
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-transparent px-2 text-xs text-[var(--text-muted)] hover:bg-white/[0.06]"
-                >
+                <button type="button" onClick={() => editBang(null)}
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-transparent px-2 text-xs text-[var(--text-muted)] hover:bg-white/[0.06]">
                   <Plus className="h-3.5 w-3.5" />
                   {t('launcher.browserSearch.newBang')}
                 </button>
@@ -245,64 +202,28 @@ const WebSearchView: React.FC<WebSearchViewProps> = ({
             ) : null}
           </div>
 
-          <div
-            className="flex-1 overflow-y-auto custom-scrollbar p-1.5"
-            onScroll={(event) => {
-              const target = event.currentTarget;
-              if (target.scrollTop + target.clientHeight < target.scrollHeight - 96) return;
-              loadMoreResults();
-            }}
-          >
+          <div className="flex-1 overflow-y-auto custom-scrollbar p-1.5"
+            onScroll={(event) => { const el = event.currentTarget; if (el.scrollTop + el.clientHeight >= el.scrollHeight - 96) loadMore(); }}>
             {results.length === 0 ? (
-              <div className="flex h-full items-center justify-center text-sm text-[var(--text-muted)]">
-                {t('launcher.status.noMatchingResults')}
-              </div>
+              <div className="flex h-full items-center justify-center text-sm text-[var(--text-muted)]">{t('launcher.status.noMatchingResults')}</div>
             ) : (
               <div className="space-y-0.5">
-                {visibleSections.map((section) => (
+                {sections.map((section) => (
                   <div key={section.key}>
-                    <div className="px-3 pt-2 pb-1 text-[0.6875rem] uppercase tracking-wider text-[var(--text-subtle)] font-medium">
-                      {t(section.titleKey)}
-                    </div>
+                    <div className="px-3 pt-2 pb-1 text-[0.6875rem] uppercase tracking-wider text-[var(--text-subtle)] font-medium">{t(section.titleKey)}</div>
                     <div className="space-y-0.5">
-                      {section.items.map((result, sectionIndex) => {
-                        const flatIndex = section.startIndex + sectionIndex;
-                        const selected = flatIndex === selectedIndex;
+                      {section.items.map((result, i) => {
+                        const index = section.start + i;
                         return (
-                          <div
-                            key={result.id}
-                            className={`command-item px-3 py-2 rounded-lg cursor-pointer ${selected ? 'selected' : ''}`}
-                            onMouseEnter={() => setSelectedIndex(flatIndex)}
-                            onClick={() => void activateResult(result)}
-                          >
+                          <div key={result.id} className={`command-item px-3 py-2 rounded-lg cursor-pointer ${index === selectedIndex ? 'selected' : ''}`}
+                            onMouseEnter={() => setSelectedIndex(index)} onClick={() => activate(result)}>
                             <div className="flex items-center gap-2.5">
-                              <div className="w-5 h-5 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                                {renderCommandIcon({
-                                  id: result.id,
-                                  title: result.title,
-                                  subtitle: result.subtitle,
-                                  category: 'system',
-                                  browserResultKind: 'search',
-                                  browserFaviconUrl: result.faviconUrl,
-                                })}
-                              </div>
+                              <div className="w-5 h-5 flex items-center justify-center flex-shrink-0 overflow-hidden">{searchIcon(result.id, result.title, result.faviconUrl)}</div>
                               <div className="min-w-0 flex-1 flex items-center gap-2">
-                                <div className="text-[var(--text-primary)] text-[0.8125rem] font-medium truncate tracking-[0.004em]">
-                                  {result.title}
-                                </div>
-                                <div className="text-[var(--text-muted)] text-[0.6875rem] font-medium truncate">
-                                  {result.subtitle}
-                                </div>
-                                {result.isCustom ? (
-                                  <div className="inline-flex h-5 flex-shrink-0 items-center rounded-md border border-[var(--launcher-chip-border)] bg-[var(--launcher-chip-bg)] px-1.5 text-[0.625rem] leading-none text-[var(--text-subtle)]">
-                                    {t('common.custom')}
-                                  </div>
-                                ) : null}
-                                {result.isDisabled ? (
-                                  <div className="inline-flex h-5 flex-shrink-0 items-center rounded-md border border-[var(--launcher-chip-border)] bg-[var(--launcher-chip-bg)] px-1.5 text-[0.625rem] leading-none text-[var(--text-subtle)]">
-                                    {t('common.disabled')}
-                                  </div>
-                                ) : null}
+                                <div className="text-[var(--text-primary)] text-[0.8125rem] font-medium truncate tracking-[0.004em]">{result.title}</div>
+                                <div className="text-[var(--text-muted)] text-[0.6875rem] font-medium truncate">{result.subtitle}</div>
+                                {result.isCustom ? <div className={CHIP}>{t('common.custom')}</div> : null}
+                                {result.isDisabled ? <div className={CHIP}>{t('common.disabled')}</div> : null}
                               </div>
                             </div>
                           </div>
@@ -317,147 +238,39 @@ const WebSearchView: React.FC<WebSearchViewProps> = ({
 
           <div className="sc-glass-footer sc-launcher-footer flex items-center px-4 py-2.5 border-t border-[var(--ui-divider)]">
             <div className="sc-footer-primary flex items-center gap-2 text-xs flex-1 min-w-0 font-normal truncate text-[var(--text-subtle)]">
-              {selectedResult ? (
+              {selected ? (
                 <>
-                  <span className="w-5 h-5 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                    {renderCommandIcon({
-                      id: selectedResult.id,
-                      title: selectedResult.title,
-                      subtitle: selectedResult.subtitle,
-                      category: 'system',
-                      browserResultKind: 'search',
-                      browserFaviconUrl: selectedResult.faviconUrl,
-                    })}
-                  </span>
-                  <span className="truncate">{selectedResult.title}</span>
+                  <span className="w-5 h-5 flex items-center justify-center flex-shrink-0 overflow-hidden">{searchIcon(selected.id, selected.title, selected.faviconUrl)}</span>
+                  <span className="truncate">{selected.title}</span>
                 </>
-              ) : (
-                t('launcher.status.results', { count: results.length })
-              )}
+              ) : t('launcher.status.results', { count: results.length })}
             </div>
-            {selectedResult ? (
+            {selected ? (
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  {selectedResult.kind === 'bang' && !parseSearchBangFromList(selectedResult.query, effectiveSearchBangs).query.trim()
-                    ? t('launcher.browserSearch.useBang')
-                    : t('launcher.actions.open')}
+                  {t(selected.kind === 'bang' && !parseSearchBangFromList(selected.query, web.effectiveSearchBangs).query.trim() ? 'launcher.browserSearch.useBang' : 'launcher.actions.open')}
                 </span>
-                <kbd className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded bg-[var(--kbd-bg)] text-[0.6875rem] text-[var(--text-subtle)] font-medium">↩</kbd>
-                {selectedResult.kind === 'bang' ? (
-                  <>
-                    <span className="ml-2 text-xs font-normal text-[var(--text-muted)]">
-                      {t('common.edit')}
-                    </span>
-                    <kbd className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded bg-[var(--kbd-bg)] text-[0.6875rem] text-[var(--text-subtle)] font-medium">⌘</kbd>
-                    <kbd className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded bg-[var(--kbd-bg)] text-[0.6875rem] text-[var(--text-subtle)] font-medium">N</kbd>
-                    <span className="ml-2 text-xs font-normal text-[var(--text-muted)]">
-                      {selectedResult.isDisabled ? t('common.enable') : t('common.disable')}
-                    </span>
-                    <kbd className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded bg-[var(--kbd-bg)] text-[0.6875rem] text-[var(--text-subtle)] font-medium">⌘</kbd>
-                    <kbd className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded bg-[var(--kbd-bg)] text-[0.6875rem] text-[var(--text-subtle)] font-medium">D</kbd>
-                  </>
-                ) : null}
+                <Kbd keys={['↩']} />
+                {selected.kind === 'bang' ? <>{hint(t('common.edit'), ['⌘', 'N'])}{hint(t(selected.isDisabled ? 'common.enable' : 'common.disable'), ['⌘', 'D'])}</> : null}
               </div>
             ) : null}
           </div>
         </div>
-      </LauncherViewShell>
-      {bangPrompt ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center px-5"
-          style={{ background: 'var(--bg-scrim)' }}
-          onMouseDown={() => void saveBangAliases()}
-        >
-          <div
-            className="w-[420px] max-w-[92vw] rounded-xl overflow-hidden p-3.5"
-            onMouseDown={(event) => event.stopPropagation()}
-            style={getQuickLinkPromptPanelStyle(isNativeLiquidGlass, isGlassyTheme)}
-          >
-            <div className="space-y-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="h-8 w-8 flex items-center justify-center flex-shrink-0 overflow-hidden rounded-md border border-[var(--ui-divider)] bg-[var(--ui-segment-bg)]">
-                  <span className="h-5 w-5 flex items-center justify-center overflow-hidden">
-                    {renderCommandIcon({
-                      id: bangPrompt.result.id,
-                      title: bangPrompt.result.title,
-                      subtitle: bangPrompt.result.subtitle,
-                      category: 'system',
-                      browserResultKind: 'search',
-                      browserFaviconUrl: bangPrompt.result.faviconUrl,
-                    })}
-                  </span>
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                    {bangPrompt.result.title}
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
-                    {bangPrompt.result.subtitle}
-                  </div>
-                </div>
-              </div>
-              <input
-                ref={bangInputRef}
-                type="text"
-                value={bangPrompt.value}
-                onChange={(event) =>
-                  setBangPrompt((prev) =>
-                    prev ? { ...prev, value: event.target.value.toLowerCase().replace(/[^a-z0-9.+_!,\-\s]/g, '') } : prev
-                  )
-                }
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                className="w-full bg-[var(--ui-segment-bg)] border border-[var(--snippet-divider)] rounded-lg px-3 py-2 text-[13px] text-[var(--text-secondary)] outline-none focus:border-[var(--snippet-divider-strong)]"
-              />
-              <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-                {t('launcher.browserSearch.aliasHelp')}
-              </p>
-            </div>
-          </div>
-        </div>
+      </LauncherSurface>
+      {aliasPrompt ? (
+        <FillValuesDialog title={aliasPrompt.result.title} subtitle={aliasPrompt.result.subtitle} submitLabel={t('common.save')}
+          fields={[{ key: 'aliases', name: t('launcher.browserSearch.customBangFields.aliases') }]} values={{ aliases: aliasPrompt.value }}
+          onChange={(values) => setAliasPrompt({ ...aliasPrompt, value: values.aliases.toLowerCase().replace(/[^a-z0-9.+_!,\-\s]/g, '') })}
+          onCancel={closePrompt}
+          onSubmit={() => { void web.saveAliases(aliasPrompt.result.bangKey!, aliasPrompt.value, aliasPrompt.result.defaultAliases || [aliasPrompt.result.bangKey!]).finally(closePrompt); }}>
+          <p className="text-[11px] leading-snug text-[var(--text-muted)]">{t('launcher.browserSearch.aliasHelp')}</p>
+        </FillValuesDialog>
       ) : null}
-      {customBangPrompt ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center px-5"
-          style={{ background: 'var(--bg-scrim)' }}
-          onMouseDown={closeCustomBangPrompt}
-        >
-          <div
-            className="w-[460px] max-w-[92vw] rounded-xl overflow-hidden p-3.5"
-            onMouseDown={(event) => event.stopPropagation()}
-            style={getQuickLinkPromptPanelStyle(isNativeLiquidGlass, isGlassyTheme)}
-          >
-            <div className="space-y-3">
-              <div>
-                <div className="text-[13px] font-semibold text-[var(--text-primary)]">{t('launcher.browserSearch.newBang')}</div>
-                <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">{t('launcher.browserSearch.customBangHelp')}</div>
-              </div>
-              {customBangFields.map(([field, label]) => (
-                <label key={field} className="block">
-                  <div className="mb-1 text-[11px] text-[var(--text-muted)]">{label}</div>
-                  <input
-                    type="text"
-                    value={customBangPrompt[field]}
-                    onChange={(event) => setCustomBangPrompt((prev) => prev ? { ...prev, [field]: event.target.value } : prev)}
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    className="w-full bg-[var(--ui-segment-bg)] border border-[var(--snippet-divider)] rounded-lg px-3 py-2 text-[13px] text-[var(--text-secondary)] outline-none focus:border-[var(--snippet-divider-strong)]"
-                  />
-                </label>
-              ))}
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button type="button" className="sc-button !py-1.5 !px-3 !text-[12px]" onClick={closeCustomBangPrompt}>
-                  {t('common.cancel')}
-                </button>
-                <button type="button" className="sc-button !py-1.5 !px-3 !text-[12px]" onClick={() => void saveCustomBang()}>
-                  {t('common.save')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {customPrompt ? (
+        <FillValuesDialog title={t('launcher.browserSearch.newBang')} subtitle={t('launcher.browserSearch.customBangHelp')} submitLabel={t('common.save')}
+          fields={CUSTOM_BANG_FIELDS.map((key) => ({ key, name: t(`launcher.browserSearch.customBangFields.${key}`) }))} values={customPrompt}
+          onChange={setCustomPrompt} onCancel={closePrompt}
+          onSubmit={() => { void web.saveCustomBang(customPrompt).then((saved) => { if (saved) closePrompt(); }); }} />
       ) : null}
     </>
   );

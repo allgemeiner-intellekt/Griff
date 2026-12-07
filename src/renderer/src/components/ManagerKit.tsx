@@ -220,11 +220,11 @@ export const FillValuesDialog: React.FC<{
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
         else if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); onSubmit(); }
       }}>
-      <div className="w-[520px] max-w-[92vw] rounded-xl overflow-hidden" onMouseDown={(e) => e.stopPropagation()}
+      <div className="w-[520px] max-w-[92vw] max-h-[94vh] flex flex-col rounded-xl overflow-hidden" onMouseDown={(e) => e.stopPropagation()}
         style={getQuickLinkPromptPanelStyle(isNativeLiquidGlass(), isGlassyTheme())}>
         <div className="px-4 py-3 border-b border-[var(--snippet-divider)] text-[var(--text-primary)] text-sm font-medium">{title}</div>
         {subtitle && <div className="px-4 pt-3 text-xs text-[var(--text-muted)]">{subtitle}</div>}
-        <div className={`p-4 ${subtitle ? 'pt-3' : ''} space-y-3`}>
+        <div className={`p-4 ${subtitle ? 'pt-3' : ''} space-y-3 min-h-0 overflow-y-auto`}>
           {fields.map((field, index) => (
             <div key={field.key}>
               <label className="block text-xs text-[var(--text-muted)] mb-1.5">{field.name}</label>
