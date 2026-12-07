@@ -1,3 +1,8 @@
+/**
+ * File search over the home folder: an in-memory index of names with a
+ * prefix table, rebuilt periodically and patched from a recursive watcher,
+ * plus Spotlight (mdfind) to fill in on macOS.
+ */
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -36,1061 +41,473 @@ export type FileSearchIndexStatus = {
   lastError: string | null;
 };
 
-type IndexedEntry = {
+type Entry = {
   path: string;
   name: string;
   parentPath: string;
+  isDirectory: boolean;
   normalizedName: string;
   normalizedPath: string;
   compactName: string;
   tokens: string[];
   pathTokens: string[];
-  isDirectory: boolean;
   deleted?: boolean;
 };
+type EntryInput = Pick<Entry, 'path' | 'name' | 'parentPath' | 'isDirectory'>;
+type Index = { entries: Entry[]; byPrefix: Map<string, number[]>; byPath: Map<string, number>; builtAt: number };
 
-type IndexSnapshot = {
-  entries: IndexedEntry[];
-  prefixToEntryIds: Map<string, number[]>;
-  pathToEntryId: Map<string, number>;
-  builtAt: number;
-};
-
-const SEARCH_TOKEN_SPLIT_REGEX = /[^\p{L}\p{N}\p{M}]+/gu;
 const MAX_PREFIX_LENGTH = 12;
 const MAX_INDEX_ENTRIES = 1_200_000;
 const DEFAULT_MAX_RESULTS = 80;
 const MAX_QUERY_RESULTS = 5_000;
-const MAX_FILE_METADATA_STAT_RESULTS = 240;
+/** Only the best results get timestamps (a stat each). */
+const MAX_STAT_RESULTS = 240;
 const MIN_REBUILD_GAP_MS = 45_000;
-const DEFAULT_REFRESH_INTERVAL_MS = 8 * 60_000;
-const WATCH_EVENT_DEBOUNCE_MS = 500;
+const WATCH_DEBOUNCE_MS = 500;
 const MAX_SPOTLIGHT_CANDIDATES = 10_000;
-const SPOTLIGHT_SEARCH_TIMEOUT_MS = 2_400;
-const INDEX_SCAN_YIELD_EVERY_DIRECTORIES = 80;
-const INDEX_SCAN_PAUSE_MS = 6;
+const SPOTLIGHT_TIMEOUT_MS = 2_400;
+/** The scan pauses briefly every so many folders to keep the main process responsive. */
+const YIELD_EVERY_DIRECTORIES = 80;
+
+/** Generated and dependency trees: skipped by the index, and a ranking penalty when Spotlight finds them. */
+const NOISY_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'out', '.next', '.nuxt', '.turbo', '.cache', 'coverage', 'target', 'vendor',
+  '__pycache__', '.venv', 'venv', 'tmp', 'temp', 'logs', 'log', 'deriveddata', '.terraform', '.pnpm-store', '.npm']);
+const EXCLUDED_DIRECTORIES = ['.git', '.hg', '.svn'];
+/** Home folders left out: system-heavy or media libraries. */
+const EXCLUDED_TOP_LEVEL = ['.Trash', 'Library', 'Music', 'Pictures'];
+/** Home folders macOS guards with a permission; indexed only once it is granted. */
+const PROTECTED_TOP_LEVEL = ['Desktop', 'Documents', 'Downloads', 'Movies'];
+const EXCLUDED_TOP_LEVEL_SET = new Set(EXCLUDED_TOP_LEVEL.map((n) => n.toLowerCase()));
+const PROTECTED_TOP_LEVEL_SET = new Set(PROTECTED_TOP_LEVEL.map((n) => n.toLowerCase()));
+const EXCLUDED_DIRECTORY_SET = new Set(EXCLUDED_DIRECTORIES);
+const EXCLUDED_EXTENSIONS = new Set(['.tmp', '.temp', '.log', '.cache', '.crdownload', '.download']);
 
 const execFileAsync = promisify(execFile);
-
-export const FILE_SEARCH_INDEX_NOISY_DIRECTORY_NAMES = [
-  'node_modules',
-  'dist',
-  'build',
-  'out',
-  '.next',
-  '.nuxt',
-  '.turbo',
-  '.cache',
-  'coverage',
-  'target',
-  'vendor',
-  '__pycache__',
-  '.venv',
-  'venv',
-  'tmp',
-  'temp',
-  'logs',
-  'log',
-  'deriveddata',
-  '.terraform',
-  '.pnpm-store',
-  '.npm',
-] as const;
-
-// Skip VCS internals and high-churn generated/dependency trees. The file
-// search index starts at launch, so walking node_modules/build output can pin
-// the Electron main process on developer machines.
-export const FILE_SEARCH_INDEX_EXCLUDED_DIRECTORY_NAMES = [
-  '.git',
-  '.hg',
-  '.svn',
-] as const;
-
-// Keep indexing inside user content areas and avoid macOS/system-heavy trees.
-export const FILE_SEARCH_INDEX_EXCLUDED_HOME_TOP_LEVEL_DIRECTORIES = [
-  '.Trash',
-  'Library',
-  'Music',
-  'Pictures',
-] as const;
-export const FILE_SEARCH_INDEX_PROTECTED_HOME_TOP_LEVEL_DIRECTORIES = [
-  'Desktop',
-  'Documents',
-  'Downloads',
-  'Movies',
-] as const;
-
-const EXCLUDED_DIRECTORY_NAME_SET = new Set(
-  FILE_SEARCH_INDEX_EXCLUDED_DIRECTORY_NAMES.map((name) => name.toLowerCase())
-);
-const NOISY_DIRECTORY_NAME_SET = new Set(
-  FILE_SEARCH_INDEX_NOISY_DIRECTORY_NAMES.map((name) => name.toLowerCase())
-);
-const EXCLUDED_TOP_LEVEL_SET = new Set(
-  FILE_SEARCH_INDEX_EXCLUDED_HOME_TOP_LEVEL_DIRECTORIES.map((name) => name.toLowerCase())
-);
-const PROTECTED_TOP_LEVEL_SET = new Set(
-  FILE_SEARCH_INDEX_PROTECTED_HOME_TOP_LEVEL_DIRECTORIES.map((name) => name.toLowerCase())
-);
-const EXCLUDED_FILE_EXTENSIONS = new Set(['.tmp', '.temp', '.log', '.cache', '.crdownload', '.download']);
-
-let activeIndex: IndexSnapshot | null = null;
-let rebuildPromise: Promise<void> | null = null;
-let refreshTimer: NodeJS.Timeout | null = null;
-let configuredHomeDir = '';
-let includeRoots: string[] = [];
-let refreshIntervalMs = DEFAULT_REFRESH_INTERVAL_MS;
-let includeProtectedHomeRoots = false;
-let indexing = false;
-let lastIndexError: string | null = null;
-let lastBuildStartedAt = 0;
-let activeWatcher: fs.FSWatcher | null = null;
-let pendingWatchEvents: Set<string> = new Set();
-let watchDebounceTimer: NodeJS.Timeout | null = null;
-let watchedHomeDir = '';
-
-type DirectoryQueueEntry = {
-  scanPath: string;
-  displayPath: string;
-  resolvedPath?: string;
+const state = {
+  index: null as Index | null,
+  rebuild: null as Promise<void> | null,
+  refreshTimer: null as NodeJS.Timeout | null,
+  refreshIntervalMs: 8 * 60_000,
+  home: '',
+  roots: [] as string[],
+  includeProtected: false,
+  indexing: false,
+  lastError: null as string | null,
+  lastBuildStartedAt: 0,
+  watcher: null as fs.FSWatcher | null,
+  watchedHome: '',
+  pendingWatch: new Set<string>(),
+  watchTimer: null as NodeJS.Timeout | null,
 };
 
-function normalizeSearchText(value: string): string {
-  return normalizeFileSearchText(value)
-    .replace(SEARCH_TOKEN_SPLIT_REGEX, ' ')
-    .trim();
+const normalizeName = (value: string) => normalizeFileSearchText(value).replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
+const normalizePath = (value: string) => String(value || '').normalize('NFKD').toLowerCase().replace(/\\/g, '/').trim();
+const tildePath = (value: string) => (!state.home ? value : value === state.home ? '~' : value.startsWith(`${state.home}${path.sep}`) ? `~${value.slice(state.home.length)}` : value);
+const withinHome = (candidate: string) => {
+  const relative = path.relative(state.home, candidate);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+};
+const skipFile = (name: string) => !name.trim() || name.trim() === '.DS_Store' || EXCLUDED_EXTENSIONS.has(path.extname(name.trim()).toLowerCase());
+
+/** Whether a path under home belongs in the index: no hidden, generated or excluded folder on the way. */
+function indexable(candidate: string): boolean {
+  if (!withinHome(candidate)) return false;
+  const segments = path.relative(state.home, candidate).split(path.sep).filter(Boolean);
+  if (!segments.length) return false;
+  const top = segments[0].toLowerCase();
+  if (EXCLUDED_TOP_LEVEL_SET.has(top) || (PROTECTED_TOP_LEVEL_SET.has(top) && !state.includeProtected)) return false;
+  return segments.every((segment) => !segment.startsWith('.') && !EXCLUDED_DIRECTORY_SET.has(segment.toLowerCase()) && !NOISY_DIRECTORIES.has(segment.toLowerCase()));
 }
 
-function normalizePathSearchText(value: string): string {
-  return String(value || '')
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/\\/g, '/')
-    .trim();
+function makeEntry(input: EntryInput): Entry | null {
+  const normalizedName = normalizeName(input.name);
+  const normalizedPath = normalizePath(input.path);
+  if (!normalizedName || !normalizedPath) return null;
+  return {
+    ...input, normalizedName, normalizedPath, compactName: normalizedName.replace(/\s+/g, ''),
+    tokens: tokenizeFileSearchText(input.name), pathTokens: tokenizeFileSearchText(input.path),
+  };
 }
 
-function isPathLikeQuery(rawQuery: string): boolean {
-  const trimmed = String(rawQuery || '').trim();
-  return trimmed.includes('/') || trimmed.startsWith('~');
-}
-
-function tokenizeSearchText(value: string): string[] {
-  return tokenizeFileSearchText(value);
-}
-
-function asTildePath(value: string, homeDir: string): string {
-  if (!homeDir) return value;
-  if (value === homeDir) return '~';
-  if (value.startsWith(`${homeDir}${path.sep}`)) {
-    return `~${value.slice(homeDir.length)}`;
-  }
-  return value;
-}
-
-function isPathWithinRoot(candidatePath: string, rootDir: string): boolean {
-  const relative = path.relative(rootDir, candidatePath);
-  return Boolean(relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative)));
-}
-
-function isSubsequenceMatch(needle: string, haystack: string): boolean {
-  if (!needle) return true;
-  if (!haystack) return false;
-  let needleIndex = 0;
-  for (let i = 0; i < haystack.length && needleIndex < needle.length; i += 1) {
-    if (haystack[i] === needle[needleIndex]) needleIndex += 1;
-  }
-  return needleIndex === needle.length;
-}
-
-function shouldSkipDirectory(absolutePath: string, dirName: string, homeDir: string): boolean {
-  const trimmedName = String(dirName || '').trim();
-  if (!trimmedName) return true;
-
-  const lowerName = trimmedName.toLowerCase();
-  if (EXCLUDED_DIRECTORY_NAME_SET.has(lowerName)) return true;
-  if (NOISY_DIRECTORY_NAME_SET.has(lowerName)) return true;
-  if (lowerName === '.trash') return true;
-  if (trimmedName.startsWith('.')) return true;
-
-  const relative = path.relative(homeDir, absolutePath);
-  if (!relative || relative.startsWith('..')) return true;
-
-  const segments = relative.split(path.sep).filter(Boolean);
-  if (segments.length > 0 && EXCLUDED_TOP_LEVEL_SET.has(segments[0].toLowerCase())) return true;
-  if (segments.length > 0 && PROTECTED_TOP_LEVEL_SET.has(segments[0].toLowerCase()) && !includeProtectedHomeRoots) {
-    return true;
-  }
-  return false;
-}
-
-function shouldSkipFile(fileName: string): boolean {
-  const trimmedName = String(fileName || '').trim();
-  if (!trimmedName) return true;
-  if (trimmedName === '.DS_Store') return true;
-  const extension = path.extname(trimmedName).toLowerCase();
-  if (EXCLUDED_FILE_EXTENSIONS.has(extension)) return true;
-  return false;
-}
-
-function shouldSkipPathForSearch(candidatePath: string, homeDir: string): boolean {
-  if (!isPathWithinRoot(candidatePath, homeDir)) return true;
-  const relative = path.relative(homeDir, candidatePath);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return true;
-  const segments = relative.split(path.sep).filter(Boolean);
-  if (segments.length === 0) return true;
-  if (EXCLUDED_TOP_LEVEL_SET.has(segments[0].toLowerCase())) return true;
-  if (PROTECTED_TOP_LEVEL_SET.has(segments[0].toLowerCase()) && !includeProtectedHomeRoots) return true;
-  for (const segment of segments) {
-    const lowerSegment = segment.toLowerCase();
-    if (EXCLUDED_DIRECTORY_NAME_SET.has(lowerSegment)) return true;
-    if (NOISY_DIRECTORY_NAME_SET.has(lowerSegment)) return true;
-    if (segment.startsWith('.')) return true;
-  }
-  return false;
-}
-
-function addPrefixIndexValue(prefixToEntryIds: Map<string, number[]>, key: string, entryId: number): void {
-  if (!key) return;
-  const bucket = prefixToEntryIds.get(key);
-  if (!bucket) {
-    prefixToEntryIds.set(key, [entryId]);
+/** Adds (or revives) an entry, keyed by prefixes of its name tokens, path tokens and compact name. */
+function addEntry(index: Index, input: EntryInput): void {
+  const existing = index.byPath.get(input.path);
+  if (existing !== undefined && index.entries[existing]) {
+    Object.assign(index.entries[existing], { deleted: false, isDirectory: input.isDirectory, parentPath: input.parentPath });
     return;
   }
-  bucket.push(entryId);
-}
-
-function indexEntry(
-  snapshot: IndexSnapshot,
-  entry: Omit<IndexedEntry, 'normalizedName' | 'normalizedPath' | 'compactName' | 'tokens' | 'pathTokens' | 'deleted'>
-): void {
-  const normalizedName = normalizeSearchText(entry.name);
-  if (!normalizedName) return;
-  const normalizedPath = normalizePathSearchText(entry.path);
-  if (!normalizedPath) return;
-
-  const existingId = snapshot.pathToEntryId.get(entry.path);
-  if (existingId !== undefined) {
-    const existing = snapshot.entries[existingId];
-    if (existing) {
-      existing.deleted = false;
-      existing.isDirectory = entry.isDirectory;
-      existing.parentPath = entry.parentPath;
-      return;
-    }
-  }
-
-  if (snapshot.entries.length >= MAX_INDEX_ENTRIES) return;
-
-  const tokens = tokenizeSearchText(entry.name);
-  const pathTokens = tokenizeSearchText(entry.path);
-  const compactName = normalizedName.replace(/\s+/g, '');
-  const entryId = snapshot.entries.length;
-
-  const nextEntry: IndexedEntry = {
-    ...entry,
-    normalizedName,
-    normalizedPath,
-    compactName,
-    tokens,
-    pathTokens,
+  if (index.entries.length >= MAX_INDEX_ENTRIES) return;
+  const entry = makeEntry(input);
+  if (!entry) return;
+  const id = index.entries.length;
+  index.entries.push(entry);
+  index.byPath.set(entry.path, id);
+  const keys = new Set<string>();
+  const prefixes = (tokens: string[], from: number) => {
+    for (const token of tokens) for (let n = from; n <= Math.min(MAX_PREFIX_LENGTH, token.length); n++) keys.add(token.slice(0, n));
   };
-  snapshot.entries.push(nextEntry);
-  snapshot.pathToEntryId.set(entry.path, entryId);
-
-  const seenIndexKeys = new Set<string>();
-  for (const token of tokens) {
-    if (!token) continue;
-    const maxLen = Math.min(MAX_PREFIX_LENGTH, token.length);
-    for (let length = 1; length <= maxLen; length += 1) {
-      seenIndexKeys.add(token.slice(0, length));
-    }
-  }
-  for (const token of pathTokens) {
-    if (!token) continue;
-    const maxLen = Math.min(MAX_PREFIX_LENGTH, token.length);
-    for (let length = 2; length <= maxLen; length += 1) {
-      seenIndexKeys.add(token.slice(0, length));
-    }
-  }
-  seenIndexKeys.add(compactName.slice(0, Math.min(MAX_PREFIX_LENGTH, compactName.length)));
-
-  for (const key of seenIndexKeys) {
-    addPrefixIndexValue(snapshot.prefixToEntryIds, key, entryId);
+  prefixes(entry.tokens, 1);
+  prefixes(entry.pathTokens, 2);
+  keys.add(entry.compactName.slice(0, MAX_PREFIX_LENGTH));
+  for (const key of keys) {
+    if (!key) continue;
+    const bucket = index.byPrefix.get(key);
+    if (bucket) bucket.push(id); else index.byPrefix.set(key, [id]);
   }
 }
 
-async function resolveRealPath(candidatePath: string): Promise<string | null> {
-  try {
-    return await fs.promises.realpath(candidatePath);
-  } catch {
-    return null;
-  }
-}
+const realPath = (candidate: string) => fs.promises.realpath(candidate).catch(() => null);
 
-async function buildIndexSnapshot(homeDir: string): Promise<IndexSnapshot> {
-  const snapshot: IndexSnapshot = {
-    entries: [],
-    prefixToEntryIds: new Map<string, number[]>(),
-    pathToEntryId: new Map<string, number>(),
-    builtAt: Date.now(),
-  };
-
-  const walkQueue: DirectoryQueueEntry[] = includeRoots.map((root) => ({
-    scanPath: root,
-    displayPath: root,
-  }));
-  const visitedRealDirectories = new Set<string>();
-  let queueIndex = 0;
-  let scannedDirectories = 0;
-
-  while (queueIndex < walkQueue.length) {
-    if (snapshot.entries.length >= MAX_INDEX_ENTRIES) {
-      break;
-    }
-
-    const currentEntry = walkQueue[queueIndex];
-    queueIndex += 1;
-    if (!currentEntry?.scanPath) break;
-
-    const currentDir = currentEntry.scanPath;
-    const currentDisplayPath = currentEntry.displayPath || currentDir;
-    const currentRealPath = currentEntry.resolvedPath || (await resolveRealPath(currentDir)) || currentDir;
-    if (!isPathWithinRoot(currentRealPath, homeDir)) {
-      continue;
-    }
-    if (visitedRealDirectories.has(currentRealPath)) {
-      continue;
-    }
-    visitedRealDirectories.add(currentRealPath);
-
-    let dirents: fs.Dirent[] = [];
-    try {
-      dirents = await fs.promises.readdir(currentDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
+/** Breadth-first walk of the home folder; symlinks are followed only within home, each real folder once. */
+async function buildIndex(): Promise<Index> {
+  const index: Index = { entries: [], byPrefix: new Map(), byPath: new Map(), builtAt: Date.now() };
+  const queue: Array<{ scanPath: string; displayPath: string; resolved?: string }> = state.roots.map((root) => ({ scanPath: root, displayPath: root }));
+  const visited = new Set<string>();
+  for (let i = 0, scanned = 0; i < queue.length && index.entries.length < MAX_INDEX_ENTRIES; i++) {
+    const { scanPath, displayPath, resolved } = queue[i];
+    const real = resolved || (await realPath(scanPath)) || scanPath;
+    if (!withinHome(real) || visited.has(real)) continue;
+    visited.add(real);
+    let dirents: fs.Dirent[];
+    try { dirents = await fs.promises.readdir(scanPath, { withFileTypes: true }); } catch { continue; }
     for (const dirent of dirents) {
-      const name = dirent.name;
-      const absoluteScanPath = path.join(currentDir, name);
-      const absoluteDisplayPath = path.join(currentDisplayPath, name);
-
-      if (dirent.isDirectory()) {
-        if (shouldSkipDirectory(absoluteDisplayPath, name, homeDir)) continue;
-        indexEntry(snapshot, {
-          path: absoluteDisplayPath,
-          name,
-          parentPath: currentDisplayPath,
-          isDirectory: true,
-        });
-        walkQueue.push({ scanPath: absoluteScanPath, displayPath: absoluteDisplayPath });
-        continue;
-      }
-
+      const childScan = path.join(scanPath, dirent.name);
+      const childPath = path.join(displayPath, dirent.name);
+      let isDirectory = dirent.isDirectory();
+      let isFile = dirent.isFile();
+      let childResolved: string | undefined;
       if (dirent.isSymbolicLink()) {
-        const resolvedPath = await resolveRealPath(absoluteScanPath);
-        if (!resolvedPath || !isPathWithinRoot(resolvedPath, homeDir)) {
-          continue;
-        }
-
-        let stats: fs.Stats | null = null;
-        try {
-          stats = await fs.promises.stat(absoluteScanPath);
-        } catch {
-          continue;
-        }
-
-        if (stats.isDirectory()) {
-          if (shouldSkipDirectory(absoluteDisplayPath, name, homeDir)) continue;
-          indexEntry(snapshot, {
-            path: absoluteDisplayPath,
-            name,
-            parentPath: currentDisplayPath,
-            isDirectory: true,
-          });
-          walkQueue.push({
-            scanPath: absoluteScanPath,
-            displayPath: absoluteDisplayPath,
-            resolvedPath,
-          });
-          continue;
-        }
-
-        if (stats.isFile()) {
-          if (shouldSkipFile(name)) continue;
-          indexEntry(snapshot, {
-            path: absoluteDisplayPath,
-            name,
-            parentPath: currentDisplayPath,
-            isDirectory: false,
-          });
-        }
-        continue;
+        const target = await realPath(childScan);
+        if (!target || !withinHome(target)) continue;
+        const stats = await fs.promises.stat(childScan).catch(() => null);
+        if (!stats) continue;
+        [isDirectory, isFile, childResolved] = [stats.isDirectory(), stats.isFile(), target];
       }
-
-      if (!dirent.isFile()) {
-        continue;
+      if (isDirectory) {
+        if (!dirent.name.trim() || !indexable(childPath)) continue;
+        addEntry(index, { path: childPath, name: dirent.name, parentPath: displayPath, isDirectory: true });
+        queue.push({ scanPath: childScan, displayPath: childPath, resolved: childResolved });
+      } else if (isFile && !skipFile(dirent.name)) {
+        addEntry(index, { path: childPath, name: dirent.name, parentPath: displayPath, isDirectory: false });
       }
-
-      if (shouldSkipFile(name)) continue;
-      indexEntry(snapshot, {
-        path: absoluteDisplayPath,
-        name,
-        parentPath: currentDisplayPath,
-        isDirectory: false,
-      });
     }
-
-    scannedDirectories += 1;
-    if (scannedDirectories % INDEX_SCAN_YIELD_EVERY_DIRECTORIES === 0) {
-      await new Promise<void>((resolve) => setTimeout(resolve, INDEX_SCAN_PAUSE_MS));
-    }
+    if (++scanned % YIELD_EVERY_DIRECTORIES === 0) await new Promise((resolve) => setTimeout(resolve, 6));
   }
-
-  snapshot.builtAt = Date.now();
-  return snapshot;
+  index.builtAt = Date.now();
+  return index;
 }
 
-function scoreEntryMatch(entry: IndexedEntry, normalizedQuery: string, queryTerms: string[]): number {
-  if (queryTerms.length === 0) return 0;
+function isSubsequence(needle: string, haystack: string): boolean {
+  let i = 0;
+  for (let j = 0; j < haystack.length && i < needle.length; j++) if (haystack[j] === needle[i]) i++;
+  return i === needle.length;
+}
 
+/** Name match score: each term must match somewhere; whole-query and short-name bonuses on top. */
+function scoreEntry(entry: Entry, query: string, terms: string[]): number {
+  if (!terms.length) return 0;
   let score = 0;
-
-  for (const term of queryTerms) {
-    let termScore = 0;
-    if (entry.normalizedName === term) {
-      termScore = 140;
-    } else if (entry.normalizedName.startsWith(term)) {
-      termScore = 118;
-    } else if (entry.compactName.startsWith(term)) {
-      termScore = 106;
-    } else if (entry.tokens.includes(term)) {
-      termScore = 102;
-    } else if (entry.tokens.some((token) => token.startsWith(term))) {
-      termScore = 88;
-    } else if (entry.normalizedName.includes(term)) {
-      termScore = 70;
-    } else if (entry.pathTokens.includes(term)) {
-      termScore = 64;
-    } else if (entry.pathTokens.some((token) => token.startsWith(term))) {
-      termScore = 58;
-    } else if (entry.normalizedPath.includes(term)) {
-      termScore = 48;
-    } else if (isSubsequenceMatch(term, entry.compactName)) {
-      termScore = 44;
-    } else {
-      return 0;
-    }
+  for (const term of terms) {
+    const termScore = entry.normalizedName === term ? 140
+      : entry.normalizedName.startsWith(term) ? 118
+        : entry.compactName.startsWith(term) ? 106
+          : entry.tokens.includes(term) ? 102
+            : entry.tokens.some((token) => token.startsWith(term)) ? 88
+              : entry.normalizedName.includes(term) ? 70
+                : entry.pathTokens.includes(term) ? 64
+                  : entry.pathTokens.some((token) => token.startsWith(term)) ? 58
+                    : entry.normalizedPath.includes(term) ? 48
+                      : isSubsequence(term, entry.compactName) ? 44 : 0;
+    if (!termScore) return 0;
     score += termScore;
   }
-
-  if (entry.normalizedName === normalizedQuery) {
-    score += 240;
-  } else if (entry.normalizedName.startsWith(normalizedQuery)) {
-    score += 180;
-  } else if (entry.normalizedName.includes(normalizedQuery)) {
-    score += 122;
-  }
-
-  if (entry.isDirectory) {
-    score -= 10;
-  } else {
-    score += 8;
-  }
-
-  score += Math.max(0, 20 - Math.max(0, entry.name.length - normalizedQuery.length));
-  return score;
+  if (entry.normalizedName === query) score += 240;
+  else if (entry.normalizedName.startsWith(query)) score += 180;
+  else if (entry.normalizedName.includes(query)) score += 122;
+  score += entry.isDirectory ? -10 : 8;
+  return score + Math.max(0, 20 - Math.max(0, entry.name.length - query.length));
 }
 
-function getEntryMatchKind(entry: IndexedEntry, normalizedQuery: string, queryTerms: string[]): string {
-  if (entry.normalizedName === normalizedQuery) return 'exact';
-  if (entry.normalizedName.startsWith(normalizedQuery)) return 'prefix';
-  if (entry.compactName.startsWith(normalizedQuery.replace(/\s+/g, ''))) return 'compact-prefix';
-  if (queryTerms.some((term) => entry.tokens.some((token) => token.startsWith(term)))) return 'token-prefix';
-  if (entry.normalizedName.includes(normalizedQuery)) return 'contains';
-  if (queryTerms.some((term) => entry.pathTokens.some((token) => token.startsWith(term)) || entry.normalizedPath.includes(term))) return 'path';
+function matchKind(entry: Entry, query: string, terms: string[]): string {
+  if (entry.normalizedName === query) return 'exact';
+  if (entry.normalizedName.startsWith(query)) return 'prefix';
+  if (entry.compactName.startsWith(query.replace(/\s+/g, ''))) return 'compact-prefix';
+  if (terms.some((term) => entry.tokens.some((token) => token.startsWith(term)))) return 'token-prefix';
+  if (entry.normalizedName.includes(query)) return 'contains';
+  if (terms.some((term) => entry.pathTokens.some((token) => token.startsWith(term)) || entry.normalizedPath.includes(term))) return 'path';
   return 'subsequence';
 }
 
-function getFilePathRankingMetadata(filePath: string, stats: fs.Stats | null, homeDir: string) {
-  const relative = path.relative(homeDir, filePath);
-  const segments = relative && !relative.startsWith('..') && !path.isAbsolute(relative)
-    ? relative.split(path.sep).filter(Boolean)
-    : filePath.split(path.sep).filter(Boolean);
-  const topLevelRoot = segments[0] || '';
-  const noisyPathSegmentCount = segments.reduce((count, segment) =>
-    count + (NOISY_DIRECTORY_NAME_SET.has(segment.toLowerCase()) ? 1 : 0), 0);
+async function toResult(entry: EntryInput, score: number, kind: string, withStat: boolean): Promise<IndexedFileSearchResult> {
+  const stats = withStat ? await fs.promises.stat(entry.path).catch(() => null) : null;
+  const relative = path.relative(state.home, entry.path);
+  const segments = (relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : entry.path).split(path.sep).filter(Boolean);
   return {
-    depth: segments.length,
-    homeRelativeDepth: segments.length,
-    topLevelRoot,
-    noisyPathSegmentCount,
-    mtimeMs: stats?.mtimeMs,
-    birthtimeMs: stats?.birthtimeMs,
-    atimeMs: stats?.atimeMs,
+    path: entry.path, name: entry.name, parentPath: entry.parentPath, displayPath: tildePath(entry.parentPath), isDirectory: entry.isDirectory,
+    score, matchKind: kind, depth: segments.length, homeRelativeDepth: segments.length, topLevelRoot: segments[0] || '',
+    noisyPathSegmentCount: segments.filter((segment) => NOISY_DIRECTORIES.has(segment.toLowerCase())).length,
+    mtimeMs: stats?.mtimeMs, birthtimeMs: stats?.birthtimeMs, atimeMs: stats?.atimeMs,
   };
 }
 
-async function statPathForMetadata(filePath: string): Promise<fs.Stats | null> {
-  try {
-    return await fs.promises.stat(filePath);
-  } catch {
-    return null;
-  }
-}
-
-async function buildFileSearchResult(
-  entry: Pick<IndexedEntry, 'path' | 'name' | 'parentPath' | 'isDirectory'>,
-  score: number,
-  matchKind: string,
-  includeStatMetadata = true
-): Promise<IndexedFileSearchResult> {
-  const stats = includeStatMetadata ? await statPathForMetadata(entry.path) : null;
-  return {
-    path: entry.path,
-    name: entry.name,
-    parentPath: entry.parentPath,
-    displayPath: asTildePath(entry.parentPath, configuredHomeDir),
-    isDirectory: entry.isDirectory,
-    score,
-    matchKind,
-    ...getFilePathRankingMetadata(entry.path, stats, configuredHomeDir),
-  };
-}
-
-function intersectCandidates(lists: number[][]): number[] {
-  if (lists.length === 0) return [];
-  if (lists.length === 1) return [...lists[0]];
-
-  const [first, ...rest] = [...lists].sort((a, b) => a.length - b.length);
-  const candidates = new Set(first);
-  for (const list of rest) {
-    if (candidates.size === 0) break;
-    const allowed = new Set(list);
-    for (const entryId of candidates) {
-      if (!allowed.has(entryId)) {
-        candidates.delete(entryId);
-      }
-    }
-  }
-  return [...candidates];
-}
-
-function resolveCandidateIds(snapshot: IndexSnapshot, terms: string[]): number[] {
-  const indexedLists: number[][] = [];
+/** Entries matching every term by prefix, via the shortest bucket. */
+function candidateIds(index: Index, terms: string[]): number[] {
+  const lists: number[][] = [];
   for (const term of terms) {
-    const key = term.slice(0, Math.min(MAX_PREFIX_LENGTH, term.length));
-    const matches = snapshot.prefixToEntryIds.get(key);
-    if (!matches || matches.length === 0) return [];
-    indexedLists.push(matches);
+    const ids = index.byPrefix.get(term.slice(0, MAX_PREFIX_LENGTH));
+    if (!ids?.length) return [];
+    lists.push(ids);
   }
-  return intersectCandidates(indexedLists);
+  if (lists.length === 1) return [...lists[0]];
+  const [first, ...rest] = [...lists].sort((a, b) => a.length - b.length);
+  const ids = new Set(first);
+  for (const list of rest) {
+    if (!ids.size) break;
+    const allowed = new Set(list);
+    for (const id of ids) if (!allowed.has(id)) ids.delete(id);
+  }
+  return [...ids];
 }
 
-function resolveHomeDir(inputHomeDir?: string): string {
-  const candidate = String(inputHomeDir || '').trim();
-  if (candidate) return path.resolve(candidate);
-  return path.resolve(os.homedir());
-}
-
-function resolveIncludeRoots(homeDir: string): string[] {
-  if (!homeDir) return [];
-  if (fs.existsSync(homeDir)) return [homeDir];
-  return [];
-}
-
-function ensureConfigured(inputHomeDir?: string): void {
-  const nextHome = resolveHomeDir(inputHomeDir || configuredHomeDir);
-  if (!nextHome) return;
-  if (configuredHomeDir && configuredHomeDir === nextHome && includeRoots.length > 0) return;
-
-  configuredHomeDir = nextHome;
-  includeRoots = resolveIncludeRoots(configuredHomeDir);
+function configure(homeDir?: string): void {
+  const home = path.resolve(String(homeDir || state.home || '').trim() || os.homedir());
+  if (state.home === home && state.roots.length) return;
+  state.home = home;
+  state.roots = fs.existsSync(home) ? [home] : [];
 }
 
 export function getFileSearchIndexStatus(): FileSearchIndexStatus {
   return {
-    indexing,
-    ready: Boolean(activeIndex),
-    indexedEntryCount: activeIndex?.entries.length || 0,
-    lastIndexedAt: activeIndex?.builtAt || null,
-    homeDirectory: configuredHomeDir,
-    includeRoots: [...includeRoots],
-    excludedDirectoryNames: [...FILE_SEARCH_INDEX_EXCLUDED_DIRECTORY_NAMES],
-    excludedTopLevelDirectories: [...FILE_SEARCH_INDEX_EXCLUDED_HOME_TOP_LEVEL_DIRECTORIES],
-    protectedTopLevelDirectories: [...FILE_SEARCH_INDEX_PROTECTED_HOME_TOP_LEVEL_DIRECTORIES],
-    includeProtectedHomeRoots,
-    lastError: lastIndexError,
+    indexing: state.indexing,
+    ready: Boolean(state.index),
+    indexedEntryCount: state.index?.entries.length || 0,
+    lastIndexedAt: state.index?.builtAt || null,
+    homeDirectory: state.home,
+    includeRoots: [...state.roots],
+    excludedDirectoryNames: [...EXCLUDED_DIRECTORIES],
+    excludedTopLevelDirectories: [...EXCLUDED_TOP_LEVEL],
+    protectedTopLevelDirectories: [...PROTECTED_TOP_LEVEL],
+    includeProtectedHomeRoots: state.includeProtected,
+    lastError: state.lastError,
   };
 }
 
 export async function rebuildFileSearchIndex(reason = 'manual'): Promise<void> {
-  ensureConfigured();
-  if (includeRoots.length === 0) return;
-  if (rebuildPromise) return rebuildPromise;
-
-  const now = Date.now();
-  if (now - lastBuildStartedAt < MIN_REBUILD_GAP_MS) return;
-  lastBuildStartedAt = now;
-
-  rebuildPromise = (async () => {
-    indexing = true;
+  configure();
+  if (!state.roots.length) return;
+  if (state.rebuild) return state.rebuild;
+  if (Date.now() - state.lastBuildStartedAt < MIN_REBUILD_GAP_MS) return;
+  state.lastBuildStartedAt = Date.now();
+  state.rebuild = (async () => {
+    state.indexing = true;
     try {
-      const snapshot = await buildIndexSnapshot(configuredHomeDir);
-      activeIndex = snapshot;
-      lastIndexError = null;
-      if (reason) {
-        console.log(
-          `[FileIndex] Rebuilt (${reason}): ${snapshot.entries.length} entries under ${configuredHomeDir}`
-        );
-      }
+      state.index = await buildIndex();
+      state.lastError = null;
+      if (reason) console.log(`[FileIndex] Rebuilt (${reason}): ${state.index.entries.length} entries under ${state.home}`);
     } catch (error) {
-      lastIndexError = error instanceof Error ? error.message : String(error || 'Unknown indexing error');
+      state.lastError = error instanceof Error ? error.message : String(error || 'Unknown indexing error');
       console.error('[FileIndex] Rebuild failed:', error);
     } finally {
-      indexing = false;
-      rebuildPromise = null;
+      state.indexing = false;
+      state.rebuild = null;
     }
   })();
-
-  return rebuildPromise;
+  return state.rebuild;
 }
 
 export function requestFileSearchIndexRefresh(reason = 'manual'): void {
-  if (rebuildPromise) return;
-  void rebuildFileSearchIndex(reason);
+  if (!state.rebuild) void rebuildFileSearchIndex(reason);
 }
 
-function isWatchablePath(absolutePath: string): boolean {
-  if (!configuredHomeDir) return false;
-  if (!isPathWithinRoot(absolutePath, configuredHomeDir)) return false;
+// ─── Watching for changes between rebuilds ──────────────────────────
 
-  const relative = path.relative(configuredHomeDir, absolutePath);
-  if (!relative || relative.startsWith('..')) return false;
-
-  const segments = relative.split(path.sep).filter(Boolean);
-  if (segments.length === 0) return false;
-
-  const topLevel = segments[0].toLowerCase();
-  if (EXCLUDED_TOP_LEVEL_SET.has(topLevel)) return false;
-  if (PROTECTED_TOP_LEVEL_SET.has(topLevel) && !includeProtectedHomeRoots) return false;
-
-  for (const segment of segments) {
-    if (!segment) continue;
-    const lowerSegment = segment.toLowerCase();
-    if (EXCLUDED_DIRECTORY_NAME_SET.has(lowerSegment)) return false;
-    if (NOISY_DIRECTORY_NAME_SET.has(lowerSegment)) return false;
-    if (segment.startsWith('.')) return false;
-  }
-  return true;
-}
-
-function startFileSearchWatcher(): void {
-  stopFileSearchWatcher();
-  if (!configuredHomeDir) return;
-
+function startWatcher(): void {
+  stopWatcher();
+  if (!state.home) return;
   try {
-    activeWatcher = fs.watch(
-      configuredHomeDir,
-      { recursive: true, persistent: false },
-      (_eventType, filename) => {
-        if (!filename) return;
-        const absolutePath = path.resolve(configuredHomeDir, filename);
-        if (!isWatchablePath(absolutePath)) return;
-        pendingWatchEvents.add(absolutePath);
-        if (!watchDebounceTimer) {
-          watchDebounceTimer = setTimeout(flushWatchEvents, WATCH_EVENT_DEBOUNCE_MS);
-        }
-      }
-    );
-    watchedHomeDir = configuredHomeDir;
-    activeWatcher.on('error', (error) => {
-      console.warn('[FileIndex] watcher error:', error);
+    const home = state.home;
+    state.watcher = fs.watch(home, { recursive: true, persistent: false }, (_event, filename) => {
+      if (!filename) return;
+      const changed = path.resolve(home, filename);
+      if (!indexable(changed)) return;
+      state.pendingWatch.add(changed);
+      state.watchTimer ??= setTimeout(flushWatch, WATCH_DEBOUNCE_MS);
     });
-    console.log(`[FileIndex] watcher started on ${configuredHomeDir}`);
+    state.watchedHome = home;
+    state.watcher.on('error', (error) => console.warn('[FileIndex] watcher error:', error));
+    console.log(`[FileIndex] watcher started on ${home}`);
   } catch (error) {
     console.warn('[FileIndex] failed to start watcher:', error);
-    activeWatcher = null;
-    watchedHomeDir = '';
+    state.watcher = null;
+    state.watchedHome = '';
   }
 }
 
-function stopFileSearchWatcher(): void {
-  if (activeWatcher) {
-    try {
-      activeWatcher.close();
-    } catch {
-      // ignore
-    }
-    activeWatcher = null;
-  }
-  watchedHomeDir = '';
-  if (watchDebounceTimer) {
-    clearTimeout(watchDebounceTimer);
-    watchDebounceTimer = null;
-  }
-  pendingWatchEvents.clear();
+function stopWatcher(): void {
+  try { state.watcher?.close(); } catch {}
+  state.watcher = null;
+  state.watchedHome = '';
+  if (state.watchTimer) clearTimeout(state.watchTimer);
+  state.watchTimer = null;
+  state.pendingWatch.clear();
 }
 
-function flushWatchEvents(): void {
-  watchDebounceTimer = null;
-  if (rebuildPromise) {
-    // Defer until the in-progress rebuild completes — it will refresh state wholesale.
-    watchDebounceTimer = setTimeout(flushWatchEvents, WATCH_EVENT_DEBOUNCE_MS * 2);
-    return;
-  }
-  if (pendingWatchEvents.size === 0) return;
-  const batch = [...pendingWatchEvents];
-  pendingWatchEvents.clear();
-  void applyWatchEventBatch(batch);
+function flushWatch(): void {
+  state.watchTimer = null;
+  // A rebuild in progress refreshes everything anyway; try again after it.
+  if (state.rebuild) return void (state.watchTimer = setTimeout(flushWatch, WATCH_DEBOUNCE_MS * 2));
+  if (!state.pendingWatch.size) return;
+  const batch = [...state.pendingWatch];
+  state.pendingWatch.clear();
+  void applyChanges(batch);
 }
 
-async function applyWatchEventBatch(paths: string[]): Promise<void> {
-  const snapshot = activeIndex;
-  if (!snapshot) return;
-
-  const stated = await Promise.all(
-    paths.map(async (absolutePath) => {
-      try {
-        const stats = await fs.promises.stat(absolutePath);
-        return { absolutePath, stats, exists: true as const };
-      } catch {
-        return { absolutePath, exists: false as const };
-      }
-    })
-  );
-
-  const deletePaths: string[] = [];
-  const newDirectoriesToWalk: string[] = [];
-
-  for (const result of stated) {
-    if (!result.exists) {
-      deletePaths.push(result.absolutePath);
-      continue;
-    }
-    const { absolutePath, stats } = result;
-    const name = path.basename(absolutePath);
-    const parentPath = path.dirname(absolutePath);
-
+/** Adds what appeared (walking new folders), and marks what disappeared, with its contents, as deleted. */
+async function applyChanges(paths: string[]): Promise<void> {
+  const index = state.index;
+  if (!index) return;
+  const stated = await Promise.all(paths.map(async (p) => ({ p, stats: await fs.promises.stat(p).catch(() => null) })));
+  const removed: string[] = [];
+  const newDirectories: string[] = [];
+  for (const { p, stats } of stated) {
+    if (!stats) { removed.push(p); continue; }
+    const name = path.basename(p);
     if (stats.isDirectory()) {
-      if (shouldSkipDirectory(absolutePath, name, configuredHomeDir)) continue;
-      const existingId = snapshot.pathToEntryId.get(absolutePath);
-      const isFresh = existingId === undefined || Boolean(snapshot.entries[existingId]?.deleted);
-      indexEntry(snapshot, { path: absolutePath, name, parentPath, isDirectory: true });
-      if (isFresh) newDirectoriesToWalk.push(absolutePath);
-    } else if (stats.isFile()) {
-      if (shouldSkipFile(name)) continue;
-      indexEntry(snapshot, { path: absolutePath, name, parentPath, isDirectory: false });
+      const id = index.byPath.get(p);
+      if (id === undefined || index.entries[id]?.deleted) newDirectories.push(p);
+      addEntry(index, { path: p, name, parentPath: path.dirname(p), isDirectory: true });
+    } else if (stats.isFile() && !skipFile(name)) {
+      addEntry(index, { path: p, name, parentPath: path.dirname(p), isDirectory: false });
     }
   }
-
-  if (deletePaths.length > 0) {
-    tombstoneDeletedPaths(snapshot, deletePaths);
+  if (removed.length) {
+    const prefixes = removed.map((p) => p + path.sep);
+    const ids = new Set(removed.map((p) => index.byPath.get(p)).filter((id): id is number => id !== undefined));
+    index.entries.forEach((entry, id) => { if (ids.has(id) || prefixes.some((prefix) => entry.path.startsWith(prefix))) entry.deleted = true; });
   }
-
-  for (const dirPath of newDirectoriesToWalk) {
-    if (snapshot.entries.length >= MAX_INDEX_ENTRIES) break;
-    await walkAddedDirectory(snapshot, dirPath);
-  }
-}
-
-function tombstoneDeletedPaths(snapshot: IndexSnapshot, deletePaths: string[]): void {
-  const directIds = new Set<number>();
-  for (const deletedPath of deletePaths) {
-    const id = snapshot.pathToEntryId.get(deletedPath);
-    if (id !== undefined) directIds.add(id);
-  }
-  const prefixes = deletePaths.map((p) => p + path.sep);
-
-  for (let i = 0; i < snapshot.entries.length; i += 1) {
-    const entry = snapshot.entries[i];
-    if (entry.deleted) continue;
-    if (directIds.has(i)) {
-      entry.deleted = true;
-      continue;
-    }
-    for (const prefix of prefixes) {
-      if (entry.path.startsWith(prefix)) {
-        entry.deleted = true;
-        break;
+  const walk = async (dir: string): Promise<void> => {
+    const dirents = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [] as fs.Dirent[]);
+    for (const dirent of dirents) {
+      if (index.entries.length >= MAX_INDEX_ENTRIES) return;
+      const child = path.join(dir, dirent.name);
+      if (!indexable(child)) continue;
+      if (dirent.isDirectory()) {
+        addEntry(index, { path: child, name: dirent.name, parentPath: dir, isDirectory: true });
+        await walk(child);
+      } else if (dirent.isFile() && !skipFile(dirent.name)) {
+        addEntry(index, { path: child, name: dirent.name, parentPath: dir, isDirectory: false });
       }
     }
+  };
+  for (const dir of newDirectories) {
+    if (index.entries.length >= MAX_INDEX_ENTRIES) break;
+    await walk(dir);
   }
 }
 
-async function walkAddedDirectory(snapshot: IndexSnapshot, dirPath: string): Promise<void> {
-  let dirents: fs.Dirent[] = [];
-  try {
-    dirents = await fs.promises.readdir(dirPath, { withFileTypes: true });
-  } catch {
-    return;
-  }
-
-  for (const dirent of dirents) {
-    if (snapshot.entries.length >= MAX_INDEX_ENTRIES) return;
-    const name = dirent.name;
-    const childPath = path.join(dirPath, name);
-    if (!isWatchablePath(childPath)) continue;
-
-    if (dirent.isDirectory()) {
-      if (shouldSkipDirectory(childPath, name, configuredHomeDir)) continue;
-      indexEntry(snapshot, { path: childPath, name, parentPath: dirPath, isDirectory: true });
-      await walkAddedDirectory(snapshot, childPath);
-    } else if (dirent.isFile()) {
-      if (shouldSkipFile(name)) continue;
-      indexEntry(snapshot, { path: childPath, name, parentPath: dirPath, isDirectory: false });
-    }
-  }
-}
-
-export function startFileSearchIndexing(options?: {
-  homeDir?: string;
-  refreshIntervalMs?: number;
-  includeProtectedHomeRoots?: boolean;
-}): void {
-  ensureConfigured(options?.homeDir);
-  if (typeof options?.refreshIntervalMs === 'number' && Number.isFinite(options.refreshIntervalMs)) {
-    refreshIntervalMs = Math.max(30_000, Math.floor(options.refreshIntervalMs));
-  }
-  if (typeof options?.includeProtectedHomeRoots === 'boolean') {
-    includeProtectedHomeRoots = options.includeProtectedHomeRoots;
-  }
-
-  if (refreshTimer) {
-    clearInterval(refreshTimer);
-    refreshTimer = null;
-  }
-
-  refreshTimer = setInterval(() => {
-    requestFileSearchIndexRefresh('interval');
-  }, refreshIntervalMs);
-
+export function startFileSearchIndexing(options?: { homeDir?: string; refreshIntervalMs?: number; includeProtectedHomeRoots?: boolean }): void {
+  configure(options?.homeDir);
+  if (typeof options?.refreshIntervalMs === 'number' && Number.isFinite(options.refreshIntervalMs)) state.refreshIntervalMs = Math.max(30_000, Math.floor(options.refreshIntervalMs));
+  if (typeof options?.includeProtectedHomeRoots === 'boolean') state.includeProtected = options.includeProtectedHomeRoots;
+  if (state.refreshTimer) clearInterval(state.refreshTimer);
+  state.refreshTimer = setInterval(() => requestFileSearchIndexRefresh('interval'), state.refreshIntervalMs);
   requestFileSearchIndexRefresh('startup');
-
-  if (watchedHomeDir !== configuredHomeDir) {
-    startFileSearchWatcher();
-  }
+  if (state.watchedHome !== state.home) startWatcher();
 }
 
 export function stopFileSearchIndexing(): void {
-  if (refreshTimer) {
-    clearInterval(refreshTimer);
-    refreshTimer = null;
-  }
-  stopFileSearchWatcher();
+  if (state.refreshTimer) clearInterval(state.refreshTimer);
+  state.refreshTimer = null;
+  stopWatcher();
 }
 
-export async function searchIndexedFiles(
-  rawQuery: string,
-  options?: { limit?: number }
-): Promise<IndexedFileSearchResult[]> {
-  const trimmedQuery = String(rawQuery || '').trim();
-  const pathLikeQuery = isPathLikeQuery(trimmedQuery);
-  const normalizedQuery = normalizeSearchText(rawQuery);
-  const terms = tokenizeSearchText(rawQuery);
-  if (!pathLikeQuery && (!normalizedQuery || terms.length === 0)) return [];
+// ─── Searching ───────────────────────────────────────────────────────
 
+/** Where a path-like query ("~/proj/x", "src/app") occurs in a path, or -1. */
+function pathMatchIndex(candidate: string, raw: string, expanded: string): number {
+  const at = normalizePath(candidate).indexOf(expanded);
+  return at >= 0 ? at : normalizePath(tildePath(candidate)).indexOf(raw);
+}
+const pathScore = (candidate: string, matchIndex: number, expanded: string, base: number, endBonus: number) =>
+  base - Math.min(420, matchIndex) + (normalizePath(candidate).endsWith(expanded) ? endBonus : 0) - Math.min(120, Math.floor(candidate.length / 4));
+
+type Scored = { entry: EntryInput; score: number };
+const byScore = (tieBreak: (a: Scored, b: Scored) => number) => (a: Scored, b: Scored) => (b.score - a.score) || tieBreak(a, b);
+const shorterPathFirst = (a: Scored, b: Scored) => (a.entry.path.length - b.entry.path.length);
+
+export async function searchIndexedFiles(rawQuery: string, options?: { limit?: number }): Promise<IndexedFileSearchResult[]> {
+  const trimmed = String(rawQuery || '').trim();
+  const pathLike = trimmed.includes('/') || trimmed.startsWith('~');
+  const query = normalizeName(rawQuery);
+  const terms = tokenizeFileSearchText(rawQuery);
+  if (!pathLike && (!query || !terms.length)) return [];
   const limit = Math.max(1, Math.min(MAX_QUERY_RESULTS, Number(options?.limit) || DEFAULT_MAX_RESULTS));
+  if (!state.index && !state.rebuild) requestFileSearchIndexRefresh('query-bootstrap');
 
-  if (!activeIndex && !rebuildPromise) {
-    requestFileSearchIndexRefresh('query-bootstrap');
-  }
+  const raw = pathLike ? normalizePath(trimmed) : '';
+  const expanded = pathLike && trimmed.startsWith('~') && state.home ? normalizePath(`${state.home}${trimmed.slice(1)}`) : raw;
+  const toResults = (scored: Scored[], kind: (entry: EntryInput) => string, offset = 0) =>
+    Promise.all(scored.map(({ entry, score }, i) => toResult(entry, score, kind(entry), offset + i < MAX_STAT_RESULTS)));
 
-  const indexedResults: IndexedFileSearchResult[] = [];
-  const snapshot = activeIndex;
-  if (snapshot) {
-    if (pathLikeQuery) {
-      const rawNeedle = normalizePathSearchText(trimmedQuery);
-      if (rawNeedle) {
-        const expandedNeedle = trimmedQuery.startsWith('~') && configuredHomeDir
-          ? normalizePathSearchText(`${configuredHomeDir}${trimmedQuery.slice(1)}`)
-          : rawNeedle;
-
-        const scored: Array<{ entry: IndexedEntry; score: number }> = [];
-        for (const entry of snapshot.entries) {
-          if (entry.deleted) continue;
-          const pathIndex = entry.normalizedPath.indexOf(expandedNeedle);
-          const tildePath = normalizePathSearchText(asTildePath(entry.path, configuredHomeDir));
-          const tildeIndex = tildePath.indexOf(rawNeedle);
-          const matchIndex = pathIndex >= 0 ? pathIndex : tildeIndex;
-          if (matchIndex < 0) continue;
-
-          let score = 1000 - Math.min(420, matchIndex);
-          if (entry.normalizedPath.endsWith(`/${expandedNeedle}`) || entry.normalizedPath.endsWith(expandedNeedle)) {
-            score += 180;
-          }
-          if (entry.isDirectory) {
-            score -= 10;
-          } else {
-            score += 12;
-          }
-          score -= Math.min(120, Math.floor(entry.path.length / 4));
-          scored.push({ entry, score });
-        }
-
-        scored.sort((a, b) => {
-          if (b.score !== a.score) return b.score - a.score;
-          if (a.entry.path.length !== b.entry.path.length) return a.entry.path.length - b.entry.path.length;
-          return a.entry.name.localeCompare(b.entry.name);
-        });
-
-        indexedResults.push(
-          ...(await Promise.all(
-            scored.slice(0, limit).map(({ entry, score }, index) =>
-              buildFileSearchResult(entry, score, 'path', index < MAX_FILE_METADATA_STAT_RESULTS)
-            )
-          ))
-        );
+  let results: IndexedFileSearchResult[] = [];
+  const index = state.index;
+  if (index && (!pathLike || raw)) {
+    const scored: Scored[] = [];
+    if (pathLike) {
+      for (const entry of index.entries) {
+        if (entry.deleted) continue;
+        const at = pathMatchIndex(entry.path, raw, expanded);
+        if (at >= 0) scored.push({ entry, score: pathScore(entry.path, at, expanded, 1000, 180) + (entry.isDirectory ? -10 : 12) });
       }
+      scored.sort(byScore((a, b) => shorterPathFirst(a, b) || a.entry.name.localeCompare(b.entry.name)));
+      results = await toResults(scored.slice(0, limit), () => 'path');
     } else {
-      const candidateIds = resolveCandidateIds(snapshot, terms);
-      if (candidateIds.length > 0) {
-        const scored: Array<{ entry: IndexedEntry; score: number }> = [];
-        for (const entryId of candidateIds) {
-          const entry = snapshot.entries[entryId];
-          if (!entry || entry.deleted) continue;
-          const score = scoreEntryMatch(entry, normalizedQuery, terms);
-          if (score <= 0) continue;
-          scored.push({ entry, score });
-        }
-
-        scored.sort((a, b) => {
-          if (b.score !== a.score) return b.score - a.score;
-          return a.entry.name.localeCompare(b.entry.name);
-        });
-
-        indexedResults.push(
-          ...(await Promise.all(
-            scored.slice(0, limit).map(({ entry, score }, index) =>
-              buildFileSearchResult(
-                entry,
-                score,
-                getEntryMatchKind(entry, normalizedQuery, terms),
-                index < MAX_FILE_METADATA_STAT_RESULTS
-              )
-            )
-          ))
-        );
+      for (const id of candidateIds(index, terms)) {
+        const entry = index.entries[id];
+        const score = entry && !entry.deleted ? scoreEntry(entry, query, terms) : 0;
+        if (score > 0) scored.push({ entry, score });
       }
+      scored.sort(byScore((a, b) => a.entry.name.localeCompare(b.entry.name)));
+      results = await toResults(scored.slice(0, limit), (entry) => matchKind(entry as Entry, query, terms));
     }
   }
+  if (process.platform !== 'darwin' || !state.home || results.length >= limit) return results;
 
-  if (process.platform !== 'darwin') {
-    return indexedResults;
-  }
-  if (!configuredHomeDir) {
-    return indexedResults;
-  }
-  if (indexedResults.length >= limit) {
-    return indexedResults;
-  }
-
-  const existingPaths = new Set(indexedResults.map((entry) => entry.path));
-  const spotlightSearchTerm = pathLikeQuery
-    ? (() => {
-        const normalized = trimmedQuery
-          .replace(/\\/g, '/')
-          .replace(/^~\//, '')
-          .replace(/^~$/, '')
-          .replace(/\/+$/, '');
-        if (!normalized) return '';
-        return path.posix.basename(normalized);
-      })()
-    : trimmedQuery;
-
-  const spotlightTerm = String(spotlightSearchTerm || '').trim();
-  if (!spotlightTerm) return indexedResults;
-
-  let spotlightStdout = '';
+  // Spotlight fills in what the index lacks (it may not have finished, or skipped a folder).
+  const spotlightTerm = (pathLike
+    ? path.posix.basename(trimmed.replace(/\\/g, '/').replace(/^~\//, '').replace(/^~$/, '').replace(/\/+$/, '') || '.')
+    : trimmed).trim();
+  if (!spotlightTerm || spotlightTerm === '.') return results;
+  let stdout = '';
   try {
-    const { stdout } = await execFileAsync('/usr/bin/mdfind', ['-onlyin', configuredHomeDir, '-name', spotlightTerm], {
-      maxBuffer: 16 * 1024 * 1024,
-      timeout: SPOTLIGHT_SEARCH_TIMEOUT_MS,
-    });
-    spotlightStdout = String(stdout || '');
+    stdout = String((await execFileAsync('/usr/bin/mdfind', ['-onlyin', state.home, '-name', spotlightTerm], { maxBuffer: 16 * 1024 * 1024, timeout: SPOTLIGHT_TIMEOUT_MS })).stdout || '');
   } catch (error: any) {
-    spotlightStdout = String(error?.stdout || '');
+    stdout = String(error?.stdout || '');
   }
-
-  if (!spotlightStdout) return indexedResults;
-
-  const rawNeedle = pathLikeQuery ? normalizePathSearchText(trimmedQuery) : '';
-  const expandedNeedle = pathLikeQuery && trimmedQuery.startsWith('~') && configuredHomeDir
-    ? normalizePathSearchText(`${configuredHomeDir}${trimmedQuery.slice(1)}`)
-    : rawNeedle;
-  const spotlightScored: Array<{ path: string; score: number }> = [];
-  const spotlightCandidateLimit = Math.min(MAX_SPOTLIGHT_CANDIDATES, Math.max(320, limit * 8));
-
-  for (const line of spotlightStdout.split(/\r?\n/)) {
-    if (spotlightScored.length >= spotlightCandidateLimit) break;
-    const candidateRawPath = String(line || '').trim();
-    if (!candidateRawPath) continue;
-
-    const candidatePath = path.resolve(candidateRawPath);
-    if (existingPaths.has(candidatePath)) continue;
-    if (shouldSkipPathForSearch(candidatePath, configuredHomeDir)) continue;
-
-    const candidateName = path.basename(candidatePath);
-    if (!candidateName) continue;
-    if (shouldSkipFile(candidateName)) continue;
-
-    let score = 0;
-    if (pathLikeQuery) {
-      const normalizedPath = normalizePathSearchText(candidatePath);
-      const tildePath = normalizePathSearchText(asTildePath(candidatePath, configuredHomeDir));
-      const pathIndex = expandedNeedle ? normalizedPath.indexOf(expandedNeedle) : -1;
-      const tildeIndex = rawNeedle ? tildePath.indexOf(rawNeedle) : -1;
-      const matchIndex = pathIndex >= 0 ? pathIndex : tildeIndex;
-      if (matchIndex < 0) continue;
-
-      score = 960 - Math.min(420, matchIndex);
-      if (normalizedPath.endsWith(`/${expandedNeedle}`) || normalizedPath.endsWith(expandedNeedle)) {
-        score += 140;
-      }
-      score -= Math.min(120, Math.floor(candidatePath.length / 4));
+  const seen = new Set(results.map((r) => r.path));
+  const found: Scored[] = [];
+  const candidateLimit = Math.min(MAX_SPOTLIGHT_CANDIDATES, Math.max(320, limit * 8));
+  for (const line of stdout.split(/\r?\n/)) {
+    if (found.length >= candidateLimit) break;
+    if (!line.trim()) continue;
+    const candidate = path.resolve(line.trim());
+    const name = path.basename(candidate);
+    if (seen.has(candidate) || !indexable(candidate) || !name || skipFile(name)) continue;
+    let score: number;
+    if (pathLike) {
+      const at = pathMatchIndex(candidate, raw, expanded);
+      if (at < 0 || !raw) continue;
+      score = pathScore(candidate, at, expanded, 960, 140);
     } else {
-      const normalizedName = normalizeSearchText(candidateName);
-      if (!normalizedName) continue;
-      const pseudoEntry: IndexedEntry = {
-        path: candidatePath,
-        name: candidateName,
-        parentPath: path.dirname(candidatePath),
-        normalizedName,
-        normalizedPath: normalizePathSearchText(candidatePath),
-        compactName: normalizedName.replace(/\s+/g, ''),
-        tokens: tokenizeSearchText(candidateName),
-        pathTokens: tokenizeSearchText(candidatePath),
-        isDirectory: false,
-      };
-      score = scoreEntryMatch(pseudoEntry, normalizedQuery, terms);
-      if (score <= 0) continue;
-      // Keep index-backed results ahead of Spotlight when ranking is similar.
-      score -= 5;
+      const entry = makeEntry({ path: candidate, name, parentPath: path.dirname(candidate), isDirectory: false });
+      const matched = entry ? scoreEntry(entry, query, terms) : 0;
+      if (matched <= 0) continue;
+      // Slightly behind index results that rank the same.
+      score = matched - 5;
     }
-
-    existingPaths.add(candidatePath);
-    spotlightScored.push({ path: candidatePath, score });
+    seen.add(candidate);
+    found.push({ entry: { path: candidate, name, parentPath: path.dirname(candidate), isDirectory: false }, score });
   }
-
-  if (spotlightScored.length === 0) return indexedResults;
-
-  spotlightScored.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.path.length !== b.path.length) return a.path.length - b.path.length;
-    return a.path.localeCompare(b.path);
-  });
-
-  const merged = [...indexedResults];
-  for (const candidate of spotlightScored) {
-    if (merged.length >= limit) break;
-    const parentPath = path.dirname(candidate.path);
-    merged.push(await buildFileSearchResult({
-      path: candidate.path,
-      name: path.basename(candidate.path),
-      parentPath,
-      isDirectory: false,
-    }, candidate.score, pathLikeQuery ? 'path' : 'contains', merged.length < MAX_FILE_METADATA_STAT_RESULTS));
-  }
-
-  return merged;
+  found.sort(byScore((a, b) => shorterPathFirst(a, b) || a.entry.path.localeCompare(b.entry.path)));
+  return [...results, ...(await toResults(found.slice(0, limit - results.length), () => (pathLike ? 'path' : 'contains'), results.length))];
 }
