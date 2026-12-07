@@ -53,9 +53,7 @@ export type LauncherRoutingOptions = {
   loadLauncherPreferences: () => unknown;
   openWebSearchMode: (query?: string) => void;
   setWebSearchQuery: (query: string | null) => void;
-  setBrowserResultsViewQuery: (query: string | null) => void;
-  setBrowserResultsViewScope: (scope: BrowserResultsViewScope) => void;
-  setBrowserHistoryProfileMenuOpen: (open: boolean) => void;
+  setBrowserResults: (state: { scope: BrowserResultsViewScope; query: string } | null) => void;
   refreshBrowserOpenTabs: () => unknown;
   refreshBrowserEntriesIfStale: () => unknown;
 };
@@ -69,15 +67,12 @@ export function useLauncherRouting(options: LauncherRoutingOptions) {
     const o = latest.current;
     const v = o.views;
     if (EXPANDED_VIEWS.has(commandId)) o.expandLauncherForDirectLaunch();
-    o.setBrowserResultsViewQuery(null);
     o.setWebSearchQuery(null);
     const scope = BROWSER_SCOPES[commandId];
+    o.setBrowserResults(scope ? { scope, query: '' } : null);
     if (scope) {
       v.resetAllViews();
-      if (scope === 'history') o.setBrowserHistoryProfileMenuOpen(false);
       if (scope === 'open-tabs') o.refreshBrowserOpenTabs(); else o.refreshBrowserEntriesIfStale();
-      o.setBrowserResultsViewScope(scope);
-      o.setBrowserResultsViewQuery('');
       return true;
     }
     if (commandId.startsWith(WINDOW_COMMAND_PREFIX) || commandId === 'system-cursor-prompt') {
@@ -147,7 +142,7 @@ export function useLauncherRouting(options: LauncherRoutingOptions) {
     v.close('showCursorPrompt');
     if (routed) {
       v.close('showCamera', 'showWindowManager', 'showQuickLinkManager', 'scriptCommandSetup', 'scriptCommandOutput');
-      o.setBrowserResultsViewQuery(null);
+      o.setBrowserResults(null);
       o.exitAiMode();
       if (!onboarding) o.expandLauncherForDirectLaunch();
       if (routed === 'system-open-onboarding') return v.openOnboarding();

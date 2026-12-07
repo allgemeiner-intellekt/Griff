@@ -24,7 +24,6 @@ import { useAiChat } from './hooks/useAiChat';
 import { useCursorPrompt } from './hooks/useCursorPrompt';
 import { useBackgroundRefresh } from './hooks/useBackgroundRefresh';
 import { useBrowserSearch } from './hooks/useBrowserSearch';
-import { useBrowserResultsController } from './hooks/useBrowserResultsController';
 import { useWebSearchController } from './hooks/useWebSearchController';
 import { useLauncherCommandModel } from './hooks/useLauncherCommandModel';
 import { useLauncherInlineArguments } from './hooks/useLauncherInlineArguments';
@@ -43,7 +42,7 @@ import ScriptCommandOutputView from './views/ScriptCommandOutputView';
 import AiChatView from './views/AiChatView';
 import CursorPromptView from './views/CursorPromptView';
 import AppUninstallView from './views/AppUninstallView';
-import BrowserResultsView from './views/BrowserResultsView';
+import BrowserResultsView, { type BrowserResultsState } from './views/BrowserResultsView';
 import WebSearchView from './views/WebSearchView';
 import LauncherSurface from './components/LauncherSurface';
 import LauncherSearchHeader from './components/LauncherSearchHeader';
@@ -193,7 +192,7 @@ const App: React.FC = () => {
   }, [setCompactCollapsed]);
 
   const browserSearch = useBrowserSearch(searchQuery);
-  const browserResults = useBrowserResultsController({ browserSearch, resultGroups: prefs.resultGroups, launcherInputRef: inputRef, t });
+  const [browserResults, setBrowserResults] = useState<BrowserResultsState | null>(null);
   const onExitAiMode = useCallback(() => {
     if (compact) { setSearchQuery(''); setCompactCollapsed(true); }
     setTimeout(() => inputRef.current?.focus(), 50);
@@ -383,9 +382,9 @@ const App: React.FC = () => {
   const anyViewOpen = Boolean(views.scriptCommandSetup || views.scriptCommandOutput || views.showClipboardManager || views.showSnippetManager
     || views.showNotesSearch || views.showCanvasSearch || views.showQuickLinkManager || views.showFileSearch || views.showCursorPrompt
     || views.showCamera || views.showSchedule || views.showWindowManager || views.showMenuItemSearch || views.showAppUninstall
-    || views.showOnboarding || views.aiMode || browserResults.browserResultsViewQuery !== null || web.webSearchQuery !== null);
+    || views.showOnboarding || views.aiMode || browserResults !== null || web.webSearchQuery !== null);
   const hasPersistableView = Boolean(views.showClipboardManager || views.showSnippetManager || views.showQuickLinkManager || views.showFileSearch
-    || views.showNotesSearch || views.showCanvasSearch || browserResults.isBrowserResultsViewOpen || web.webSearchQuery !== null
+    || views.showNotesSearch || views.showCanvasSearch || browserResults !== null || web.webSearchQuery !== null
     || views.showCamera || views.showSchedule || views.showAppUninstall);
 
   // Indexed file results for the root search, debounced.
@@ -623,9 +622,7 @@ const App: React.FC = () => {
     loadLauncherPreferences,
     openWebSearchMode: web.openWebSearchMode,
     setWebSearchQuery: web.setWebSearchQuery,
-    setBrowserResultsViewQuery: browserResults.setBrowserResultsViewQuery,
-    setBrowserResultsViewScope: browserResults.setBrowserResultsViewScope,
-    setBrowserHistoryProfileMenuOpen: browserResults.setBrowserHistoryProfileMenuOpen,
+    setBrowserResults,
     refreshBrowserOpenTabs: browserSearch.refreshOpenTabs,
     refreshBrowserEntriesIfStale: browserSearch.refreshBrowserEntriesIfStale,
   });
@@ -659,8 +656,7 @@ const App: React.FC = () => {
       if (isBrowserSearchCommand(command)) {
         // The browser history module records these itself.
         if (command.id === BROWSER_SEARCH_SHOW_ALL_RESULTS_ID) {
-          browserResults.setBrowserResultsViewScope('all');
-          browserResults.setBrowserResultsViewQuery(browserSubject(command));
+          setBrowserResults({ scope: 'all', query: browserSubject(command) });
           panel.setOpen(false);
         } else if (browserSubject(command)) {
           try { window.electron.hideWindow(); } catch {}
@@ -750,7 +746,7 @@ const App: React.FC = () => {
   const ql = useLauncherInlineArguments({
     selectedCommand,
     searchQuery,
-    isLauncherModeActive: !anyViewOpen && !panel.open && !browserResults.bookmarkNicknamePrompt,
+    isLauncherModeActive: !anyViewOpen && !panel.open,
     inputRef,
     onOpened: (command) => updateRecentCommands(command.id),
     closeMenus: () => panel.setOpen(false),
@@ -768,7 +764,7 @@ const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey, true);
   });
 
-  const isLauncherModeActive = !anyViewOpen && !panel.open && !ql.prompt && !browserResults.bookmarkNicknamePrompt;
+  const isLauncherModeActive = !anyViewOpen && !panel.open && !ql.prompt;
   const isLauncherModeActiveRef = useRef(isLauncherModeActive);
   isLauncherModeActiveRef.current = isLauncherModeActive;
   useEffect(() => { if (isLauncherModeActive) focusSearch(); }, [isLauncherModeActive, focusSearch]);
@@ -843,7 +839,7 @@ const App: React.FC = () => {
     autoCompletion: autoComplete?.completion || null,
     canAskAi,
     inlineFields: ql.fields,
-    blocked: Boolean(views.showAppUninstall || ql.prompt || browserResults.bookmarkNicknamePrompt),
+    blocked: Boolean(views.showAppUninstall || ql.prompt),
     compact,
     compactCollapsed: isCompactCollapsed,
     setSearchQuery,
@@ -890,7 +886,7 @@ const App: React.FC = () => {
     { view: 'schedule', mounted: views.showSchedule },
     { view: 'cursor-prompt', mounted: views.showCursorPrompt && !cursorPromptPortal },
     { view: 'web-search', mounted: web.webSearchQuery !== null },
-    { view: 'browser-results', mounted: browserResults.browserResultsViewQuery !== null },
+    { view: 'browser-results', mounted: browserResults !== null },
     { view: 'notes-search', mounted: views.showNotesSearch },
     { view: 'canvas-search', mounted: views.showCanvasSearch },
     { view: 'snippets', mounted: Boolean(views.showSnippetManager) },
@@ -978,22 +974,11 @@ const App: React.FC = () => {
           }} />
       );
     }
-    if (browserResults.browserResultsViewQuery !== null) {
-      const b = browserResults;
+    if (browserResults) {
       return (
-        <BrowserResultsView alwaysMountedRunners={null} {...backgroundProps} {...glass}
-          query={b.browserResultsViewQuery!} setQuery={b.setBrowserResultsViewQuery} inputRef={b.browserResultsViewInputRef} placeholder={b.browserResultsPlaceholder}
-          onClose={b.closeBrowserResults} scope={b.browserResultsViewScope} results={b.browserResultsViewResults} sections={b.browserResultsViewSections}
-          selectedIndex={b.browserResultsViewSelectedIndex} setSelectedIndex={b.setBrowserResultsViewSelectedIndex} selectedResult={b.selectedBrowserResult}
-          activateResult={b.activateBrowserResult} loadMoreResults={b.loadMoreBrowserResults} showHistoryProfilePicker={b.showHistoryProfilePicker}
-          historyProfileOptions={b.browserHistoryProfileOptions} effectiveHistoryProfileIds={b.effectiveBrowserHistoryProfileIds}
-          historyProfileFilterLabel={b.historyProfileFilterLabel} browserAlternateProfileLabel={b.browserAlternateProfileLabel}
-          browserAlternateProfileBrowserId={b.browserAlternateProfileBrowserId} browserProfiles={browserSearch.profiles} browserAppIconDataUrls={browserAppIconDataUrls}
-          historyProfileMenuOpen={b.browserHistoryProfileMenuOpen} setHistoryProfileMenuOpen={b.setBrowserHistoryProfileMenuOpen}
-          setHistorySelectedProfileIds={b.setBrowserHistorySelectedProfileIds} bookmarkNicknamePrompt={b.bookmarkNicknamePrompt}
-          bookmarkNicknameSuggestion={b.bookmarkNicknameSuggestion} bookmarkNicknameInputRef={b.bookmarkNicknameInputRef}
-          setBookmarkNicknamePrompt={b.setBookmarkNicknamePrompt} openBookmarkNicknamePrompt={b.openBookmarkNicknamePrompt}
-          closeBookmarkNicknamePrompt={b.closeBookmarkNicknamePrompt} />
+        <BrowserResultsView state={browserResults} setState={setBrowserResults} browserSearch={browserSearch} resultGroups={prefs.resultGroups}
+          browserAppIconDataUrls={browserAppIconDataUrls} background={backgroundProps}
+          onClose={() => { setBrowserResults(null); window.setTimeout(() => inputRef.current?.focus(), 50); }} />
       );
     }
     if (views.showNotesSearch) return surface(<NotesSearchInline onClose={backToRoot(() => views.setShowNotesSearch(false))} />);

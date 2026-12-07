@@ -41,40 +41,7 @@ const LauncherFooter: React.FC<LauncherFooterProps> = ({
   const profileCount = Math.max(selectedCommand?.browserProfileCount || 0, browserProfiles.length);
   const showProfileHint = profileCount > 1 && Boolean(alternateProfileLabel);
   const showFocusHint = selectedCommand?.browserResultKind === 'open-tab' && selectedCommand.browserFocusAvailable === true;
-  const [optionHeld, setOptionHeld] = useState(false);
-  useEffect(() => {
-    const isOptionEvent = (event: KeyboardEvent | MouseEvent | PointerEvent) =>
-      Boolean(event.altKey || ('getModifierState' in event && event.getModifierState?.('Alt')));
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isOptionEvent(event) || event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight') {
-        setOptionHeld(true);
-      }
-    };
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight' || !isOptionEvent(event)) {
-        setOptionHeld(false);
-      }
-    };
-    const onPointerMove = (event: PointerEvent) => setOptionHeld(isOptionEvent(event));
-    const onMouseMove = (event: MouseEvent) => setOptionHeld(isOptionEvent(event));
-    const onBlur = () => setOptionHeld(false);
-    window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('pointermove', onPointerMove, true);
-    window.addEventListener('mousemove', onMouseMove, true);
-    window.addEventListener('blur', onBlur);
-    const cleanupModifier = window.electron?.onModifierStateChanged?.((state) => {
-      setOptionHeld(Boolean(state?.altKey));
-    });
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('keyup', onKeyUp, true);
-      window.removeEventListener('pointermove', onPointerMove, true);
-      window.removeEventListener('mousemove', onMouseMove, true);
-      window.removeEventListener('blur', onBlur);
-      cleanupModifier?.();
-    };
-  }, []);
+  const optionHeld = useOptionHeld();
   return (
   <div
     className="sc-glass-footer sc-launcher-footer absolute bottom-0 left-0 right-0 z-10 flex items-center px-4 py-2.5"
@@ -179,7 +146,7 @@ const LauncherFooter: React.FC<LauncherFooterProps> = ({
   );
 };
 
-const BrowserAppIcon: React.FC<{ iconDataUrl?: string }> = ({ iconDataUrl }) => {
+export const BrowserAppIcon: React.FC<{ iconDataUrl?: string }> = ({ iconDataUrl }) => {
   return (
     <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white/10">
       {iconDataUrl ? (
@@ -189,7 +156,7 @@ const BrowserAppIcon: React.FC<{ iconDataUrl?: string }> = ({ iconDataUrl }) => 
   );
 };
 
-const BrowserProfileMenu: React.FC<{
+export const BrowserProfileMenu: React.FC<{
   profiles: BrowserProfileSetting[];
   iconForBrowserId: (browserId: string) => string | undefined;
 }> = ({ profiles, iconForBrowserId }) => {
@@ -211,5 +178,30 @@ const BrowserProfileMenu: React.FC<{
     </div>
   );
 };
+
+/** Whether Option is held, from key, pointer and native modifier events. */
+export function useOptionHeld(): boolean {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    const isAlt = (event: KeyboardEvent | MouseEvent) => Boolean(event.altKey || event.getModifierState?.('Alt'));
+    const isAltKey = (event: KeyboardEvent) => event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight';
+    const handlers: Array<[string, (event: any) => void]> = [
+      ['keydown', (event: KeyboardEvent) => { if (isAlt(event) || isAltKey(event)) setHeld(true); }],
+      ['keyup', (event: KeyboardEvent) => { if (isAltKey(event) || !isAlt(event)) setHeld(false); }],
+      ['pointermove', (event: MouseEvent) => setHeld(isAlt(event))],
+      ['mousemove', (event: MouseEvent) => setHeld(isAlt(event))],
+    ];
+    const onBlur = () => setHeld(false);
+    for (const [type, handler] of handlers) window.addEventListener(type, handler, true);
+    window.addEventListener('blur', onBlur);
+    const cleanupModifier = window.electron?.onModifierStateChanged?.((state) => setHeld(Boolean(state?.altKey)));
+    return () => {
+      for (const [type, handler] of handlers) window.removeEventListener(type, handler, true);
+      window.removeEventListener('blur', onBlur);
+      cleanupModifier?.();
+    };
+  }, []);
+  return held;
+}
 
 export default LauncherFooter;
