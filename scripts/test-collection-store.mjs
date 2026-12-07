@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
+const compiled = new Map();
+
+/** Loads real main-process modules against a temporary userData folder. */
+function fixture(t, { readFault = null } = {}) {
+  const userData = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'griff-collection-test-'));
+  t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
+  const state = { readFault, unlinked: [] };
+  const filesystem = {
+    ...fs,
+    readFileSync(target, ...args) {
+      if (state.readFault && String(target).endsWith(state.readFault)) throw Object.assign(new Error('Injected read failure'), { code: 'EIO' });
+      return fs.readFileSync(target, ...args);
+    },
+    unlinkSync(target) {
+      state.unlinked.push(String(target));
+      return fs.unlinkSync(target);
+    },
+  };
+  const electron = { app: { isPackaged: false, getPath: () => userData }, dialog: {}, safeStorage: { isEncryptionAvailable: () => false } };
+  const modules = new Map();
+  const load = (relative) => {
+    const filename = path.join(srcDir, `${relative}.ts`);
+    if (modules.has(filename)) return modules.get(filename).exports;
+    if (!compiled.has(filename)) {
+      const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+      }).outputText;
+      compiled.set(filename, vm.runInThisContext(`(function(require, module, exports) {\n${code}\n})`, { filename }));
+    }
+    const module = { exports: {} };
+    modules.set(filename, module);
+    const dir = path.dirname(path.relative(srcDir, filename));
+    compiled.get(filename)((specifier) => {
+      if (specifier === 'electron') return electron;
+      if (specifier === 'fs') return filesystem;
+      if (specifier === 'fs/promises') return fs.promises;
+      if (specifier === 'path') return path;
+      if (specifier === 'crypto') return crypto;
+      if (specifier === 'child_process') return { spawnSync: () => assert.fail('unexpected native invocation') };
+      if (specifier.startsWith('.')) return load(path.join(dir, specifier));
+      return assert.fail(`unexpected dependency: ${specifier}`);
+    }, module, module.exports);
+    return module.exports;
+  };
+  return { userData, state, load };
+}
+
+// Failed reads and saves log on purpose.
+test.before(() => { console.error = () => {}; console.log = () => {}; });
+
+test('an unreadable canvas index keeps every scene and is not written over', (t) => {
+  const h = fixture(t, { readFault: 'canvas.json' });
+  const dir = path.join(h.userData, 'canvas');
+  fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
+  const index = JSON.stringify([{ id: 'a', title: 'Kept', createdAt: 1, updatedAt: 1 }]);
+  fs.writeFileSync(path.join(dir, 'canvas.json'), index);
+  fs.writeFileSync(path.join(dir, 'data', 'a.excalidraw'), '{}');
+  fs.writeFileSync(path.join(dir, 'data', 'a.thumb.svg'), '<svg/>');
+
+  const canvases = h.load('main/canvas-store');
+  canvases.initCanvasStore();
+  assert.deepEqual(h.state.unlinked, []);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'data')).sort(), ['a.excalidraw', 'a.thumb.svg']);
+  canvases.createCanvas({ title: 'New' });
+  assert.equal(fs.readFileSync(path.join(dir, 'canvas.json'), 'utf8'), index);
+});
+
+test('orphaned canvas files go once the index has been read', (t) => {
+  const h = fixture(t);
+  const dir = path.join(h.userData, 'canvas');
+  fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'canvas.json'), JSON.stringify([{ id: 'a', title: 'Kept', createdAt: 1, updatedAt: 1 }]));
+  for (const file of ['a.excalidraw', 'gone.excalidraw', 'gone.thumb.svg']) fs.writeFileSync(path.join(dir, 'data', file), '{}');
+  h.load('main/canvas-store').initCanvasStore();
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'data')), ['a.excalidraw']);
+});
+
+for (const contents of ['{not json', '{"not":"a list"}']) {
+  test(`a snippet file that is not a list (${contents}) is not written over`, (t) => {
+    const h = fixture(t);
+    const file = path.join(h.userData, 'snippets', 'snippets.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, contents);
+    const snippets = h.load('main/snippet-store');
+    snippets.initSnippetStore();
+    snippets.createSnippet({ name: 'Added', content: 'text' });
+    assert.equal(fs.readFileSync(file, 'utf8'), contents);
+  });
+}
+
+test('a missing file is an empty collection that saves normally', (t) => {
+  const h = fixture(t);
+  const snippets = h.load('main/snippet-store');
+  snippets.initSnippetStore();
+  snippets.createSnippet({ name: 'First', content: 'text' });
+  const saved = JSON.parse(fs.readFileSync(path.join(h.userData, 'snippets', 'snippets.json'), 'utf8'));
+  assert.deepEqual(saved.map((s) => s.name), ['First']);
+});
+
+test('default window hotkeys keep their keys, including "="', (t) => {
+  const h = fixture(t);
+  const hotkeys = h.load('main/settings-store').loadSettings().commandHotkeys;
+  assert.equal(hotkeys['system-window-management-increase-size-10'], 'Control+Alt+=');
+  assert.equal(hotkeys['system-window-management-decrease-size-10'], 'Control+Alt+-');
+  assert.equal(hotkeys['system-window-management-left'], 'Control+Alt+Left');
+  assert.ok(Object.values(hotkeys).every((value) => !value.endsWith('+')));
+});

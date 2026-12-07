@@ -142,8 +142,8 @@ const DEFAULT_BROWSER_SEARCH: BrowserSearchSettings = {
 };
 
 const wm = (keys: string) => Object.fromEntries(keys.trim().split(/\s+/).map((pair) => {
-  const [id, key] = pair.split('=');
-  return [`system-window-management-${id}`, `Control+Alt+${key}`];
+  const at = pair.indexOf('=');
+  return [`system-window-management-${pair.slice(0, at)}`, `Control+Alt+${pair.slice(at + 1)}`];
 }));
 
 const DEFAULT_SETTINGS: AppSettings = {

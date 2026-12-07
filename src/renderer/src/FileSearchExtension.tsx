@@ -180,9 +180,11 @@ const FileSearchExtension: React.FC<{
   const panel = useActionPanel(actions, { wide: true });
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // An open panel takes every key, in details too.
+    if (panel.open) return void panel.handleKey(e);
     // In details, only open, reveal, copy, and back apply.
     if (showDetails && e.key !== 'Enter' && e.key !== 'Escape' && !(e.key.toLowerCase() === 'c' && e.metaKey && e.shiftKey) && !(e.key.toLowerCase() === 'k' && e.metaKey)) return;
-    if (panel.handleKey(e) || panel.open) return;
+    if (panel.handleKey(e)) return;
     if (e.key === 'Enter') { e.preventDefault(); void (e.metaKey ? reveal() : open()); }
     else if (e.key === 'Escape' || (e.key === 'Backspace' && !query && !showDetails)) { e.preventDefault(); if (showDetails) setShowDetails(false); else onClose(); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setSelectedIndex((i) => Math.min(Math.max(i + (e.key === 'ArrowDown' ? 1 : -1), 0), Math.max(visible.length - 1, 0))); }

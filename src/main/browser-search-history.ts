@@ -356,7 +356,8 @@ function readBookmarks(bookmarksPath?: string): Array<{ url: string; title: stri
 async function importProfile(profile: ImportableBrowserProfile): Promise<ImportResult> {
   const { browserId: source, profileId, profileName } = profile;
   const entries = load();
-  const newest = Math.max(0, ...entries.filter((e) => e.type === 'url' && e.source === source && (e.sourceProfileId || '') === profileId).map((e) => e.lastUsedAt));
+  // A loop, not Math.max(...list): profiles can hold more visits than fit in an argument list.
+  const newest = entries.reduce((max, e) => (e.type === 'url' && e.source === source && (e.sourceProfileId || '') === profileId ? Math.max(max, e.lastUsedAt) : max), 0);
   let rows: Awaited<ReturnType<typeof readHistory>>;
   try {
     rows = await readHistory(profile.dbPath, newest);

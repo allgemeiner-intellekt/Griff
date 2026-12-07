@@ -1,7 +1,8 @@
 /**
  * A JSON-file collection with an in-memory cache, used by the snippet, note,
- * quick link, and canvas stores. Reads tolerate a missing or bad file (empty
- * collection); writes are synchronous and log on failure.
+ * quick link, and canvas stores. Only a missing file is an empty collection: a
+ * file that cannot be read or understood is never written over, and changes
+ * then live in memory only. Writes are synchronous and log on failure.
  */
 import { app, dialog, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import * as crypto from 'crypto';
@@ -27,6 +28,7 @@ export function collection<T extends Item>(options: {
   order?: (a: T, b: T) => number;
 }) {
   let cache: T[] | null = null;
+  let unreadable = false;
   const dir = () => {
     const folder = path.join(app.getPath('userData'), options.dir);
     fs.mkdirSync(folder, { recursive: true });
@@ -34,16 +36,21 @@ export function collection<T extends Item>(options: {
   };
   const filePath = () => path.join(dir(), options.file);
   const load = (): T[] => {
+    unreadable = false;
     try {
       const parsed = JSON.parse(fs.readFileSync(filePath(), 'utf-8'));
-      return Array.isArray(parsed) ? parsed.map(options.normalize).filter(Boolean) as T[] : [];
+      if (!Array.isArray(parsed)) throw new Error('not a list');
+      return parsed.map(options.normalize).filter(Boolean) as T[];
     } catch (error: any) {
-      if (error?.code !== 'ENOENT') console.error(`Failed to load ${options.label} from disk:`, error);
+      if (error?.code === 'ENOENT') return [];
+      console.error(`Failed to load ${options.label} from disk; it will not be written over:`, error);
+      unreadable = true;
       return [];
     }
   };
   const items = () => (cache ??= load());
   const save = () => {
+    if (unreadable) return console.error(`Not saving ${options.label}: its file could not be read at load.`);
     try {
       fs.writeFileSync(filePath(), JSON.stringify(items(), null, 2), 'utf-8');
     } catch (error) {
@@ -63,6 +70,8 @@ export function collection<T extends Item>(options: {
 
   return {
     dir,
+    /** False when the file exists but could not be read; nothing is saved then. */
+    readable: () => (items(), !unreadable),
     init() {
       cache = load();
       console.log(`[${options.label}] Loaded ${cache.length}`);
