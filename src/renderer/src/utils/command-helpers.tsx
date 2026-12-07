@@ -2,9 +2,9 @@
  * command-helpers.tsx
  *
  * Pure utility functions and types for the launcher command list.
- * - filterCommands: text search + hidden-command filtering
+ * - rankCommands: commands matching a query, best first
  * - Icon renderers: renderCommandIcon, renderGriffMarkIcon, getSystemCommandFallbackIcon
- * - Display helpers: getCommandDisplayTitle, getCategoryLabel, getCommandAccessoryLabel, formatShortcutLabel, renderShortcutLabel
+ * - Display helpers: getCommandDisplayTitle, getCategoryLabel, getCommandAccessoryLabel, formatShortcutLabel, getShortcutDisplayParts
  * - parseIntervalToMs: converts interval strings like "1m", "12h" to milliseconds
  * - Types: LauncherAction, MemoryFeedback (the footer status line)
  *
@@ -14,7 +14,7 @@ import { WINDOW_COMMAND_PREFIX, WINDOW_PRESETS } from '../../../shared/window-la
 import { WindowLayoutIcon } from '../components/WindowLayoutIcon';
 
 import React from 'react';
-import { Search, Power, Settings, Sparkles, FileText, Mic, Volume2, Brain, TerminalSquare, RefreshCw, LayoutGrid, Lock, Trash2, Globe, PanelTop, Bookmark, Clock, Menu } from 'lucide-react';
+import { Search, Power, Settings, TerminalSquare, RefreshCw, LayoutGrid, Lock, Trash2, Globe, PanelTop, Bookmark, Clock, Menu } from 'lucide-react';
 import type { CommandInfo } from '../../types/electron';
 import { GriffMark } from '../brand/GriffMark';
 import IconCalendar from '../icons/Calendar';
@@ -29,7 +29,6 @@ import IconMagicWand from '../icons/MagicWand';
 import { formatShortcutForDisplay } from './hyper-key';
 import { renderQuickLinkIconGlyph } from './quicklink-icons';
 import { scoreRootSearchFields } from './root-search-ranking';
-import { getTranslitVariant } from './transliterate';
 import { APP_NAME } from '../../../shared/app-identity';
 
 export interface LauncherAction {
@@ -50,268 +49,12 @@ export type MemoryFeedback = {
 
 type Translator = (key: string, params?: Record<string, string | number>) => string;
 
-function buildCoreIconStyle(
-  gradient1Top: string,
-  gradient1Bottom: string,
-  gradient2Top: string,
-  gradient2Bottom: string
-): React.CSSProperties {
-  return {
-    '--nc-gradient-1-color-1': gradient1Top,
-    '--nc-gradient-1-color-2': gradient1Bottom,
-    '--nc-gradient-2-color-1': gradient2Top,
-    '--nc-gradient-2-color-2': gradient2Bottom,
-  } as React.CSSProperties;
-}
-
-const SEARCH_TOKEN_SPLIT_REGEX = /[^\p{L}\p{N}]+/gu;
-
-function normalizeSearchText(value: string): string {
-  return String(value || '')
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(SEARCH_TOKEN_SPLIT_REGEX, ' ')
-    .trim();
-}
-
-function tokenizeSearchText(value: string): string[] {
-  const normalized = normalizeSearchText(value);
-  return normalized ? normalized.split(/\s+/).filter(Boolean) : [];
-}
-
-function isSubsequenceMatch(needle: string, haystack: string): boolean {
-  if (!needle) return true;
-  if (!haystack) return false;
-
-  let needleIndex = 0;
-  for (let i = 0; i < haystack.length && needleIndex < needle.length; i += 1) {
-    if (haystack[i] === needle[needleIndex]) {
-      needleIndex += 1;
-    }
-  }
-  return needleIndex === needle.length;
-}
-
-function maxAllowedTypoDistance(termLength: number): number {
-  if (termLength <= 3) return 0;
-  if (termLength <= 5) return 1;
-  if (termLength <= 8) return 2;
-  return 3;
-}
-
-function damerauLevenshteinDistance(a: string, b: string, maxDistance: number): number {
-  const aLen = a.length;
-  const bLen = b.length;
-
-  if (!aLen) return bLen;
-  if (!bLen) return aLen;
-  if (Math.abs(aLen - bLen) > maxDistance) {
-    return maxDistance + 1;
-  }
-
-  const dp: number[][] = Array.from({ length: aLen + 1 }, () => Array<number>(bLen + 1).fill(0));
-  for (let i = 0; i <= aLen; i += 1) dp[i][0] = i;
-  for (let j = 0; j <= bLen; j += 1) dp[0][j] = j;
-
-  for (let i = 1; i <= aLen; i += 1) {
-    for (let j = 1; j <= bLen; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let distance = Math.min(
-        dp[i - 1][j] + 1, // deletion
-        dp[i][j - 1] + 1, // insertion
-        dp[i - 1][j - 1] + cost // substitution
-      );
-
-      // Adjacent transposition (Damerau-Levenshtein)
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-        distance = Math.min(distance, dp[i - 2][j - 2] + 1);
-      }
-
-      dp[i][j] = distance;
-    }
-  }
-
-  return dp[aLen][bLen];
-}
-
-function scoreTokenMatch(term: string, candidate: string): number {
-  if (!term || !candidate) return 0;
-  if (candidate === term) return 120;
-  if (candidate.startsWith(term)) return 106;
-  if (candidate.includes(term)) return 94;
-
-  if (term.length >= 3 && isSubsequenceMatch(term, candidate)) {
-    return 78;
-  }
-
-  const maxDistance = maxAllowedTypoDistance(term.length);
-  if (maxDistance > 0 && Math.abs(candidate.length - term.length) <= maxDistance) {
-    const distance = damerauLevenshteinDistance(term, candidate, maxDistance);
-    if (distance <= maxDistance) {
-      const similarity = 1 - distance / Math.max(term.length, candidate.length);
-      if (similarity >= 0.65) {
-        return Math.round(50 + similarity * 30 - distance * 8);
-      }
-    }
-  }
-
-  return 0;
-}
-
-type SearchCandidate = {
-  token: string;
-  weight: number;
-};
+const normalizeSearchText = (value: string) => String(value || '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 export type RankedCommand = {
   command: CommandInfo;
   score: number;
 };
-
-function bestTermScore(term: string, candidates: SearchCandidate[]): number {
-  let best = 0;
-  for (const candidate of candidates) {
-    const baseScore = scoreTokenMatch(term, candidate.token);
-    if (baseScore <= 0) continue;
-    const weighted = Math.round(baseScore * candidate.weight);
-    if (weighted > best) {
-      best = weighted;
-    }
-  }
-  return best;
-}
-
-// Compute a relevance score for a single (query, command-candidates) pair.
-// Returns 0 if the command doesn't match the query at all.
-function computeCommandScore(
-  normalizedQuery: string,
-  queryTerms: string[],
-  title: string,
-  subtitle: string,
-  normalizedAlias: string,
-  candidates: SearchCandidate[],
-  keywordTokens: string[],
-): number {
-  let score = 0;
-
-  if (Boolean(normalizedAlias) && normalizedAlias === normalizedQuery) {
-    score += 1200;
-  } else if (title === normalizedQuery) {
-    score += 420;
-  } else if (title.startsWith(normalizedQuery)) {
-    score += 320;
-  } else if (title.includes(normalizedQuery)) {
-    score += 260;
-  } else if (normalizedAlias && normalizedAlias.startsWith(normalizedQuery)) {
-    score += 240;
-  } else if (normalizedAlias && normalizedAlias.includes(normalizedQuery)) {
-    score += 200;
-  } else if (keywordTokens.includes(normalizedQuery)) {
-    score += 225;
-  } else if (keywordTokens.some((keyword) => keyword.includes(normalizedQuery))) {
-    score += 180;
-  } else if (subtitle.includes(normalizedQuery)) {
-    score += 145;
-  }
-
-  let termScoreSum = 0;
-  for (const term of queryTerms) {
-    const termScore = bestTermScore(term, candidates);
-    if (termScore <= 0) return 0;
-    termScoreSum += termScore;
-  }
-
-  score += termScoreSum;
-
-  if (normalizedQuery.length >= 3) {
-    const compactQuery = normalizedQuery.replace(/\s+/g, '');
-    const compactTitle = title.replace(/\s+/g, '');
-    if (compactQuery && compactTitle && isSubsequenceMatch(compactQuery, compactTitle)) {
-      score += 18;
-    }
-  }
-
-  score += Math.max(0, 12 - Math.max(0, title.length - normalizedQuery.length));
-
-  return score;
-}
-
-/**
- * Filter and sort commands based on search query
- */
-export function filterCommands(
-  commands: CommandInfo[],
-  query: string,
-  aliasLookup: Record<string, string> = {}
-): CommandInfo[] {
-  const normalizedQuery = normalizeSearchText(query);
-
-  // Always-on-top commands (e.g. update banner) are pinned above the list
-  // when there is no active query. With a query they are scored normally and
-  // only shown if they match — but always sorted before other results.
-  const alwaysOnTop = commands.filter((c) => c.alwaysOnTop);
-  const rest = commands.filter((c) => !c.alwaysOnTop);
-
-  if (!normalizedQuery) {
-    return [...alwaysOnTop, ...rest];
-  }
-
-  const queryTerms = tokenizeSearchText(normalizedQuery);
-
-  // Transliteration: when the query contains non-Latin script (Cyrillic, Devanagari, CJK, etc.),
-  // also score against the phonetically-normalized Latin equivalent so users can search
-  // English-named commands from any keyboard/script.
-  const translitVariant = getTranslitVariant(query, normalizedQuery);
-  const transliteratedTerms = translitVariant.isVariant ? tokenizeSearchText(translitVariant.query) : [];
-
-  const scored = commands
-    .map((cmd) => {
-      const title = normalizeSearchText(cmd.title);
-      const subtitle = normalizeSearchText(String(cmd.subtitle || ''));
-      const normalizedAlias = normalizeSearchText(aliasLookup[cmd.id] || '');
-      const aliasTokens = normalizedAlias ? tokenizeSearchText(normalizedAlias) : [];
-      const keywordTokens = (cmd.keywords || []).flatMap((keyword) => tokenizeSearchText(keyword));
-      const titleTokens = tokenizeSearchText(cmd.title);
-      const subtitleTokens = tokenizeSearchText(String(cmd.subtitle || ''));
-      const hasExactAliasMatch = Boolean(normalizedAlias) && normalizedAlias === normalizedQuery;
-
-      const candidates: SearchCandidate[] = [
-        ...aliasTokens.map((token) => ({ token, weight: 1.08 })),
-        ...titleTokens.map((token) => ({ token, weight: 1 })),
-        ...keywordTokens.map((token) => ({ token, weight: 0.92 })),
-        ...subtitleTokens.map((token) => ({ token, weight: 0.76 })),
-      ];
-
-      if (candidates.length === 0) {
-        return null;
-      }
-
-      const primaryScore = computeCommandScore(normalizedQuery, queryTerms, title, subtitle, normalizedAlias, candidates, keywordTokens);
-      const translitScore = translitVariant.isVariant
-        ? computeCommandScore(translitVariant.query, transliteratedTerms, title, subtitle, normalizedAlias, candidates, keywordTokens)
-        : 0;
-      const score = Math.max(primaryScore, translitScore);
-
-      if (score <= 0) return null;
-
-      return { cmd, score, title, hasExactAliasMatch };
-    })
-    .filter(
-      (entry): entry is { cmd: CommandInfo; score: number; title: string; hasExactAliasMatch: boolean } =>
-        entry !== null
-    )
-    .sort((a, b) => {
-      if (a.hasExactAliasMatch !== b.hasExactAliasMatch) {
-        return Number(b.hasExactAliasMatch) - Number(a.hasExactAliasMatch);
-      }
-      if (b.score !== a.score) return b.score - a.score;
-      return a.title.localeCompare(b.title);
-    });
-
-  const matchedTop = scored.filter(({ cmd }) => cmd.alwaysOnTop).map(({ cmd }) => cmd);
-  const matchedRest = scored.filter(({ cmd }) => !cmd.alwaysOnTop).map(({ cmd }) => cmd);
-  return [...matchedTop, ...matchedRest];
-}
 
 export function rankCommands(
   commands: CommandInfo[],
@@ -401,15 +144,7 @@ export function isOwnAppTitle(title: string): boolean {
   return key === APP_NAME.toLowerCase();
 }
 
-export function isSuperCmdSystemCommand(commandId: string): boolean {
-  return (
-    commandId === 'system-open-settings' ||
-    commandId === 'system-open-ai-settings' ||
-    commandId === 'system-open-extensions-settings' ||
-    commandId === 'system-open-onboarding' ||
-    commandId === 'system-quit-launcher'
-  );
-}
+const OWN_COMMANDS = new Set(['system-open-settings', 'system-open-ai-settings', 'system-open-extensions-settings', 'system-open-onboarding', 'system-quit-launcher']);
 
 export function renderGriffMarkIcon(): React.ReactNode {
   return <GriffMark className="w-5 h-5 object-contain" />;
@@ -417,394 +152,109 @@ export function renderGriffMarkIcon(): React.ReactNode {
 
 export function getCommandDisplayTitle(command: CommandInfo, t?: Translator): string {
   if (command.category === 'app' && isOwnAppTitle(command.title)) return APP_NAME;
-  if (t) {
-    switch (String(command.id || '').trim()) {
-      case 'system-open-settings':
-        return t('settings.title');
-      default:
-        break;
-    }
-  }
+  if (t && String(command.id || '').trim() === 'system-open-settings') return t('settings.title');
   return command.title;
 }
 
+/** A small Lucide glyph on a tinted square. */
+const badge = (Icon: React.ComponentType<{ className?: string }>, bg: string, fg: string) => (
+  <div className={`w-5 h-5 rounded ${bg} flex items-center justify-center`}><Icon className={`w-3 h-3 ${fg}`} /></div>
+);
+/** A two-gradient Nucleo icon: [gradient 1 top, bottom, gradient 2 top, bottom]. */
+const coreIcon = (Icon: React.ComponentType<any>, [a, b, c, d]: string[]) => (
+  <div className="w-5 h-5 flex items-center justify-center">
+    <Icon size="16px" aria-hidden="true"
+      style={{ '--nc-gradient-1-color-1': a, '--nc-gradient-1-color-2': b, '--nc-gradient-2-color-1': c, '--nc-gradient-2-color-2': d } as React.CSSProperties} />
+  </div>
+);
 const WM_ICON_BG: React.CSSProperties = {
   background: 'linear-gradient(135deg, rgba(99,102,241,0.62) 0%, rgba(67,56,202,0.56) 100%)',
   boxShadow: 'inset 0 0 0 1px rgba(129,140,248,0.45)',
 };
-
-function renderWindowManagementCommandIcon(commandId: string): React.ReactNode | null {
-  if (commandId === 'system-window-management') {
-    return (
-      <div className="w-5 h-5 rounded flex items-center justify-center" style={WM_ICON_BG}>
-        <LayoutGrid className="w-3 h-3 text-indigo-200" />
-      </div>
-    );
-  }
-  const id = commandId.startsWith(WINDOW_COMMAND_PREFIX) ? commandId.slice(WINDOW_COMMAND_PREFIX.length) : '';
-  if (!WINDOW_PRESETS.includes(id)) return null;
-  return (
-    <div className="w-5 h-5 rounded flex items-center justify-center text-indigo-200" style={WM_ICON_BG}>
-      <WindowLayoutIcon id={id} />
+const KIND_ICONS: Record<string, () => React.ReactNode> = {
+  'open-tab': () => badge(PanelTop, 'bg-cyan-500/20', 'text-cyan-300'),
+  bookmark: () => badge(Bookmark, 'bg-amber-500/20', 'text-amber-300'),
+  history: () => badge(Clock, 'bg-sky-500/20', 'text-sky-300'),
+};
+const SNIPPET_COLORS = ['#fcd34d', '#d97706', '#fef3c7b8', '#fcd34d90'];
+const SYSTEM_ICONS: Record<string, () => React.ReactNode> = {
+  'system-cursor-prompt': () => coreIcon(IconMagicWand, ['#38bdf8', '#0369a1', '#bae6fdb8', '#38bdf890']),
+  'browser-search-action-open-url': () => badge(Globe, 'bg-sky-500/20', 'text-sky-300'),
+  'browser-search-action-perform-search': () => badge(Search, 'bg-emerald-500/20', 'text-emerald-300'),
+  'browser-search-action-show-all': () => badge(Search, 'bg-slate-500/20', 'text-slate-200'),
+  'system-search-web': () => badge(Search, 'bg-emerald-500/20', 'text-emerald-300'),
+  'system-search-open-tabs': KIND_ICONS['open-tab'],
+  'system-search-bookmarks': KIND_ICONS.bookmark,
+  'system-search-history': KIND_ICONS.history,
+  'system-clipboard-manager': () => coreIcon(IconClipboard, ['#fda4af', '#be123c', '#fff1f2cc', '#fecdd399']),
+  ...Object.fromEntries(['create-snippet', 'search-snippets', 'import-snippets', 'export-snippets'].map((id) => [`system-${id}`, () => coreIcon(IconNotes, SNIPPET_COLORS)])),
+  ...Object.fromEntries(['search-notes', 'create-note'].map((id) => [`system-${id}`, () => coreIcon(IconPen, ['#c4b5fd', '#7c3aed', '#ede9feb8', '#c4b5fd90'])])),
+  ...Object.fromEntries(['search-canvases', 'create-canvas'].map((id) => [`system-${id}`, () => coreIcon(IconCodeEditor, SNIPPET_COLORS)])),
+  ...Object.fromEntries(['create-quicklink', 'search-quicklinks'].map((id) => [`system-${id}`, () => coreIcon(IconLink, ['#86efac', '#16a34a', '#dcfce7b8', '#86efac90'])])),
+  ...Object.fromEntries(['create-script-command', 'open-script-commands'].map((id) => [`system-${id}`, () => (
+    <div className="w-5 h-5 rounded flex items-center justify-center" style={{ background: 'var(--icon-script-bg)', color: 'var(--icon-script-fg)' }}>
+      <TerminalSquare className="w-3 h-3" />
     </div>
-  );
+  )])),
+  'system-search-files': () => coreIcon(IconMagnifier, ['#86efac', '#16a34a', '#dcfce7b8', '#86efac90']),
+  'system-my-schedule': () => coreIcon(IconCalendar, ['#fecdd3', '#e11d48', '#fff1f2b8', '#fecdd390']),
+  'system-menu-item-search': () => badge(Menu, 'bg-teal-500/20', 'text-teal-300'),
+  'system-camera': () => coreIcon(IconCamera, ['#a5f3fc', '#0891b2', '#cffafecc', '#a5f3fc99']),
+  'system-window-management': () => <div className="w-5 h-5 rounded flex items-center justify-center" style={WM_ICON_BG}><LayoutGrid className="w-3 h-3 text-indigo-200" /></div>,
+  'system-check-for-updates': () => badge(RefreshCw, 'bg-amber-500/20', 'text-green-300'),
+  'system-lock-screen': () => badge(Lock, 'bg-slate-500/20', 'text-slate-300'),
+  'system-empty-trash': () => badge(Trash2, 'bg-orange-500/20', 'text-orange-300'),
+};
+
+export function getSystemCommandFallbackIcon(commandId: string): React.ReactNode {
+  if (OWN_COMMANDS.has(commandId)) return renderGriffMarkIcon();
+  if (commandId.startsWith('quicklink-')) return SYSTEM_ICONS['system-search-quicklinks']();
+  const icon = SYSTEM_ICONS[commandId];
+  if (icon) return icon();
+  const preset = commandId.startsWith(WINDOW_COMMAND_PREFIX) ? commandId.slice(WINDOW_COMMAND_PREFIX.length) : '';
+  if (WINDOW_PRESETS.includes(preset)) {
+    return <div className="w-5 h-5 rounded flex items-center justify-center text-indigo-200" style={WM_ICON_BG}><WindowLayoutIcon id={preset} /></div>;
+  }
+  return badge(Power, 'bg-red-500/20', 'text-red-400');
 }
 
 export function renderCommandIcon(command: CommandInfo): React.ReactNode {
-  if (command.category === 'app' && isOwnAppTitle(command.title)) {
-    return renderGriffMarkIcon();
-  }
-  if (command.iconDataUrl) {
-    return (
-      <img
-        src={command.iconDataUrl}
-        alt=""
-        className="w-5 h-5 object-contain"
-        draggable={false}
-      />
-    );
-  }
+  if (command.category === 'app' && isOwnAppTitle(command.title)) return renderGriffMarkIcon();
+  if (command.iconDataUrl) return <img src={command.iconDataUrl} alt="" className="w-5 h-5 object-contain" draggable={false} />;
   if (command.browserFaviconUrl) {
-    return renderBrowserFaviconIcon(command.browserFaviconUrl, command.browserResultKind);
+    // The kind's glyph shows until (or unless) the favicon loads.
+    const kind = command.browserResultKind;
+    const fallback = kind === 'open-tab' ? <PanelTop className="w-3 h-3 text-cyan-300" /> : kind === 'bookmark' ? <Bookmark className="w-3 h-3 text-amber-300" />
+      : kind === 'search' ? <Search className="w-3 h-3 text-emerald-300" /> : <Clock className="w-3 h-3 text-sky-300" />;
+    return (
+      <div className="relative w-5 h-5 rounded bg-white/[0.06] flex items-center justify-center overflow-hidden">
+        <div className="absolute inset-0 flex items-center justify-center">{fallback}</div>
+        <img src={command.browserFaviconUrl} alt="" loading="lazy" className="relative z-10 w-4 h-4 rounded-[3px] object-contain" draggable={false} referrerPolicy="no-referrer"
+          onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+      </div>
+    );
   }
   if (command.iconName) {
     return (
-      <div
-        className="w-5 h-5 rounded flex items-center justify-center"
-        style={{ background: 'var(--icon-neutral-bg)', color: 'var(--icon-neutral-fg)' }}
-      >
+      <div className="w-5 h-5 rounded flex items-center justify-center" style={{ background: 'var(--icon-neutral-bg)', color: 'var(--icon-neutral-fg)' }}>
         {renderQuickLinkIconGlyph(command.iconName, 'w-3.5 h-3.5')}
       </div>
     );
   }
-  if (command.browserResultKind === 'open-tab') {
-    return (
-      <div className="w-5 h-5 rounded bg-cyan-500/20 flex items-center justify-center">
-        <PanelTop className="w-3 h-3 text-cyan-300" />
-      </div>
-    );
-  }
-  if (command.browserResultKind === 'bookmark') {
-    return (
-      <div className="w-5 h-5 rounded bg-amber-500/20 flex items-center justify-center">
-        <Bookmark className="w-3 h-3 text-amber-300" />
-      </div>
-    );
-  }
-  if (command.browserResultKind === 'history') {
-    return (
-      <div className="w-5 h-5 rounded bg-sky-500/20 flex items-center justify-center">
-        <Clock className="w-3 h-3 text-sky-300" />
-      </div>
-    );
-  }
-  if (command.category === 'system') {
-    return getSystemCommandFallbackIcon(command.id);
-  }
+  const kindIcon = KIND_ICONS[String(command.browserResultKind)];
+  if (kindIcon) return kindIcon();
+  if (command.category === 'system') return getSystemCommandFallbackIcon(command.id);
   if (command.category === 'script') {
-    if (command.iconEmoji) {
-      return <span className="text-sm leading-none">{command.iconEmoji}</span>;
-    }
-    return (
-      <div className="w-5 h-5 rounded bg-emerald-500/20 flex items-center justify-center">
-        <TerminalSquare className="w-3 h-3 text-emerald-300" />
-      </div>
-    );
+    return command.iconEmoji ? <span className="text-sm leading-none">{command.iconEmoji}</span> : badge(TerminalSquare, 'bg-emerald-500/20', 'text-emerald-300');
   }
   return (
-    <div
-      className="w-5 h-5 rounded flex items-center justify-center"
-      style={{ background: 'var(--icon-neutral-bg)', color: 'var(--icon-neutral-fg)' }}
-    >
+    <div className="w-5 h-5 rounded flex items-center justify-center" style={{ background: 'var(--icon-neutral-bg)', color: 'var(--icon-neutral-fg)' }}>
       <Settings className="w-3 h-3" />
     </div>
   );
 }
 
-function renderBrowserFaviconIcon(faviconUrl: string, kind?: CommandInfo['browserResultKind']): React.ReactNode {
-  const fallback = kind === 'open-tab' ? (
-    <PanelTop className="w-3 h-3 text-cyan-300" />
-  ) : kind === 'bookmark' ? (
-    <Bookmark className="w-3 h-3 text-amber-300" />
-  ) : kind === 'search' ? (
-    <Search className="w-3 h-3 text-emerald-300" />
-  ) : (
-    <Clock className="w-3 h-3 text-sky-300" />
-  );
-
-  return (
-    <div className="relative w-5 h-5 rounded bg-white/[0.06] flex items-center justify-center overflow-hidden">
-      <div className="absolute inset-0 flex items-center justify-center">
-        {fallback}
-      </div>
-      <img
-        src={faviconUrl}
-        alt=""
-        loading="lazy"
-        className="relative z-10 w-4 h-4 rounded-[3px] object-contain"
-        draggable={false}
-        referrerPolicy="no-referrer"
-        onError={(event) => {
-          event.currentTarget.style.display = 'none';
-        }}
-      />
-    </div>
-  );
-}
-
-export function getSystemCommandFallbackIcon(commandId: string): React.ReactNode {
-  if (isSuperCmdSystemCommand(commandId)) {
-    return renderGriffMarkIcon();
-  }
-
-  if (commandId === 'system-cursor-prompt') {
-    return (
-      <div className="w-5 h-5 flex items-center justify-center">
-        <IconMagicWand
-          size="16px"
-          aria-hidden="true"
-          style={buildCoreIconStyle('#38bdf8', '#0369a1', '#bae6fdb8', '#38bdf890')}
-        />
-      </div>
-    );
-  }
-
-  if (commandId === 'browser-search-action-open-url') {
-    return (
-      <div className="w-5 h-5 rounded bg-sky-500/20 flex items-center justify-center">
-        <Globe className="w-3 h-3 text-sky-300" />
-      </div>
-    );
-  }
-
-  if (commandId === 'browser-search-action-perform-search') {
-    return (
-      <div className="w-5 h-5 rounded bg-emerald-500/20 flex items-center justify-center">
-        <Search className="w-3 h-3 text-emerald-300" />
-      </div>
-    );
-  }
-
-  if (commandId === 'browser-search-action-show-all') {
-    return (
-      <div className="w-5 h-5 rounded bg-slate-500/20 flex items-center justify-center">
-        <Search className="w-3 h-3 text-slate-200" />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-search-web') {
-    return (
-      <div className="w-5 h-5 rounded bg-emerald-500/20 flex items-center justify-center">
-        <Search className="w-3 h-3 text-emerald-300" />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-search-open-tabs') {
-    return (
-      <div className="w-5 h-5 rounded bg-cyan-500/20 flex items-center justify-center">
-        <PanelTop className="w-3 h-3 text-cyan-300" />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-search-bookmarks') {
-    return (
-      <div className="w-5 h-5 rounded bg-amber-500/20 flex items-center justify-center">
-        <Bookmark className="w-3 h-3 text-amber-300" />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-search-history') {
-    return (
-      <div className="w-5 h-5 rounded bg-sky-500/20 flex items-center justify-center">
-        <Clock className="w-3 h-3 text-sky-300" />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-clipboard-manager') {
-    return (
-      <div className="w-5 h-5 flex items-center justify-center">
-        <IconClipboard
-          size="16px"
-          aria-hidden="true"
-          style={buildCoreIconStyle('#fda4af', '#be123c', '#fff1f2cc', '#fecdd399')}
-        />
-      </div>
-    );
-  }
-
-  if (
-    commandId === 'system-create-snippet' ||
-    commandId === 'system-search-snippets' ||
-    commandId === 'system-import-snippets' ||
-    commandId === 'system-export-snippets'
-  ) {
-    return (
-      <div className="w-5 h-5 flex items-center justify-center">
-        <IconNotes
-          size="16px"
-          aria-hidden="true"
-          style={buildCoreIconStyle('#fcd34d', '#d97706', '#fef3c7b8', '#fcd34d90')}
-        />
-      </div>
-    );
-  }
-
-  if (
-    commandId === 'system-search-notes' ||
-    commandId === 'system-create-note'
-  ) {
-    return (
-      <div className="w-5 h-5 flex items-center justify-center">
-        <IconPen
-          size="16px"
-          aria-hidden="true"
-          style={buildCoreIconStyle('#c4b5fd', '#7c3aed', '#ede9feb8', '#c4b5fd90')}
-        />
-      </div>
-    );
-  }
-
-  if (
-    commandId === 'system-search-canvases' ||
-    commandId === 'system-create-canvas'
-  ) {
-    return (
-      <div className="w-5 h-5 flex items-center justify-center">
-        <IconCodeEditor
-          size="16px"
-          aria-hidden="true"
-          style={buildCoreIconStyle('#fcd34d', '#d97706', '#fef3c7b8', '#fcd34d90')}
-        />
-      </div>
-    );
-  }
-
-  if (
-    commandId === 'system-create-quicklink' ||
-    commandId === 'system-search-quicklinks' ||
-    commandId.startsWith('quicklink-')
-  ) {
-    return (
-      <div className="w-5 h-5 flex items-center justify-center">
-        <IconLink
-          size="16px"
-          aria-hidden="true"
-          style={buildCoreIconStyle('#86efac', '#16a34a', '#dcfce7b8', '#86efac90')}
-        />
-      </div>
-    );
-  }
-
-  if (
-    commandId === 'system-create-script-command' ||
-    commandId === 'system-open-script-commands'
-  ) {
-    return (
-      <div
-        className="w-5 h-5 rounded flex items-center justify-center"
-        style={{ background: 'var(--icon-script-bg)', color: 'var(--icon-script-fg)' }}
-      >
-        <TerminalSquare className="w-3 h-3" />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-search-files') {
-    return (
-      <div className="w-5 h-5 flex items-center justify-center">
-        <IconMagnifier
-          size="16px"
-          aria-hidden="true"
-          style={buildCoreIconStyle('#86efac', '#16a34a', '#dcfce7b8', '#86efac90')}
-        />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-my-schedule') {
-    return (
-      <div className="w-5 h-5 flex items-center justify-center">
-        <IconCalendar
-          size="16px"
-          aria-hidden="true"
-          style={
-            {
-              '--nc-gradient-1-color-1': '#fecdd3',
-              '--nc-gradient-1-color-2': '#e11d48',
-              '--nc-gradient-2-color-1': '#fff1f2b8',
-              '--nc-gradient-2-color-2': '#fecdd390',
-            } as React.CSSProperties
-          }
-        />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-menu-item-search') {
-    return (
-      <div className="w-5 h-5 rounded bg-teal-500/20 flex items-center justify-center">
-        <Menu className="w-3 h-3 text-teal-300" />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-camera') {
-    return (
-      <div className="w-5 h-5 flex items-center justify-center">
-        <IconCamera
-          size="16px"
-          aria-hidden="true"
-          style={buildCoreIconStyle('#a5f3fc', '#0891b2', '#cffafecc', '#a5f3fc99')}
-        />
-      </div>
-    );
-  }
-
-  const windowManagementIcon = renderWindowManagementCommandIcon(commandId);
-  if (windowManagementIcon) {
-    return windowManagementIcon;
-  }
-
-  if (commandId === 'system-check-for-updates') {
-    return (
-      <div className="w-5 h-5 rounded bg-amber-500/20 flex items-center justify-center">
-        <RefreshCw className="w-3 h-3 text-green-300" />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-lock-screen') {
-    return (
-      <div className="w-5 h-5 rounded bg-slate-500/20 flex items-center justify-center">
-        <Lock className="w-3 h-3 text-slate-300" />
-      </div>
-    );
-  }
-
-  if (commandId === 'system-empty-trash') {
-    return (
-      <div className="w-5 h-5 rounded bg-orange-500/20 flex items-center justify-center">
-        <Trash2 className="w-3 h-3 text-orange-300" />
-      </div>
-    );
-  }
-
-  return (
-    <div className="w-5 h-5 rounded bg-red-500/20 flex items-center justify-center">
-      <Power className="w-3 h-3 text-red-400" />
-    </div>
-  );
-}
-
-export function renderShortcutLabel(shortcut?: string): string {
-  if (!shortcut) return '';
-  return formatShortcutForDisplay(shortcut).replace(/ \+ /g, ' ');
-}
+export const renderShortcutLabel = (shortcut?: string): string => (shortcut ? formatShortcutLabel(shortcut) : '');
 
 /**
  * Split a hotkey string (e.g. "Command+Shift+L") into individual display symbols

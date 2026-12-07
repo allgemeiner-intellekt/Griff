@@ -9,7 +9,7 @@ import type {
 } from '../../types/electron';
 import type { BrowserSearchResult, useBrowserSearch } from './useBrowserSearch';
 import { tryCalculate, tryCalculateAsync, type CalcResult } from '../smart-calculator';
-import { filterCommands, rankCommands } from '../utils/command-helpers';
+import { rankCommands } from '../utils/command-helpers';
 import { asTildePath, buildFileResultCommandId, getFileBasename, getFileDirname, getFileResultPathFromCommand } from '../utils/launcher-file-results';
 import { getQuickLinkIdFromCommandId, MAX_RECENT_SECTION_ITEMS } from '../utils/launcher-misc';
 import { BROWSER_SEARCH_OPEN_URL_ID, BROWSER_SEARCH_RESULT_ID_PREFIX } from '../utils/browser-search-commands';
@@ -131,15 +131,16 @@ export function useLauncherCommandModel(p: UseLauncherCommandModelParams) {
   const calcOffset = calcResult ? 1 : 0;
 
   // ─── Root list (no query) ───
-  const filteredCommands = useMemo(() => filterCommands(commands, searchQuery, commandAliases), [commands, searchQuery, commandAliases]);
-  // With a calculator result and no matching command, the full list shows below it.
-  const sourceCommands = calcResult && !filteredCommands.some((c) => !c.alwaysOnTop) ? commands : filteredCommands;
+  // With a query the list comes from ranked candidates below instead.
   const visibleCommands = useMemo(() => {
+    if (hasSearchQuery) return [];
     const provider = getSearchBangByKeyFromList(p.webSearchDefaultBangKey, p.effectiveSearchBangs);
-    return sourceCommands.filter((cmd) => !SEARCH_ONLY_COMMAND_IDS.has(cmd.id) || hasSearchQuery).map((cmd) => (cmd.id !== WEB_SEARCH_COMMAND_ID ? cmd : {
-      ...cmd, subtitle: t('launcher.categories.search'), browserResultKind: 'search', browserFaviconUrl: getFaviconUrlForHost(provider.host),
-    } as CommandInfo));
-  }, [sourceCommands, hasSearchQuery, t, p.webSearchDefaultBangKey, p.effectiveSearchBangs]);
+    return [...commands.filter((c) => c.alwaysOnTop), ...commands.filter((c) => !c.alwaysOnTop)]
+      .filter((cmd) => !SEARCH_ONLY_COMMAND_IDS.has(cmd.id))
+      .map((cmd) => (cmd.id !== WEB_SEARCH_COMMAND_ID ? cmd : {
+        ...cmd, subtitle: t('launcher.categories.search'), browserResultKind: 'search', browserFaviconUrl: getFaviconUrlForHost(provider.host),
+      } as CommandInfo));
+  }, [commands, hasSearchQuery, t, p.webSearchDefaultBangKey, p.effectiveSearchBangs]);
 
   const fileResultCommands = useMemo(() => p.launcherFileResults.map((r) => fileCommand(
     r.path, r.name, r.displayPath || asTildePath(r.parentPath, p.homeDir), [r.name, r.parentPath, r.displayPath], p.launcherFileIcons[r.path], r.isDirectory ? 'folder' : 'file',
