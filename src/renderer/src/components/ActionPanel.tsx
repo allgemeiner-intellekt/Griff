@@ -15,6 +15,9 @@ export type PanelAction = {
   shortcut?: string[];
   style?: 'default' | 'destructive';
   separatorBefore?: boolean;
+  /** A divider is drawn where the section changes. */
+  section?: string;
+  disabled?: boolean;
 };
 
 export const KBD = 'inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded bg-[var(--kbd-bg)] text-[11px] font-medium text-[var(--text-muted)]';
@@ -50,25 +53,35 @@ type ActionPanelProps = {
   panelRef?: React.Ref<HTMLDivElement>;
   onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
   wide?: boolean;
+  /** Shows a filter field; the caller filters `actions`. */
+  search?: { query: string; setQuery: (query: string) => void };
 };
 
-export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex, onHover, onRun, onClose, panelRef, onKeyDown, wide }) => {
-  if (!actions.length) return null;
+export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex, onHover, onRun, onClose, panelRef, onKeyDown, wide, search }) => {
+  if (!actions.length && !search) return null;
   return (
     <div className="fixed inset-0 z-50" onClick={onClose} style={{ background: 'var(--bg-scrim)' }}>
       <div ref={panelRef} tabIndex={0} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()}
         className={`absolute bottom-12 right-3 ${wide ? 'w-96' : 'w-80'} max-h-[65vh] rounded-xl overflow-hidden flex flex-col shadow-2xl outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 focus-visible:ring-0`}
         style={getLauncherFloatingPanelStyle(isNativeLiquidGlass(), isGlassyTheme())}>
+        {search && (
+          <div className="px-3 py-2.5 border-b border-[var(--ui-divider)]">
+            <input autoFocus value={search.query} onChange={(e) => search.setQuery(e.target.value)} placeholder="Search for actions..."
+              className="w-full bg-transparent text-[var(--text-primary)] text-[13px] placeholder:text-[var(--text-subtle)] outline-none" />
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto py-1">
+          {search && !actions.length && <div className="px-3 py-4 text-center text-[11px] text-[var(--text-disabled)]">No actions found</div>}
           {actions.map((action, index) => {
             const danger = action.style === 'destructive';
             const selected = index === selectedIndex;
+            const divider = action.separatorBefore || (index > 0 && action.section !== undefined && action.section !== actions[index - 1].section);
             return (
               <React.Fragment key={action.id || `${action.title}-${index}`}>
-                {action.separatorBefore && <div className="mx-2.5 my-1 border-t border-[var(--ui-divider)]" />}
-                <div onMouseMove={() => onHover(index)} onClick={() => onRun(action)}
+                {divider && <div className="mx-2.5 my-1 border-t border-[var(--ui-divider)]" />}
+                <div onMouseMove={() => onHover(index)} onClick={() => onRun(action)} data-selected={selected || undefined}
                   className={`mx-1 px-2.5 py-1.5 rounded-lg border border-transparent flex items-center gap-2.5 cursor-pointer transition-colors ${
-                    danger ? 'text-[var(--status-danger-faded)]' : selected ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'} ${selected ? 'bg-[var(--action-menu-selected-bg)]' : 'hover:bg-[var(--overlay-item-hover-bg)]'}`}
+                    danger ? 'text-[var(--status-danger-faded)]' : action.disabled ? 'text-[var(--text-disabled)]' : selected ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'} ${selected ? 'bg-[var(--action-menu-selected-bg)]' : 'hover:bg-[var(--overlay-item-hover-bg)]'}`}
                   style={selected ? { background: 'var(--action-menu-selected-bg)', borderColor: 'var(--action-menu-selected-border)', boxShadow: 'var(--action-menu-selected-shadow)' } : undefined}>
                   {action.icon && <span className={`shrink-0 ${danger ? 'text-[var(--status-danger-faded)]' : 'text-[var(--text-muted)]'}`}>{action.icon}</span>}
                   <span className="flex-1 text-sm truncate">{action.title}</span>
@@ -87,14 +100,23 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex
  * State and keys for an ActionPanel. Call `handleKey` first from the view's
  * keydown handler; it returns true when it consumed the event.
  */
-export function useActionPanel(actions: PanelAction[], options: { wide?: boolean } = {}) {
+export function useActionPanel(allActions: PanelAction[], options: { wide?: boolean; searchable?: boolean } = {}) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
+  const [query, setQuery] = useState('');
   const panelRef = useRef<HTMLDivElement>(null);
+  const q = query.trim().toLowerCase();
+  const actions = q ? allActions.filter((a) => a.title.toLowerCase().includes(q)) : allActions;
 
+  useEffect(() => setIndex(0), [q]);
+  useEffect(() => {
+    panelRef.current?.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' });
+  }, [index]);
   useEffect(() => {
     if (!open) return;
     setIndex(0);
+    setQuery('');
+    if (options.searchable) return;
     const active = document.activeElement as HTMLElement | null;
     if (active?.matches('input, textarea, select')) active.blur();
     const timer = window.setTimeout(() => panelRef.current?.focus(), 0);
@@ -102,6 +124,7 @@ export function useActionPanel(actions: PanelAction[], options: { wide?: boolean
   }, [open]);
 
   const run = useCallback((action: PanelAction) => {
+    if (action.disabled) return;
     setOpen(false);
     void Promise.resolve(action.execute());
   }, []);
@@ -120,13 +143,14 @@ export function useActionPanel(actions: PanelAction[], options: { wide?: boolean
       if (event.key === 'Enter') { const action = actions[index]; if (action) run(action); else setOpen(false); return consume(); }
     }
     if ((event as KeyboardEvent).isComposing) return false;
-    const action = actions.find((a) => a.shortcut?.some((key) => MODIFIERS[key]) && matchesShortcut(event, a.shortcut));
+    const action = allActions.find((a) => a.shortcut?.some((key) => MODIFIERS[key]) && matchesShortcut(event, a.shortcut));
     if (action) { run(action); return consume(); }
     return false;
   };
 
   const panel = open ? (
-    <ActionPanel actions={actions} selectedIndex={index} onHover={setIndex} onRun={run} onClose={() => setOpen(false)} panelRef={panelRef} wide={options.wide} />
+    <ActionPanel actions={actions} selectedIndex={index} onHover={setIndex} onRun={run} onClose={() => setOpen(false)} panelRef={panelRef} wide={options.wide}
+      search={options.searchable ? { query, setQuery } : undefined} />
   ) : null;
 
   return { open, setOpen, handleKey, panel, run };
