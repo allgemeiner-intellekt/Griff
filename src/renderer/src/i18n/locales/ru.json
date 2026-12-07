@@ -6,67 +6,15 @@
     "save": "Сохранить",
     "saving": "Сохранение...",
     "cancel": "Отмена",
-    "close": "Закрыть",
-    "continue": "Продолжить",
     "back": "Назад",
     "edit": "Изменить",
     "delete": "Удалить",
     "enable": "Включить",
     "disable": "Отключить",
-    "enabled": "Включено",
     "disabled": "Отключено",
-    "success": "Успешно",
-    "error": "Ошибка",
-    "warning": "Предупреждение",
-    "info": "Информация",
-    "copy": "Копировать",
-    "paste": "Вставить",
-    "cut": "Вырезать",
-    "selectAll": "Выбрать всё",
-    "undo": "Отменить",
-    "redo": "Повторить",
-    "refresh": "Обновить",
-    "reload": "Перезагрузить",
-    "apply": "Применить",
-    "reset": "Сбросить",
-    "clear": "Очистить",
-    "done": "Готово",
-    "ok": "OK",
-    "yes": "Да",
-    "no": "Нет",
-    "submit": "Отправить",
-    "choose": "Выбрать",
-    "change": "Изменить",
-    "update": "Обновить",
-    "install": "Установить",
-    "uninstall": "Удалить",
-    "download": "Скачать",
-    "upload": "Загрузить",
-    "import": "Импорт",
-    "export": "Экспорт",
     "open": "Открыть",
-    "create": "Создать",
-    "new": "Новый",
-    "unknown": "Неизвестно",
-    "none": "Нет",
-    "default": "По умолчанию",
     "custom": "Пользовательский",
-    "other": "Другое",
-    "all": "Все",
-    "optional": "Необязательно",
-    "preferences": "Параметры",
-    "settings": "Настройки",
-    "general": "Общие",
-    "advanced": "Дополнительно",
-    "about": "О программе",
-    "version": "Версия",
-    "language": "Язык",
-    "appearance": "Внешний вид",
-    "theme": "Тема",
-    "light": "Светлая",
-    "dark": "Тёмная",
-    "system": "Системная",
-    "auto": "Авто"
+    "system": "Системная"
   },
   "settings": {
     "title": "Настройки Griff",
@@ -147,28 +95,6 @@
         "opacity": "Opacity",
         "useEverywhere": "Use this image in extension and core launcher views too"
       },
-      "updates": {
-        "title": "App Updates",
-        "description": "Check for and install packaged-app updates.",
-        "defaultMessage": "Check for and install packaged-app updates.",
-        "unsupported": "В этой сборке обновления внутри приложения недоступны.",
-        "checking": "Checking for updates...",
-        "available": "Update v{version} is available.",
-        "notAvailable": "You are already on the latest version.",
-        "downloading": "Downloading update...",
-        "downloaded": "Update downloaded. Restart to install.",
-        "restarting": "Restarting to install update...",
-        "error": "Could not complete the update action.",
-        "check": "Check for Updates",
-        "download": "Download Update",
-        "downloadingButton": "Downloading Update...",
-        "restart": "Update and Restart",
-        "restartingButton": "Restarting...",
-        "currentVersion": "Current version: v{version}",
-        "latestVersion": "Latest: v{version}",
-        "progress": "{progress}% · {transferred} / {total}",
-        "failed": "Update failed."
-      },
       "about": {
         "title": "About",
         "description": "Version information.",
@@ -176,40 +102,15 @@
       },
       "autoQuit": {
         "title": "Автозавершение",
-        "timeout": "Тайм-аут по умолчанию",
-        "description": "Приложения с включённым автозавершением закроются после этого периода бездействия",
-        "minute": "минута",
-        "minutes": "минут"
+        "description": "Приложения с включённым автозавершением закроются после этого периода бездействия"
       }
     },
     "ai": {
-      "title": "AI Settings",
       "loading": "Loading AI settings...",
       "saved": "Saved",
-      "languages": {
-        "arabic": "Arabic",
-        "chineseMandarin": "Chinese (Mandarin)",
-        "englishUs": "English (US)",
-        "englishUk": "English (UK)",
-        "frenchCanada": "French (Canada)",
-        "frenchFrance": "French (France)",
-        "german": "German",
-        "hindi": "Hindi",
-        "italian": "Italian",
-        "japanese": "Japanese",
-        "korean": "Korean",
-        "polish": "Польский",
-        "portugueseBrazil": "Portuguese (Brazil)",
-        "russian": "Russian",
-        "spanishMexico": "Spanish (Mexico)",
-        "spanishSpain": "Spanish (Spain)"
-      },
       "enableAI": {
         "title": "Enable AI",
         "description": "Master switch for AI features."
-      },
-      "tabs": {
-        "llm": "LLM"
       },
       "apiKeys": {
         "openai": {
@@ -238,17 +139,14 @@
         "openaiCompatible": {
           "baseUrl": {
             "label": "Base URL",
-            "placeholder": "https://api.openrouter.ai/v1",
             "hint": "Include /v1 if your provider uses it (e.g., https://api.openai.com/v1)",
             "appendV1": "Auto-append /v1 to base URL"
           },
           "apiKey": {
-            "label": "API Key",
-            "placeholder": "sk-..."
+            "label": "API Key"
           },
           "modelName": {
             "label": "Model Name",
-            "placeholder": "anthropic/claude-3.5-sonnet",
             "hint": "The exact model name your provider expects (e.g., gpt-4o, meta-llama/llama-3.1-70b-instruct)"
           }
         },
@@ -263,7 +161,6 @@
       "hotkeyUnavailable": "Hotkey unavailable. It may be used by macOS or another app."
     },
     "extensions": {
-      "title": "Extensions",
       "loading": "Loading extension settings...",
       "builtIn": {
         "superCmd": {
@@ -315,7 +212,6 @@
         "edit": "Edit alias"
       },
       "hotkey": {
-        "record": "Record Hotkey",
         "duplicateWithCommand": "Hotkey already used by \"{name}\"."
       },
       "noResults": "No matching extensions",
@@ -470,7 +366,6 @@
           }
         },
         "clearButton": "Очистить историю профилей браузера",
-        "importLabel": "Обнаруженные профили браузера",
         "import": {
           "action": "Добавить профиль",
           "add": "Добавить профиль",
@@ -487,13 +382,9 @@
           "defaultProfile": "По умолчанию"
         },
         "importedData": {
-          "heading": "Импортированные данные",
-          "total": "URL в истории: {count}",
-          "notImported": "Еще не импортируется",
           "history": {
             "title": "История",
-            "description": "Посещенные HTTP(S)-страницы из добавленных профилей Chromium.",
-            "count": "URL: {count}"
+            "description": "Посещенные HTTP(S)-страницы из добавленных профилей Chromium."
           },
           "tabs": {
             "title": "Открытые вкладки",
@@ -537,14 +428,7 @@
     "browserSearch": {
       "openUrl": "Открыть {url}",
       "searchFor": "Найти «{query}»",
-      "subtitle": {
-        "openUrl": "Браузер по умолчанию",
-        "search": "Веб-поиск",
-        "openTabMatch": "Найдена открытая вкладка"
-      },
-      "focusHint": "Перейти к вкладке",
       "showAll": "Показать все результаты Browser",
-      "showAllSubtitle": "{count} результатов Browser",
       "showAllPlaceholder": "Искать результаты Browser...",
       "openTabsPlaceholder": "Искать открытые вкладки...",
       "bookmarksPlaceholder": "Искать закладки...",
@@ -558,7 +442,6 @@
       "useBang": "Использовать bang",
       "bangSections": {
         "used": "Недавние bangs",
-        "common": "Популярные bangs",
         "matching": "Подходящие bangs",
         "all": "Все bangs A-Z",
         "hidden": "Скрытые bangs"
@@ -586,24 +469,11 @@
       "results": "{count} результатов"
     },
     "aiMode": {
-      "placeholder": "Спросите AI о чём угодно...",
-      "ask": "Спросить",
-      "thinking": "Думаю...",
-      "streaming": "Поток...",
-      "response": "Ответ AI",
-      "enterToAsk": "Спросить",
-      "escToBack": "Назад"
+      "placeholder": "Спросите AI о чём угодно..."
     },
     "categories": {
       "recent": "Недавние",
-      "applications": "Приложения",
-      "commands": "Команды",
-      "extensions": "Расширения",
-      "scripts": "Скрипты",
-      "settings": "Настройки",
       "files": "Файлы",
-      "calculator": "Калькулятор",
-      "quickLinks": "Быстрые ссылки",
       "browser": "Браузер",
       "search": "Поиск"
     },
@@ -612,27 +482,17 @@
       "focusExistingTab": "Перейти к открытой вкладке",
       "openCommand": "Открыть команду",
       "openFile": "Открыть файл",
-      "execute": "Выполнить",
-      "run": "Запустить",
-      "copy": "Копировать",
       "copyPath": "Копировать путь",
       "copyDeeplink": "Копировать диплинк",
-      "copyToClipboard": "Копировать в буфер обмена",
-      "paste": "Вставить",
       "showDetails": "Показать детали",
       "showInFinder": "Показать в Finder",
       "revealInFinder": "Открыть в Finder",
-      "getInfo": "Свойства",
       "quit": "Завершить приложение",
       "forceQuit": "Принудительно завершить приложение",
       "quitApp": "Завершить {appName}",
       "forceQuitApp": "Принудительно завершить {appName}",
       "failedQuitting": "Не удалось завершить {appName}",
       "forceQuitConfirm": "Принудительно завершить \"{appName}\"? Несохраненные изменения будут потеряны.",
-      "hide": "Скрыть",
-      "show": "Показать",
-      "preferences": "Настройки",
-      "actions": "Действия",
       "pinCommand": "Закрепить команду",
       "unpinCommand": "Открепить команду",
       "disableCommand": "Отключить команду",
@@ -642,16 +502,6 @@
       "enableAutoQuit": "Включить автозавершение",
       "disableAutoQuit": "Отключить автозавершение",
       "disableApplication": "Отключить приложение"
-    },
-    "empty": {
-      "noResults": "Ничего не найдено",
-      "startTyping": "Начните вводить для поиска...",
-      "allCommands": "Здесь появятся все ваши команды"
-    },
-    "footer": {
-      "actions": "Действия",
-      "select": "Выбрать",
-      "back": "Назад"
     },
     "sections": {
       "selectedText": "Выделенный текст",
@@ -672,28 +522,6 @@
       "bookmark": "Закладка",
       "history": "История"
     }
-  },
-  "scriptCommand": {
-    "setup": {
-      "title": "Configure Script Command",
-      "description": "Provide required arguments before running.",
-      "continue": "Continue"
-    },
-    "output": {
-      "success": "Success",
-      "exitCode": "Exit {code}",
-      "noOutput": "(No output)"
-    }
-  },
-  "cursorPrompt": {
-    "placeholder": "Tell AI what to do with selected text...",
-    "processing": "Processing...",
-    "ready": "Ready to apply",
-    "applied": "Applied in editor",
-    "close": "Close",
-    "accept": "Accept",
-    "submit": "Submit",
-    "enterToSubmit": "Enter"
   },
   "canvas": {
     "searchPlaceholder": "Search canvases...",
@@ -734,15 +562,6 @@
     }
   },
   "clipboard": {
-    "title": "Clipboard History",
-    "empty": "Clipboard is empty",
-    "clear": "Clear History",
-    "pin": "Pin",
-    "unpin": "Unpin",
-    "delete": "Delete",
-    "copy": "Copy",
-    "paste": "Paste",
-    "searchPlaceholder": "Search clipboard history...",
     "confirmDeleteAll": "Удалить все записи буфера обмена? Закреплённые записи останутся.",
     "notices": {
       "itemGone": "Этой записи больше нет.",
@@ -759,33 +578,15 @@
       "conflict": "Файл истории изменён вне Griff и оставлен без изменений. Новые копии хранятся до перезапуска Griff."
     }
   },
-  "snippets": {
-    "title": "Snippets",
-    "empty": "No snippets yet",
-    "create": "Create Snippet",
-    "edit": "Edit Snippet",
-    "delete": "Delete Snippet",
-    "searchPlaceholder": "Search snippets...",
-    "name": "Name",
-    "content": "Content",
-    "keyword": "Keyword",
-    "save": "Save Snippet"
-  },
   "quickLinks": {
-    "title": "Quick Links",
-    "empty": "No quick links yet",
-    "create": "Create Quick Link",
     "edit": "Редактировать быструю ссылку",
     "delete": "Удалить быструю ссылку",
     "confirmDelete": "Нажмите ещё раз для подтверждения",
-    "searchPlaceholder": "Search quick links...",
     "name": "Название",
     "url": "URL",
     "urlHint": "Используйте {placeholder}, чтобы добавить динамические значения, такие как буфер обмена или аргументы.",
     "openWith": "Открыть в",
     "defaultBrowser": "Браузер по умолчанию",
-    "icon": "Icon",
-    "save": "Сохранить быструю ссылку",
     "saved": "Сохранено",
     "saveFailed": "Не удалось сохранить быструю ссылку.",
     "deleteFailed": "Не удалось удалить быструю ссылку.",
@@ -811,57 +612,9 @@
     "uninstallSuccess": "{appName} удалено",
     "uninstallError": "Не удалось удалить {appName}"
   },
-  "fileSearch": {
-    "placeholder": "Search files...",
-    "noResults": "No files found",
-    "searching": "Searching...",
-    "filters": "Filters",
-    "type": "Type",
-    "date": "Date",
-    "size": "Size"
-  },
-  "windowManager": {
-    "title": "Window Management",
-    "arrange": "Arrange Windows",
-    "resize": "Resize",
-    "move": "Move",
-    "focus": "Focus",
-    "close": "Close Window",
-    "minimize": "Minimize",
-    "maximize": "Maximize",
-    "fullscreen": "Fullscreen",
-    "center": "Center",
-    "leftHalf": "Left Half",
-    "rightHalf": "Right Half",
-    "topHalf": "Top Half",
-    "bottomHalf": "Bottom Half",
-    "corners": "Corners",
-    "displays": "Displays",
-    "nextDisplay": "Next Display",
-    "previousDisplay": "Previous Display"
-  },
   "onboarding": {
-    "welcome": "Welcome to Griff",
-    "description": "Your productivity launcher for macOS",
-    "getStarted": "Get Started",
-    "skip": "Skip",
     "next": "Next",
-    "previous": "Previous",
     "finish": "Finish",
-    "features": {
-      "launcher": {
-        "title": "Quick Launcher",
-        "description": "Launch apps, run commands, and search files with a single shortcut."
-      },
-      "extensions": {
-        "title": "Extensions",
-        "description": "Install and use Raycast-compatible extensions to supercharge your workflow."
-      },
-      "ai": {
-        "title": "AI Integration",
-        "description": "Chat with AI, use speech-to-text, and let AI help you write and edit."
-      }
-    },
     "setup": {
       "steps": {
         "welcome": "Welcome",
@@ -892,23 +645,5 @@
       },
       "setupTitle": "Запускайте приложения, спрашивайте ИИ и выполняйте команды."
     }
-  },
-  "camera": {
-    "title": "Camera",
-    "capture": "Capture",
-    "flip": "Flip Camera",
-    "mirror": "Mirror",
-    "settings": "Camera Settings"
-  },
-  "schedule": {
-    "title": "Title",
-    "newEvent": "New Event",
-    "editEvent": "Edit Event",
-    "deleteEvent": "Delete Event",
-    "date": "Date",
-    "time": "Time",
-    "duration": "Duration",
-    "reminder": "Reminder",
-    "save": "Save Event"
   }
 }

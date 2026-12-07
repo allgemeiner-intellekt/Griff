@@ -6,67 +6,15 @@
     "save": "Salva",
     "saving": "Saving...",
     "cancel": "Annulla",
-    "close": "Chiudi",
-    "continue": "Continua",
     "back": "Indietro",
     "edit": "Modifica",
     "delete": "Elimina",
     "enable": "Abilita",
     "disable": "Disabilita",
-    "enabled": "Abilitato",
     "disabled": "Disabilitato",
-    "success": "Completato",
-    "error": "Errore",
-    "warning": "Avviso",
-    "info": "Info",
-    "copy": "Copia",
-    "paste": "Incolla",
-    "cut": "Taglia",
-    "selectAll": "Seleziona tutto",
-    "undo": "Annulla",
-    "redo": "Ripeti",
-    "refresh": "Aggiorna",
-    "reload": "Ricarica",
-    "apply": "Applica",
-    "reset": "Reimposta",
-    "clear": "Cancella",
-    "done": "Fatto",
-    "ok": "OK",
-    "yes": "Sì",
-    "no": "No",
-    "submit": "Invia",
-    "choose": "Scegli",
-    "change": "Cambia",
-    "update": "Aggiorna",
-    "install": "Installa",
-    "uninstall": "Disinstalla",
-    "download": "Scarica",
-    "upload": "Carica",
-    "import": "Importa",
-    "export": "Esporta",
     "open": "Apri",
-    "create": "Crea",
-    "new": "Nuovo",
-    "unknown": "Sconosciuto",
-    "none": "Nessuno",
-    "default": "Predefinito",
     "custom": "Personalizzato",
-    "other": "Altro",
-    "all": "Tutti",
-    "optional": "Facoltativo",
-    "preferences": "Preferenze",
-    "settings": "Impostazioni",
-    "general": "Generali",
-    "advanced": "Avanzate",
-    "about": "Informazioni",
-    "version": "Versione",
-    "language": "Lingua",
-    "appearance": "Aspetto",
-    "theme": "Tema",
-    "light": "Chiaro",
-    "dark": "Scuro",
-    "system": "Sistema",
-    "auto": "Automatico"
+    "system": "Sistema"
   },
   "settings": {
     "title": "Impostazioni Griff",
@@ -147,28 +95,6 @@
         "opacity": "Opacità",
         "useEverywhere": "Usa questa immagine anche nelle estensioni e nelle viste principali del launcher"
       },
-      "updates": {
-        "title": "Aggiornamenti app",
-        "description": "Verifica e installa gli aggiornamenti dell'app pacchettizzata.",
-        "defaultMessage": "Verifica e installa gli aggiornamenti dell'app pacchettizzata.",
-        "unsupported": "Gli aggiornamenti in-app non sono disponibili in questa versione.",
-        "checking": "Verifica degli aggiornamenti in corso...",
-        "available": "È disponibile l'aggiornamento v{version}.",
-        "notAvailable": "Stai già usando l'ultima versione.",
-        "downloading": "Download dell'aggiornamento in corso...",
-        "downloaded": "Aggiornamento scaricato. Riavvia per installarlo.",
-        "restarting": "Restarting to install update...",
-        "error": "Impossibile completare l'operazione di aggiornamento.",
-        "check": "Verifica aggiornamenti",
-        "download": "Scarica aggiornamento",
-        "downloadingButton": "Download aggiornamento...",
-        "restart": "Riavvia per aggiornare",
-        "restartingButton": "Restarting...",
-        "currentVersion": "Versione attuale: v{version}",
-        "latestVersion": "Ultima: v{version}",
-        "progress": "{progress}% · {transferred} / {total}",
-        "failed": "Aggiornamento non riuscito."
-      },
       "about": {
         "title": "Informazioni",
         "description": "Informazioni sulla versione.",
@@ -176,40 +102,15 @@
       },
       "autoQuit": {
         "title": "Chiusura automatica",
-        "timeout": "Timeout predefinito",
-        "description": "Le app con chiusura automatica attivata verranno chiuse dopo questo periodo di inattività",
-        "minute": "minuto",
-        "minutes": "minuti"
+        "description": "Le app con chiusura automatica attivata verranno chiuse dopo questo periodo di inattività"
       }
     },
     "ai": {
-      "title": "Impostazioni AI",
       "loading": "Caricamento impostazioni AI...",
       "saved": "Salvato",
-      "languages": {
-        "arabic": "Arabo",
-        "chineseMandarin": "Cinese (mandarino)",
-        "englishUs": "Inglese (USA)",
-        "englishUk": "Inglese (Regno Unito)",
-        "frenchCanada": "Francese (Canada)",
-        "frenchFrance": "Francese (Francia)",
-        "german": "Tedesco",
-        "hindi": "Hindi",
-        "italian": "Italiano",
-        "japanese": "Giapponese",
-        "korean": "Coreano",
-        "polish": "Polacco",
-        "portugueseBrazil": "Portoghese (Brasile)",
-        "russian": "Russo",
-        "spanishMexico": "Spagnolo (Messico)",
-        "spanishSpain": "Spagnolo (Spagna)"
-      },
       "enableAI": {
         "title": "Abilita AI",
         "description": "Interruttore principale per le funzionalità AI."
-      },
-      "tabs": {
-        "llm": "LLM"
       },
       "apiKeys": {
         "openai": {
@@ -238,17 +139,14 @@
         "openaiCompatible": {
           "baseUrl": {
             "label": "URL base",
-            "placeholder": "https://api.openrouter.ai/v1",
             "hint": "Includi /v1 se il tuo provider lo richiede (es. https://api.openai.com/v1)",
             "appendV1": "Aggiungi automaticamente /v1 all'URL base"
           },
           "apiKey": {
-            "label": "Chiave API",
-            "placeholder": "sk-..."
+            "label": "Chiave API"
           },
           "modelName": {
             "label": "Nome del modello",
-            "placeholder": "anthropic/claude-3.5-sonnet",
             "hint": "Il nome esatto del modello atteso dal tuo provider (es. gpt-4o, meta-llama/llama-3.1-70b-instruct)"
           }
         },
@@ -263,7 +161,6 @@
       "hotkeyUnavailable": "Scorciatoia non disponibile. Potrebbe essere usata da macOS o da un'altra app."
     },
     "extensions": {
-      "title": "Estensioni",
       "loading": "Caricamento impostazioni estensioni...",
       "builtIn": {
         "superCmd": {
@@ -315,7 +212,6 @@
         "edit": "Modifica alias"
       },
       "hotkey": {
-        "record": "Registra scorciatoia",
         "duplicateWithCommand": "Scorciatoia già usata da \"{name}\"."
       },
       "noResults": "Nessuna estensione corrispondente",
@@ -355,6 +251,18 @@
           "loading": "Caricamento applicazioni…",
           "noApps": "Nessuna applicazione trovata"
         }
+      },
+      "appSearchScope": {
+        "title": "Ambito di ricerca delle applicazioni",
+        "description": "Cartelle in cui Griff cerca le applicazioni installate da mostrare nel launcher.",
+        "add": "Aggiungi cartella",
+        "remove": "Rimuovi",
+        "empty": "Nessuna cartella aggiunta. Verranno usate le cartelle di sistema predefinite.",
+        "added": "Cartella aggiunta all'ambito di ricerca.",
+        "removed": "Cartella rimossa dall'ambito di ricerca.",
+        "duplicate": "Cartella già presente nell'elenco.",
+        "failed": "Impossibile aggiornare l'ambito di ricerca.",
+        "restartHint": "Riavvia Griff per applicare le modifiche alle cartelle."
       }
     },
     "advanced": {
@@ -458,7 +366,6 @@
           }
         },
         "clearButton": "Cancella cronologia profili browser",
-        "importLabel": "Profili browser rilevati",
         "import": {
           "action": "Aggiungi profilo",
           "add": "Aggiungi profilo",
@@ -475,13 +382,9 @@
           "defaultProfile": "Predefinito"
         },
         "importedData": {
-          "heading": "Dati importati",
-          "total": "{count} URL cronologia",
-          "notImported": "Non ancora importato",
           "history": {
             "title": "Cronologia",
-            "description": "Pagine HTTP(S) visitate dai profili Chromium aggiunti.",
-            "count": "{count} URL"
+            "description": "Pagine HTTP(S) visitate dai profili Chromium aggiunti."
           },
           "tabs": {
             "title": "Schede aperte",
@@ -525,14 +428,7 @@
     "browserSearch": {
       "openUrl": "Apri {url}",
       "searchFor": "Cerca \"{query}\"",
-      "subtitle": {
-        "openUrl": "Browser predefinito",
-        "search": "Ricerca web",
-        "openTabMatch": "Scheda aperta trovata"
-      },
-      "focusHint": "Attiva scheda",
       "showAll": "Mostra tutti i risultati Browser",
-      "showAllSubtitle": "{count} risultati Browser",
       "showAllPlaceholder": "Cerca risultati Browser...",
       "openTabsPlaceholder": "Cerca schede aperte...",
       "bookmarksPlaceholder": "Cerca segnalibri...",
@@ -546,7 +442,6 @@
       "useBang": "Usa bang",
       "bangSections": {
         "used": "Bang recenti",
-        "common": "Bang comuni",
         "matching": "Bang corrispondenti",
         "all": "Tutti i bang A-Z",
         "hidden": "Bang nascosti"
@@ -574,24 +469,11 @@
       "results": "{count} risultati"
     },
     "aiMode": {
-      "placeholder": "Chiedi qualunque cosa all'AI...",
-      "ask": "Chiedi",
-      "thinking": "Sto pensando...",
-      "streaming": "Streaming...",
-      "response": "Risposta dell'AI",
-      "enterToAsk": "Chiedi",
-      "escToBack": "Indietro"
+      "placeholder": "Chiedi qualunque cosa all'AI..."
     },
     "categories": {
       "recent": "Recenti",
-      "applications": "Applicazioni",
-      "commands": "Comandi",
-      "extensions": "Estensioni",
-      "scripts": "Script",
-      "settings": "Impostazioni",
       "files": "File",
-      "calculator": "Calcolatrice",
-      "quickLinks": "Collegamenti rapidi",
       "browser": "Browser",
       "search": "Cerca"
     },
@@ -600,27 +482,17 @@
       "focusExistingTab": "Attiva scheda esistente",
       "openCommand": "Apri comando",
       "openFile": "Apri file",
-      "execute": "Esegui",
-      "run": "Esegui",
-      "copy": "Copia",
       "copyPath": "Copia percorso",
       "copyDeeplink": "Copia deeplink",
-      "copyToClipboard": "Copia negli appunti",
-      "paste": "Incolla",
       "showDetails": "Mostra dettagli",
       "showInFinder": "Mostra in Finder",
       "revealInFinder": "Mostra in Finder",
-      "getInfo": "Ottieni informazioni",
       "quit": "Esci dall'applicazione",
       "forceQuit": "Uscita forzata dell'applicazione",
       "quitApp": "Esci da {appName}",
       "forceQuitApp": "Uscita forzata da {appName}",
       "failedQuitting": "Chiusura di {appName} non riuscita",
       "forceQuitConfirm": "Forzare l'uscita da \"{appName}\"? Le modifiche non salvate verranno perse.",
-      "hide": "Nascondi",
-      "show": "Mostra",
-      "preferences": "Preferenze",
-      "actions": "Azioni",
       "pinCommand": "Fissa comando",
       "unpinCommand": "Rimuovi dalla lista fissa",
       "disableCommand": "Disabilita comando",
@@ -630,16 +502,6 @@
       "enableAutoQuit": "Attiva chiusura automatica",
       "disableAutoQuit": "Disattiva chiusura automatica",
       "disableApplication": "Disabilita applicazione"
-    },
-    "empty": {
-      "noResults": "Nessun risultato trovato",
-      "startTyping": "Inizia a scrivere per cercare...",
-      "allCommands": "Tutti i tuoi comandi appariranno qui"
-    },
-    "footer": {
-      "actions": "Azioni",
-      "select": "Seleziona",
-      "back": "Indietro"
     },
     "sections": {
       "selectedText": "Testo selezionato",
@@ -660,28 +522,6 @@
       "bookmark": "Segnalibro",
       "history": "Cronologia"
     }
-  },
-  "scriptCommand": {
-    "setup": {
-      "title": "Configura comando script",
-      "description": "Fornisci gli argomenti richiesti prima di eseguire.",
-      "continue": "Continua"
-    },
-    "output": {
-      "success": "Completato",
-      "exitCode": "Exit {code}",
-      "noOutput": "(Nessun output)"
-    }
-  },
-  "cursorPrompt": {
-    "placeholder": "Dì all'AI cosa fare con il testo selezionato...",
-    "processing": "Elaborazione in corso...",
-    "ready": "Pronto da applicare",
-    "applied": "Applicato nell'editor",
-    "close": "Chiudi",
-    "accept": "Accetta",
-    "submit": "Invia",
-    "enterToSubmit": "Invio"
   },
   "canvas": {
     "searchPlaceholder": "Cerca canvas...",
@@ -722,15 +562,6 @@
     }
   },
   "clipboard": {
-    "title": "Cronologia appunti",
-    "empty": "Gli appunti sono vuoti",
-    "clear": "Cancella cronologia",
-    "pin": "Fissa",
-    "unpin": "Rimuovi dai fissati",
-    "delete": "Elimina",
-    "copy": "Copia",
-    "paste": "Incolla",
-    "searchPlaceholder": "Cerca nella cronologia appunti...",
     "confirmDeleteAll": "Eliminare tutti gli elementi degli appunti? Quelli fissati vengono conservati.",
     "notices": {
       "itemGone": "Questo elemento non esiste più.",
@@ -747,33 +578,15 @@
       "conflict": "Il file della cronologia è stato modificato fuori da Griff ed è rimasto intatto. Le nuove copie restano fino al riavvio di Griff."
     }
   },
-  "snippets": {
-    "title": "Snippet",
-    "empty": "Ancora nessuno snippet",
-    "create": "Crea snippet",
-    "edit": "Modifica snippet",
-    "delete": "Elimina snippet",
-    "searchPlaceholder": "Cerca snippet...",
-    "name": "Nome",
-    "content": "Contenuto",
-    "keyword": "Parola chiave",
-    "save": "Salva snippet"
-  },
   "quickLinks": {
-    "title": "Collegamenti rapidi",
-    "empty": "Ancora nessun collegamento rapido",
-    "create": "Crea collegamento rapido",
     "edit": "Modifica collegamento rapido",
     "delete": "Elimina collegamento rapido",
     "confirmDelete": "Click again to confirm",
-    "searchPlaceholder": "Cerca collegamenti rapidi...",
     "name": "Nome",
     "url": "URL",
     "urlHint": "Use {placeholder} to add dynamic values like clipboard or arguments.",
     "openWith": "Open With",
     "defaultBrowser": "Default Browser",
-    "icon": "Icona",
-    "save": "Salva collegamento rapido",
     "saved": "Saved",
     "saveFailed": "Failed to save quick link.",
     "deleteFailed": "Failed to delete quick link.",
@@ -799,57 +612,9 @@
     "uninstallSuccess": "{appName} has been uninstalled",
     "uninstallError": "Failed to uninstall {appName}"
   },
-  "fileSearch": {
-    "placeholder": "Cerca file...",
-    "noResults": "Nessun file trovato",
-    "searching": "Ricerca in corso...",
-    "filters": "Filtri",
-    "type": "Tipo",
-    "date": "Data",
-    "size": "Dimensione"
-  },
-  "windowManager": {
-    "title": "Gestione finestre",
-    "arrange": "Disponi finestre",
-    "resize": "Ridimensiona",
-    "move": "Sposta",
-    "focus": "Metti a fuoco",
-    "close": "Chiudi finestra",
-    "minimize": "Riduci a icona",
-    "maximize": "Ingrandisci",
-    "fullscreen": "Schermo intero",
-    "center": "Centra",
-    "leftHalf": "Metà sinistra",
-    "rightHalf": "Metà destra",
-    "topHalf": "Metà superiore",
-    "bottomHalf": "Metà inferiore",
-    "corners": "Angoli",
-    "displays": "Schermi",
-    "nextDisplay": "Schermo successivo",
-    "previousDisplay": "Schermo precedente"
-  },
   "onboarding": {
-    "welcome": "Benvenuto in Griff",
-    "description": "Il tuo launcher di produttività per macOS",
-    "getStarted": "Inizia",
-    "skip": "Salta",
     "next": "Avanti",
-    "previous": "Indietro",
     "finish": "Fine",
-    "features": {
-      "launcher": {
-        "title": "Launcher rapido",
-        "description": "Avvia app, esegui comandi e cerca file con un'unica scorciatoia."
-      },
-      "extensions": {
-        "title": "Estensioni",
-        "description": "Installa e usa estensioni compatibili con Raycast per potenziare il tuo flusso di lavoro."
-      },
-      "ai": {
-        "title": "Integrazione AI",
-        "description": "Chatta con l'AI, usa la dettatura vocale e lascia che l'AI ti aiuti a scrivere e modificare."
-      }
-    },
     "setup": {
       "steps": {
         "welcome": "Benvenuto",
@@ -880,23 +645,5 @@
       },
       "setupTitle": "Apri app, interroga l’IA ed esegui comandi."
     }
-  },
-  "camera": {
-    "title": "Fotocamera",
-    "capture": "Scatta",
-    "flip": "Capovolgi fotocamera",
-    "mirror": "Specchia",
-    "settings": "Impostazioni fotocamera"
-  },
-  "schedule": {
-    "title": "Titolo",
-    "newEvent": "Nuovo evento",
-    "editEvent": "Modifica evento",
-    "deleteEvent": "Elimina evento",
-    "date": "Data",
-    "time": "Ora",
-    "duration": "Durata",
-    "reminder": "Promemoria",
-    "save": "Salva evento"
   }
 }

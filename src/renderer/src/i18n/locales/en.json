@@ -6,67 +6,15 @@
     "save": "Save",
     "saving": "Saving...",
     "cancel": "Cancel",
-    "close": "Close",
-    "continue": "Continue",
     "back": "Back",
     "edit": "Edit",
     "delete": "Delete",
     "enable": "Enable",
     "disable": "Disable",
-    "enabled": "Enabled",
     "disabled": "Disabled",
-    "success": "Success",
-    "error": "Error",
-    "warning": "Warning",
-    "info": "Info",
-    "copy": "Copy",
-    "paste": "Paste",
-    "cut": "Cut",
-    "selectAll": "Select All",
-    "undo": "Undo",
-    "redo": "Redo",
-    "refresh": "Refresh",
-    "reload": "Reload",
-    "apply": "Apply",
-    "reset": "Reset",
-    "clear": "Clear",
-    "done": "Done",
-    "ok": "OK",
-    "yes": "Yes",
-    "no": "No",
-    "submit": "Submit",
-    "choose": "Choose",
-    "change": "Change",
-    "update": "Update",
-    "install": "Install",
-    "uninstall": "Uninstall",
-    "download": "Download",
-    "upload": "Upload",
-    "import": "Import",
-    "export": "Export",
     "open": "Open",
-    "create": "Create",
-    "new": "New",
-    "unknown": "Unknown",
-    "none": "None",
-    "default": "Default",
     "custom": "Custom",
-    "other": "Other",
-    "all": "All",
-    "optional": "Optional",
-    "preferences": "Preferences",
-    "settings": "Settings",
-    "general": "General",
-    "advanced": "Advanced",
-    "about": "About",
-    "version": "Version",
-    "language": "Language",
-    "appearance": "Appearance",
-    "theme": "Theme",
-    "light": "Light",
-    "dark": "Dark",
-    "system": "System",
-    "auto": "Auto"
+    "system": "System"
   },
   "settings": {
     "title": "Griff Settings",
@@ -147,28 +95,6 @@
         "opacity": "Opacity",
         "useEverywhere": "Use this image in extension and core launcher views too"
       },
-      "updates": {
-        "title": "App Updates",
-        "description": "Check for and install packaged-app updates.",
-        "defaultMessage": "Check for and install packaged-app updates.",
-        "unsupported": "In-app updates are unavailable in this build.",
-        "checking": "Checking for updates...",
-        "available": "Update v{version} is available.",
-        "notAvailable": "You are already on the latest version.",
-        "downloading": "Downloading update...",
-        "downloaded": "Update downloaded. Restart to install.",
-        "restarting": "Restarting to install update...",
-        "error": "Could not complete the update action.",
-        "check": "Check for Updates",
-        "download": "Download Update",
-        "downloadingButton": "Downloading Update...",
-        "restart": "Update and Restart",
-        "restartingButton": "Restarting...",
-        "currentVersion": "Current version: v{version}",
-        "latestVersion": "Latest: v{version}",
-        "progress": "{progress}% · {transferred} / {total}",
-        "failed": "Update failed."
-      },
       "about": {
         "title": "About",
         "description": "Version information.",
@@ -176,40 +102,15 @@
       },
       "autoQuit": {
         "title": "Auto Quit",
-        "timeout": "Default Timeout",
-        "description": "Apps with Auto Quit enabled will quit after this duration of inactivity",
-        "minute": "minute",
-        "minutes": "minutes"
+        "description": "Apps with Auto Quit enabled will quit after this duration of inactivity"
       }
     },
     "ai": {
-      "title": "AI Settings",
       "loading": "Loading AI settings...",
       "saved": "Saved",
-      "languages": {
-        "arabic": "Arabic",
-        "chineseMandarin": "Chinese (Mandarin)",
-        "englishUs": "English (US)",
-        "englishUk": "English (UK)",
-        "frenchCanada": "French (Canada)",
-        "frenchFrance": "French (France)",
-        "german": "German",
-        "hindi": "Hindi",
-        "italian": "Italian",
-        "japanese": "Japanese",
-        "korean": "Korean",
-        "polish": "Polish",
-        "portugueseBrazil": "Portuguese (Brazil)",
-        "russian": "Russian",
-        "spanishMexico": "Spanish (Mexico)",
-        "spanishSpain": "Spanish (Spain)"
-      },
       "enableAI": {
         "title": "Enable AI",
         "description": "Master switch for AI features."
-      },
-      "tabs": {
-        "llm": "LLM"
       },
       "apiKeys": {
         "openai": {
@@ -238,17 +139,14 @@
         "openaiCompatible": {
           "baseUrl": {
             "label": "Base URL",
-            "placeholder": "https://api.openrouter.ai/v1",
             "hint": "Include /v1 if your provider uses it (e.g., https://api.openai.com/v1)",
             "appendV1": "Auto-append /v1 to base URL"
           },
           "apiKey": {
-            "label": "API Key",
-            "placeholder": "sk-..."
+            "label": "API Key"
           },
           "modelName": {
             "label": "Model Name",
-            "placeholder": "anthropic/claude-3.5-sonnet",
             "hint": "The exact model name your provider expects (e.g., gpt-4o, meta-llama/llama-3.1-70b-instruct)"
           }
         },
@@ -263,7 +161,6 @@
       "hotkeyUnavailable": "Hotkey unavailable. It may be used by macOS or another app."
     },
     "extensions": {
-      "title": "Extensions",
       "loading": "Loading extension settings...",
       "builtIn": {
         "superCmd": {
@@ -315,7 +212,6 @@
         "edit": "Edit alias"
       },
       "hotkey": {
-        "record": "Record Hotkey",
         "duplicateWithCommand": "Hotkey already used by \"{name}\"."
       },
       "noResults": "No matching extensions",
@@ -470,7 +366,6 @@
           }
         },
         "clearButton": "Clear browser profile history",
-        "importLabel": "Detected browser profiles",
         "import": {
           "action": "Add profile",
           "add": "Add Profile",
@@ -487,13 +382,9 @@
           "defaultProfile": "Default"
         },
         "importedData": {
-          "heading": "Imported data",
-          "total": "{count} history URLs",
-          "notImported": "Not imported yet",
           "history": {
             "title": "History",
-            "description": "Visited HTTP(S) pages from added Chromium profiles.",
-            "count": "{count} URLs"
+            "description": "Visited HTTP(S) pages from added Chromium profiles."
           },
           "tabs": {
             "title": "Open tabs",
@@ -537,14 +428,7 @@
     "browserSearch": {
       "openUrl": "Open {url}",
       "searchFor": "Search \"{query}\"",
-      "subtitle": {
-        "openUrl": "Default browser",
-        "search": "Web search",
-        "openTabMatch": "Open tab found"
-      },
-      "focusHint": "Focus tab",
       "showAll": "Show all browser results",
-      "showAllSubtitle": "{count} browser results",
       "showAllPlaceholder": "Search browser results...",
       "openTabsPlaceholder": "Search open tabs...",
       "bookmarksPlaceholder": "Search bookmarks...",
@@ -558,7 +442,6 @@
       "useBang": "Use bang",
       "bangSections": {
         "used": "Recent Bangs",
-        "common": "Common Bangs",
         "matching": "Matching Bangs",
         "all": "All Bangs",
         "hidden": "Hidden Bangs"
@@ -586,24 +469,11 @@
       "results": "{count} results"
     },
     "aiMode": {
-      "placeholder": "Ask AI anything...",
-      "ask": "Ask",
-      "thinking": "Thinking...",
-      "streaming": "Streaming...",
-      "response": "AI Response",
-      "enterToAsk": "Ask",
-      "escToBack": "Back"
+      "placeholder": "Ask AI anything..."
     },
     "categories": {
       "recent": "Recent",
-      "applications": "Applications",
-      "commands": "Commands",
-      "extensions": "Extensions",
-      "scripts": "Scripts",
-      "settings": "Settings",
       "files": "Files",
-      "calculator": "Calculator",
-      "quickLinks": "Quick Links",
       "browser": "Browser",
       "search": "Search"
     },
@@ -612,27 +482,17 @@
       "focusExistingTab": "Focus Existing Tab",
       "openCommand": "Open Command",
       "openFile": "Open File",
-      "execute": "Execute",
-      "run": "Run",
-      "copy": "Copy",
       "copyPath": "Copy Path",
       "copyDeeplink": "Copy Deeplink",
-      "copyToClipboard": "Copy to Clipboard",
-      "paste": "Paste",
       "showDetails": "Show Details",
       "showInFinder": "Show in Finder",
       "revealInFinder": "Reveal in Finder",
-      "getInfo": "Get Info",
       "quit": "Quit Application",
       "forceQuit": "Force Quit Application",
       "quitApp": "Quit {appName}",
       "forceQuitApp": "Force quit {appName}",
       "failedQuitting": "Failed quitting {appName}",
       "forceQuitConfirm": "Force quit \"{appName}\"? Unsaved changes will be lost.",
-      "hide": "Hide",
-      "show": "Show",
-      "preferences": "Preferences",
-      "actions": "Actions",
       "pinCommand": "Pin Command",
       "unpinCommand": "Unpin Command",
       "disableCommand": "Disable Command",
@@ -642,16 +502,6 @@
       "enableAutoQuit": "Enable Auto Quit",
       "disableAutoQuit": "Disable Auto Quit",
       "disableApplication": "Disable Application"
-    },
-    "empty": {
-      "noResults": "No results found",
-      "startTyping": "Start typing to search...",
-      "allCommands": "All your commands will appear here"
-    },
-    "footer": {
-      "actions": "Actions",
-      "select": "Select",
-      "back": "Back"
     },
     "sections": {
       "selectedText": "Selected Text",
@@ -672,28 +522,6 @@
       "bookmark": "Bookmark",
       "history": "History"
     }
-  },
-  "scriptCommand": {
-    "setup": {
-      "title": "Configure Script Command",
-      "description": "Provide required arguments before running.",
-      "continue": "Continue"
-    },
-    "output": {
-      "success": "Success",
-      "exitCode": "Exit {code}",
-      "noOutput": "(No output)"
-    }
-  },
-  "cursorPrompt": {
-    "placeholder": "Tell AI what to do with selected text...",
-    "processing": "Processing...",
-    "ready": "Ready to apply",
-    "applied": "Applied in editor",
-    "close": "Close",
-    "accept": "Accept",
-    "submit": "Submit",
-    "enterToSubmit": "Enter"
   },
   "canvas": {
     "searchPlaceholder": "Search canvases...",
@@ -734,15 +562,6 @@
     }
   },
   "clipboard": {
-    "title": "Clipboard History",
-    "empty": "Clipboard is empty",
-    "clear": "Clear History",
-    "pin": "Pin",
-    "unpin": "Unpin",
-    "delete": "Delete",
-    "copy": "Copy",
-    "paste": "Paste",
-    "searchPlaceholder": "Search clipboard history...",
     "confirmDeleteAll": "Delete all clipboard entries? Pinned entries are kept.",
     "notices": {
       "itemGone": "That entry no longer exists.",
@@ -759,33 +578,15 @@
       "conflict": "The history file was changed outside Griff and was left untouched. New copies last until Griff restarts."
     }
   },
-  "snippets": {
-    "title": "Snippets",
-    "empty": "No snippets yet",
-    "create": "Create Snippet",
-    "edit": "Edit Snippet",
-    "delete": "Delete Snippet",
-    "searchPlaceholder": "Search snippets...",
-    "name": "Name",
-    "content": "Content",
-    "keyword": "Keyword",
-    "save": "Save Snippet"
-  },
   "quickLinks": {
-    "title": "Quick Links",
-    "empty": "No quick links yet",
-    "create": "Create Quick Link",
     "edit": "Edit Quick Link",
     "delete": "Delete Quick Link",
     "confirmDelete": "Click again to confirm",
-    "searchPlaceholder": "Search quick links...",
     "name": "Name",
     "url": "URL",
     "urlHint": "Use {placeholder} to add dynamic values like clipboard or arguments.",
     "openWith": "Open With",
     "defaultBrowser": "Default Browser",
-    "icon": "Icon",
-    "save": "Save Quick Link",
     "saved": "Saved",
     "saveFailed": "Failed to save quick link.",
     "deleteFailed": "Failed to delete quick link.",
@@ -811,57 +612,9 @@
     "uninstallSuccess": "{appName} has been uninstalled",
     "uninstallError": "Failed to uninstall {appName}"
   },
-  "fileSearch": {
-    "placeholder": "Search files...",
-    "noResults": "No files found",
-    "searching": "Searching...",
-    "filters": "Filters",
-    "type": "Type",
-    "date": "Date",
-    "size": "Size"
-  },
-  "windowManager": {
-    "title": "Window Management",
-    "arrange": "Arrange Windows",
-    "resize": "Resize",
-    "move": "Move",
-    "focus": "Focus",
-    "close": "Close Window",
-    "minimize": "Minimize",
-    "maximize": "Maximize",
-    "fullscreen": "Fullscreen",
-    "center": "Center",
-    "leftHalf": "Left Half",
-    "rightHalf": "Right Half",
-    "topHalf": "Top Half",
-    "bottomHalf": "Bottom Half",
-    "corners": "Corners",
-    "displays": "Displays",
-    "nextDisplay": "Next Display",
-    "previousDisplay": "Previous Display"
-  },
   "onboarding": {
-    "welcome": "Welcome to Griff",
-    "description": "Your productivity launcher for macOS",
-    "getStarted": "Get Started",
-    "skip": "Skip",
     "next": "Next",
-    "previous": "Previous",
     "finish": "Finish",
-    "features": {
-      "launcher": {
-        "title": "Quick Launcher",
-        "description": "Launch apps, run commands, and search files with a single shortcut."
-      },
-      "extensions": {
-        "title": "Extensions",
-        "description": "Install and use Raycast-compatible extensions to supercharge your workflow."
-      },
-      "ai": {
-        "title": "AI Integration",
-        "description": "Chat with AI, use speech-to-text, and let AI help you write and edit."
-      }
-    },
     "setup": {
       "steps": {
         "welcome": "Welcome",
@@ -892,23 +645,5 @@
       },
       "setupTitle": "Launch apps, ask AI, and run commands."
     }
-  },
-  "camera": {
-    "title": "Camera",
-    "capture": "Capture",
-    "flip": "Flip Camera",
-    "mirror": "Mirror",
-    "settings": "Camera Settings"
-  },
-  "schedule": {
-    "title": "Title",
-    "newEvent": "New Event",
-    "editEvent": "Edit Event",
-    "deleteEvent": "Delete Event",
-    "date": "Date",
-    "time": "Time",
-    "duration": "Duration",
-    "reminder": "Reminder",
-    "save": "Save Event"
   }
 }
