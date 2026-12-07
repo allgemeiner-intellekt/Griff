@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { Note, NoteTheme } from '../types/electron';
 import ExtensionActionFooter from './components/ExtensionActionFooter';
+import { BrowseOverlay } from './components/BrowseOverlay';
 import ConfirmDeleteDialog from './components/ConfirmDeleteDialog';
 import { useActionPanel, type PanelAction } from './components/ActionPanel';
 import { MenuList, type MenuOption } from './components/Menu';
@@ -661,70 +662,6 @@ const SearchView: React.FC<{
 };
 
 /** ⌘P quick switcher. */
-const BrowseOverlay: React.FC<{ notes: Note[]; currentId: string | null; onSelect: (note: Note) => void; onClose: () => void; onTogglePin: (id: string) => void }> = ({
-  notes, currentId, onSelect, onClose, onTogglePin,
-}) => {
-  const [query, setQuery] = useState('');
-  const [index, setIndex] = useState(0);
-  const listRef = useRef<HTMLDivElement>(null);
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return [...notes].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
-      .filter((n) => !q || n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q));
-  }, [notes, query]);
-  useEffect(() => setIndex(0), [query]);
-  useEffect(() => { listRef.current?.querySelectorAll('[data-browse-item]')[index]?.scrollIntoView({ block: 'nearest' }); }, [index]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
-      else if (step) { e.preventDefault(); setIndex((i) => Math.min(Math.max(i + step, 0), filtered.length - 1)); }
-      else if (e.key === 'Enter' && filtered[index]) { e.preventDefault(); onSelect(filtered[index]); }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [filtered, index, onSelect, onClose]);
-
-  return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center">
-      <div className="absolute inset-0" onClick={onClose} />
-      <div className="relative z-10 w-full max-w-[360px] mx-4 overflow-hidden rounded-lg shadow-2xl sc-dropdown-surface">
-        <div className="px-3 py-2.5 border-b border-[var(--ui-divider)]">
-          <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search for notes..."
-            className="w-full bg-transparent text-[var(--text-primary)] text-[13px] placeholder:text-[var(--text-subtle)] outline-none" />
-        </div>
-        <div className="flex items-center justify-between px-3 pt-2 pb-1">
-          <span className="text-[10px] font-semibold text-[var(--text-subtle)] uppercase tracking-wider">Notes</span>
-          <span className="text-[10px] text-[var(--text-disabled)]">{filtered.length} notes</span>
-        </div>
-        <div ref={listRef} className="max-h-[280px] overflow-y-auto custom-scrollbar">
-          {filtered.map((note, i) => (
-            <div key={note.id} data-browse-item onClick={() => onSelect(note)} onMouseEnter={() => setIndex(i)} className="group px-3 py-2 cursor-pointer transition-colors"
-              style={i === index ? { background: 'rgba(255,255,255,0.08)' } : undefined}>
-              <div className="flex items-center gap-2">
-                {note.icon && <span className="text-[12px] flex-shrink-0">{note.icon}</span>}
-                {note.pinned && <Pin size={10} className="text-[var(--text-subtle)] flex-shrink-0" />}
-                <span className="text-[12px] text-[var(--text-primary)] font-medium truncate flex-1">{note.title || 'Untitled'}</span>
-                <button title={note.pinned ? 'Unpin' : 'Pin'} onClick={(e) => { e.stopPropagation(); onTogglePin(note.id); }}
-                  className={`p-1 rounded text-[var(--text-subtle)] hover:text-[var(--text-muted)] hover:bg-[var(--bg-secondary)] transition-all ${i === index ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
-                  {note.pinned ? <PinOff size={11} /> : <Pin size={11} />}
-                </button>
-              </div>
-              <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-[var(--text-disabled)]">
-                {note.id === currentId
-                  ? <><span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: 'var(--accent)' }} /><span className="text-[var(--text-muted)]">Current</span></>
-                  : <span>{formatRelativeTime(note.updatedAt)}</span>}
-                <span>&middot;</span><span>{note.content.length} chars</span>
-              </div>
-            </div>
-          ))}
-          {!filtered.length && <div className="px-3 py-4 text-center text-[11px] text-[var(--text-disabled)]">No notes found</div>}
-        </div>
-      </div>
-    </div>
-  );
-};
-
 const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialView }) => {
   const [notes, setNotes] = useState<Note[]>([]);
   const [query, setQuery] = useState('');
@@ -833,8 +770,15 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
               await window.electron.noteUpdate(note.id, { content, title: note.title || 'Untitled' });
               void load();
             }} />}
-      {showBrowse && <BrowseOverlay notes={notes} currentId={current?.id || null} onSelect={open} onClose={() => setShowBrowse(false)}
-        onTogglePin={async (id) => { await window.electron.noteTogglePin(id); void load(); }} />}
+      {showBrowse && (
+        <BrowseOverlay label="Notes" placeholder="Search for notes..." empty="No notes found" currentId={current?.id || null}
+          onSelect={(id) => { const note = notes.find((n) => n.id === id); if (note) open(note); }} onClose={() => setShowBrowse(false)}
+          items={[...notes].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt).map((note) => ({
+            id: note.id, title: note.title || 'Untitled', body: note.content, updatedAt: note.updatedAt, meta: [`${note.content.length} chars`],
+            prefix: <>{note.icon && <span className="text-[12px] flex-shrink-0">{note.icon}</span>}{note.pinned && <Pin size={10} className="text-[var(--text-subtle)] flex-shrink-0" />}</>,
+            action: { title: note.pinned ? 'Unpin' : 'Pin', icon: note.pinned ? <PinOff size={11} /> : <Pin size={11} />, run: async () => { await window.electron.noteTogglePin(note.id); void load(); } },
+          }))} />
+      )}
       {panel.panel}
       {confirmDelete && target && (
         <ConfirmDeleteDialog title="Delete Note" target={target.title || 'Untitled'} onCancel={() => setConfirmDelete(false)} onConfirm={async () => {

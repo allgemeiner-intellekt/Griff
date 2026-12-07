@@ -1000,7 +1000,7 @@ const App: React.FC = () => {
     }
     if (views.showMenuItemSearch) return surface(<MenuItemSearch onClose={backToRoot(() => views.setShowMenuItemSearch(false))} />);
     if (views.aiMode) {
-      return <AiChatView alwaysMountedRunners={null} {...ai} aiInputRef={ai.aiInputRef as React.RefObject<HTMLInputElement>} aiResponseRef={ai.aiResponseRef as React.RefObject<HTMLDivElement>} />;
+      return <AiChatView ai={ai} />;
     }
     if (views.showAppUninstall) {
       return plain(<AppUninstallView appPath={views.showAppUninstall} onClose={backToRoot(() => { views.setShowAppUninstall(null); panel.setOpen(false); })} />, true);
