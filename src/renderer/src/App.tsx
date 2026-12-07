@@ -3,7 +3,6 @@
  * every view that opens in its place (clipboard, snippets, notes, AI chat...).
  */
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import type { AppSettings, BrowserSearchSource, CommandInfo, IndexedFileSearchResult } from '../types/electron';
 import ClipboardManager from './ClipboardManager';
 import SnippetManager from './SnippetManager';
@@ -21,7 +20,6 @@ import { useAppViewManager } from './hooks/useAppViewManager';
 import { useClipboardSession } from './hooks/useClipboardSession';
 import { useMemoryDiagnosticsViews } from './hooks/useMemoryDiagnosticsViews';
 import { useAiChat } from './hooks/useAiChat';
-import { useCursorPrompt } from './hooks/useCursorPrompt';
 import { useBackgroundRefresh } from './hooks/useBackgroundRefresh';
 import { useBrowserSearch } from './hooks/useBrowserSearch';
 import { useWebSearchController } from './hooks/useWebSearchController';
@@ -40,7 +38,6 @@ import { launcherActionsFor } from './utils/launcher-actions';
 import ScriptCommandSetupView from './views/ScriptCommandSetupView';
 import ScriptCommandOutputView from './views/ScriptCommandOutputView';
 import AiChatView from './views/AiChatView';
-import CursorPromptView from './views/CursorPromptView';
 import AppUninstallView from './views/AppUninstallView';
 import BrowserResultsView, { type BrowserResultsState } from './views/BrowserResultsView';
 import WebSearchView from './views/WebSearchView';
@@ -198,7 +195,6 @@ const App: React.FC = () => {
     setTimeout(() => inputRef.current?.focus(), 50);
   }, [compact, setCompactCollapsed]);
   const ai = useAiChat({ setAiMode: views.setAiMode, onExitAiMode });
-  const prompt = useCursorPrompt({ showCursorPrompt: views.showCursorPrompt, setShowCursorPrompt: views.setShowCursorPrompt, setAiAvailable: ai.setAiAvailable });
   const web = useWebSearchController({
     launcherInputRef: inputRef,
     expandLauncherForDirectLaunch,
@@ -209,11 +205,8 @@ const App: React.FC = () => {
 
   const closeClipboardView = useCallback(() => views.close('showClipboardManager', 'clipboardManagerOpenedViaShortcut'), [views.close]);
   const { clipboardViewKey, handleClipboardSessionEnded } = useClipboardSession(closeClipboardView);
-  const cursorPromptPortal = useDetachedPortalWindow(views.showCursorPrompt, {
-    name: 'supercmd-prompt-window', title: 'Griff Prompt', width: 500, height: 132, anchor: 'caret', onClosed: () => views.setShowCursorPrompt(false),
-  });
   const windowManagerPortal = useDetachedPortalWindow(views.showWindowManager, {
-    name: 'supercmd-window-manager-window', title: 'Griff Window Manager', width: 380, height: 276, anchor: 'bottom-right', onClosed: () => views.setShowWindowManager(false),
+    name: 'supercmd-window-manager-window', title: 'Griff Window Manager', width: 380, height: 276, onClosed: () => views.setShowWindowManager(false),
   });
 
   // ─── Settings ────────────────────────────────────────────────────
@@ -380,7 +373,7 @@ const App: React.FC = () => {
   // ─── Launcher state ──────────────────────────────────────────────
 
   const anyViewOpen = Boolean(views.scriptCommandSetup || views.scriptCommandOutput || views.showClipboardManager || views.showSnippetManager
-    || views.showNotesSearch || views.showCanvasSearch || views.showQuickLinkManager || views.showFileSearch || views.showCursorPrompt
+    || views.showNotesSearch || views.showCanvasSearch || views.showQuickLinkManager || views.showFileSearch
     || views.showCamera || views.showSchedule || views.showWindowManager || views.showMenuItemSearch || views.showAppUninstall
     || views.showOnboarding || views.aiMode || browserResults !== null || web.webSearchQuery !== null);
   const hasPersistableView = Boolean(views.showClipboardManager || views.showSnippetManager || views.showQuickLinkManager || views.showFileSearch
@@ -617,7 +610,6 @@ const App: React.FC = () => {
     closeMenus: () => panel.setOpen(false),
     exitAiMode: ai.exitAiMode,
     setAiAvailable: ai.setAiAvailable,
-    resetCursorPromptState: prompt.resetCursorPromptState,
     fetchCommands,
     loadLauncherPreferences,
     openWebSearchMode: web.openWebSearchMode,
@@ -884,7 +876,6 @@ const App: React.FC = () => {
     { view: 'clipboard', mounted: views.showClipboardManager },
     { view: 'camera', mounted: views.showCamera },
     { view: 'schedule', mounted: views.showSchedule },
-    { view: 'cursor-prompt', mounted: views.showCursorPrompt && !cursorPromptPortal },
     { view: 'web-search', mounted: web.webSearchQuery !== null },
     { view: 'browser-results', mounted: browserResults !== null },
     { view: 'notes-search', mounted: views.showNotesSearch },
@@ -897,7 +888,6 @@ const App: React.FC = () => {
     { view: 'app-uninstall', mounted: Boolean(views.showAppUninstall) },
     { view: 'onboarding', mounted: views.showOnboarding },
   ], [
-    { view: 'detached-cursor-prompt', mounted: Boolean(views.showCursorPrompt && cursorPromptPortal) },
     { view: 'detached-window-manager', mounted: Boolean(views.showWindowManager && windowManagerPortal) },
   ]);
 
@@ -920,7 +910,6 @@ const App: React.FC = () => {
   const plain = (children: React.ReactNode, glass = false) => (
     <div className="w-full h-full"><div className={glass ? 'glass-effect overflow-hidden h-full flex flex-col relative' : 'overflow-hidden h-full flex flex-col'}>{children}</div></div>
   );
-  const promptProps = { ...prompt, acceptCursorPrompt: prompt.applyCursorPromptResultToEditor, aiAvailable: ai.aiAvailable };
   const finishOnboarding = async () => {
     await window.electron.setLauncherMode('default');
     await window.electron.saveSettings({ hasSeenOnboarding: true });
@@ -934,7 +923,6 @@ const App: React.FC = () => {
     <>
       {views.showWindowManager && windowManagerPortal
         ? <WindowManagerPanel show portalTarget={windowManagerPortal} onClose={() => views.setShowWindowManager(false)} /> : null}
-      {views.showCursorPrompt && cursorPromptPortal ? createPortal(<CursorPromptView variant="portal" {...promptProps} />, cursorPromptPortal) : null}
     </>
   );
 
@@ -962,7 +950,6 @@ const App: React.FC = () => {
     }
     if (views.showCamera) return plain(<CameraExtension onClose={backToRoot(() => views.setShowCamera(false))} />);
     if (views.showSchedule) return surface(<ScheduleExtension onClose={backToRoot(() => views.setShowSchedule(false))} />);
-    if (views.showCursorPrompt && !cursorPromptPortal) return <CursorPromptView variant="inline" {...promptProps} />;
     if (web.webSearchQuery !== null) {
       return (
         <WebSearchView web={web} background={backgroundProps} submitSearch={submitBrowserSearch}

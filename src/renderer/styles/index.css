@@ -827,21 +827,6 @@ html {
   color: rgba(255, 140, 140, 0.95);
 }
 
-.cursor-prompt-success {
-  color: var(--status-success);
-  font-size: 11px;
-}
-
-.dark .cursor-prompt-success {
-  color: rgba(161, 229, 172, 0.95);
-}
-
-.cursor-prompt-feedback {
-  min-height: 16px;
-  display: flex;
-  align-items: center;
-}
-
 .cursor-prompt-presets {
   display: flex;
   flex-wrap: nowrap;
@@ -1017,11 +1002,6 @@ kbd {
 }
 
 /* Extension toast notifications */
-
-@keyframes sc-toast-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
 
 /* When extension status toast is visible, replace default footer title text */
 
@@ -1454,22 +1434,6 @@ kbd {
 /* ============================================================
    Action menu overlay (ActionPanel command palette)
    ============================================================ */
-
-@keyframes sc-action-scrim-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes sc-action-panel-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
 
 /* ============================================================
    Raycast Form runtime — field rows + controls

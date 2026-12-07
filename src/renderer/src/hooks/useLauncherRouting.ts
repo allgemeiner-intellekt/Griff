@@ -48,7 +48,6 @@ export type LauncherRoutingOptions = {
   closeMenus: () => void;
   exitAiMode: () => void;
   setAiAvailable: (available: boolean) => void;
-  resetCursorPromptState: () => void;
   fetchCommands: (options?: { showLoading?: boolean }) => unknown;
   loadLauncherPreferences: () => unknown;
   openWebSearchMode: (query?: string) => void;
@@ -134,12 +133,6 @@ export function useLauncherRouting(options: LauncherRoutingOptions) {
     setForcedTheme(onboarding ? 'dark' : null, false);
     if (!onboarding) refreshThemeFromStorage(false);
 
-    if (payload?.mode === 'prompt') {
-      v.openCursorPrompt();
-      o.resetCursorPromptState();
-      return;
-    }
-    v.close('showCursorPrompt');
     if (routed) {
       v.close('showCamera', 'showWindowManager', 'showQuickLinkManager', 'scriptCommandSetup', 'scriptCommandOutput');
       o.setBrowserResults(null);

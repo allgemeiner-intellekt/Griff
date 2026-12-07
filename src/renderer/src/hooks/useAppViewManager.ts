@@ -18,7 +18,6 @@ type Views = {
   showCanvasSearch: boolean;
   showQuickLinkManager: 'search' | 'create' | null;
   showFileSearch: boolean;
-  showCursorPrompt: boolean;
   showCamera: boolean;
   showSchedule: boolean;
   showWindowManager: boolean;
@@ -30,7 +29,7 @@ type Views = {
 
 const CLOSED: Views = {
   scriptCommandSetup: null, scriptCommandOutput: null, showClipboardManager: false, clipboardManagerOpenedViaShortcut: false, showSnippetManager: null,
-  showNotesSearch: false, showCanvasSearch: false, showQuickLinkManager: null, showFileSearch: false, showCursorPrompt: false, showCamera: false,
+  showNotesSearch: false, showCanvasSearch: false, showQuickLinkManager: null, showFileSearch: false, showCamera: false,
   showSchedule: false, showWindowManager: false, showMenuItemSearch: false, showAppUninstall: null, showOnboarding: false, aiMode: false,
 };
 
@@ -69,7 +68,6 @@ export function useAppViewManager() {
     openCanvasSearch: useCallback(() => open({ showCanvasSearch: true }), [open]),
     openQuickLinkManager: useCallback((mode: 'search' | 'create') => open({ showQuickLinkManager: mode }), [open]),
     openFileSearch: useCallback(() => open({ showFileSearch: true }), [open]),
-    openCursorPrompt: useCallback(() => open({ showCursorPrompt: true }), [open]),
     openCamera: useCallback(() => open({ showCamera: true }), [open]),
     openSchedule: useCallback(() => open({ showSchedule: true }), [open]),
     openWindowManager: useCallback(() => open({ showWindowManager: true }), [open]),
