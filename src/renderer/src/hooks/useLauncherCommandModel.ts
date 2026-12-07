@@ -75,7 +75,6 @@ export type UseLauncherCommandModelParams = {
   pinnedCommands: string[];
   recentCommands: string[];
   recentCommandLaunchCounts: Record<string, number>;
-  selectedTextSnapshot: string;
 
   browserSearch: ReturnType<typeof useBrowserSearch>;
   browserSearchResultGroups: BrowserSearchResultGroupSetting[];
@@ -287,7 +286,6 @@ export function useLauncherCommandModel({
   pinnedCommands,
   recentCommands,
   recentCommandLaunchCounts,
-  selectedTextSnapshot,
   browserSearch,
   browserSearchResultGroups,
   aiMode,
@@ -460,7 +458,7 @@ export function useLauncherCommandModel({
     );
 
     return { contextual, pinned, recent, files: fileResultCommands, other };
-  }, [hasSearchQuery, visibleSourceCommands, pinnedCommands, pinnedFileCommands, recentCommands, recentCommandLaunchCounts, rootSearchRanking, selectedTextSnapshot, fileResultCommands]);
+  }, [hasSearchQuery, visibleSourceCommands, pinnedCommands, pinnedFileCommands, recentCommands, recentCommandLaunchCounts, rootSearchRanking, fileResultCommands]);
 
   const browserSearchTopResult = null;
 

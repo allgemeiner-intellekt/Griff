@@ -55,14 +55,18 @@ type ActionPanelProps = {
   wide?: boolean;
   /** Shows a filter field; the caller filters `actions`. */
   search?: { query: string; setQuery: (query: string) => void };
+  /** Opens as a context menu at this point instead of above the footer. */
+  at?: { x: number; y: number };
 };
 
-export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex, onHover, onRun, onClose, panelRef, onKeyDown, wide, search }) => {
+export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex, onHover, onRun, onClose, panelRef, onKeyDown, wide, search, at }) => {
+  const noContextMenu = (e: React.MouseEvent) => e.preventDefault();
   return (
-    <div className="fixed inset-0 z-50" onClick={onClose} style={{ background: 'var(--bg-scrim)' }}>
-      <div ref={panelRef} tabIndex={0} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()}
-        className={`absolute bottom-12 right-3 ${wide ? 'w-96' : 'w-80'} max-h-[65vh] rounded-xl overflow-hidden flex flex-col shadow-2xl outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 focus-visible:ring-0`}
-        style={getLauncherFloatingPanelStyle(isNativeLiquidGlass(), isGlassyTheme())}>
+    <div className="fixed inset-0 z-50" onClick={onClose} style={at ? undefined : { background: 'var(--bg-scrim)' }}
+      onContextMenu={at ? (e) => { e.preventDefault(); onClose(); } : undefined}>
+      <div ref={panelRef} tabIndex={0} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()} onContextMenu={at ? noContextMenu : undefined}
+        className={`absolute ${at ? 'w-80 max-h-[60vh]' : `bottom-12 right-3 ${wide ? 'w-96' : 'w-80'} max-h-[65vh]`} rounded-xl overflow-hidden flex flex-col shadow-2xl outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 focus-visible:ring-0`}
+        style={{ ...(at && { left: Math.min(at.x, window.innerWidth - 340), top: Math.min(at.y, window.innerHeight - 320) }), ...getLauncherFloatingPanelStyle(isNativeLiquidGlass(), isGlassyTheme()) }}>
         {search && (
           <div className="px-3 py-2.5 border-b border-[var(--ui-divider)]">
             <input autoFocus value={search.query} onChange={(e) => search.setQuery(e.target.value)} placeholder="Search for actions..."
@@ -99,7 +103,7 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex
  * State and keys for an ActionPanel. Call `handleKey` first from the view's
  * keydown handler; it returns true when it consumed the event.
  */
-export function useActionPanel(allActions: PanelAction[], options: { wide?: boolean; searchable?: boolean } = {}) {
+export function useActionPanel(allActions: PanelAction[], options: { wide?: boolean; searchable?: boolean; at?: { x: number; y: number }; shortcutsWhenClosed?: boolean } = {}) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const [query, setQuery] = useState('');
@@ -150,14 +154,14 @@ export function useActionPanel(allActions: PanelAction[], options: { wide?: bool
       if (event.key === 'Escape') { setOpen(false); return consume(); }
       if (event.key === 'Enter') { const action = actions[index]; if (action) run(action); else setOpen(false); return consume(); }
     }
-    if ((event as KeyboardEvent).isComposing) return false;
+    if ((event as KeyboardEvent).isComposing || (!open && options.shortcutsWhenClosed === false)) return false;
     const action = allActions.find((a) => a.shortcut?.some((key) => MODIFIERS[key]) && matchesShortcut(event, a.shortcut));
     if (action) { run(action); return consume(); }
     return false;
   };
 
   const panel = open ? (
-    <ActionPanel actions={actions} selectedIndex={index} onHover={setIndex} onRun={run} onClose={() => setOpen(false)} panelRef={panelRef} wide={options.wide}
+    <ActionPanel actions={actions} selectedIndex={index} onHover={setIndex} onRun={run} onClose={() => setOpen(false)} panelRef={panelRef} wide={options.wide} at={options.at}
       search={options.searchable ? { query, setQuery } : undefined} />
   ) : null;
 

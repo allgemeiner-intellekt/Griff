@@ -405,7 +405,6 @@ export interface ElectronAPI {
   setLauncherMode: (mode: LauncherMode) => Promise<void>;
   getLastFrontmostApp: () => Promise<FrontmostApp | null>;
   onWindowShown: On<[payload?: { mode?: LauncherMode | 'prompt'; systemCommandId?: string; selectedTextSnapshot?: string; clipboardSessionKept?: boolean }]>;
-  onSelectionSnapshotUpdated: On<[payload?: { selectedTextSnapshot?: string }]>;
   onWindowHidden: On;
   onCommandsUpdated: On;
   onRunSystemCommand: On<[commandId: string]>;

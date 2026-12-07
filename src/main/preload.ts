@@ -83,7 +83,7 @@ const INVOKE = {
 } satisfies Partial<Record<ApiKey, string>>;
 
 const EVENTS = {
-  onWindowShown: 'window-shown', onWindowHidden: 'window-hidden', onSelectionSnapshotUpdated: 'selection-snapshot-updated',
+  onWindowShown: 'window-shown', onWindowHidden: 'window-hidden',
   onCommandsUpdated: 'commands-updated', onAiChatsUpdated: 'ai-chats-updated', onRunSystemCommand: 'run-system-command',
   onOnboardingHotkeyPressed: 'onboarding-hotkey-pressed', onSettingsTabChanged: 'settings-tab-changed', onSettingsUpdated: 'settings-updated',
   onRaycastImportProgress: 'rayconfig-import-progress', onClipboardSessionChanged: 'clipboard-session-changed',

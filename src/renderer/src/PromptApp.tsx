@@ -141,6 +141,17 @@ const PromptApp: React.FC = () => {
     window.electron.rendererReady();
   }, []);
 
+  // Checked on load and on every show: a show must not wipe the "no model" error.
+  const checkAiAvailable = useCallback(async () => {
+    const available = await window.electron.aiIsAvailable().catch(() => false);
+    setAiAvailable(available);
+    if (!available) {
+      setStatus('error');
+      setErrorText(NO_AI_MODEL_ERROR);
+    }
+  }, []);
+  useEffect(() => { void checkAiAvailable(); }, [checkAiAvailable]);
+
   useEffect(() => {
     const cleanupWindowShown = window.electron.onWindowShown((payload) => {
       if (payload?.mode !== 'prompt') return;
@@ -151,29 +162,11 @@ const PromptApp: React.FC = () => {
       setStatus('idle');
       setErrorText('');
       textareaRef.current?.focus();
+      void checkAiAvailable();
     });
     return cleanupWindowShown;
-  }, []);
+  }, [checkAiAvailable]);
 
-  useEffect(() => {
-    let cancelled = false;
-    window.electron.aiIsAvailable()
-      .then((available) => {
-        if (cancelled) return;
-        setAiAvailable(available);
-        if (!available) {
-          setStatus('error');
-          setErrorText(NO_AI_MODEL_ERROR);
-        }
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setAiAvailable(false);
-        setStatus('error');
-        setErrorText(NO_AI_MODEL_ERROR);
-      });
-    return () => { cancelled = true; };
-  }, []);
 
   useEffect(() => {
     const cleanup = window.electron.onPromptInsertText?.((text) => {

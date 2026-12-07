@@ -1,18 +1,10 @@
 /**
- * Launcher App
- *
- * Dynamically displays all applications and System Settings.
- * Shows category labels like Raycast.
+ * The launcher window: root search over commands, files and the browser, and
+ * every view that opens in its place (clipboard, snippets, notes, AI chat...).
  */
-
-import React, { useState, useEffect, useRef, useCallback, useMemo, useDeferredValue } from 'react';
-import type {
-  CommandInfo,
-  AppSettings,
-  IndexedFileSearchResult,
-  BrowserSearchSource,
-  BrowserSearchResultGroupSetting,
-} from '../types/electron';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { AppSettings, BrowserSearchSource, CommandInfo, IndexedFileSearchResult } from '../types/electron';
 import ClipboardManager from './ClipboardManager';
 import SnippetManager from './SnippetManager';
 import NotesSearchInline from './NotesSearchInline';
@@ -23,6 +15,7 @@ import ScheduleExtension from './ScheduleExtension';
 import OnboardingExtension from './OnboardingExtension';
 import FileSearchExtension from './FileSearchExtension';
 import MenuItemSearch from './MenuItemSearchExtension';
+import WindowManagerPanel from './WindowManagerPanel';
 import { useDetachedPortalWindow } from './useDetachedPortalWindow';
 import { useAppViewManager } from './hooks/useAppViewManager';
 import { useClipboardSession } from './hooks/useClipboardSession';
@@ -30,32 +23,21 @@ import { useMemoryDiagnosticsViews } from './hooks/useMemoryDiagnosticsViews';
 import { useAiChat } from './hooks/useAiChat';
 import { useCursorPrompt } from './hooks/useCursorPrompt';
 import { useBackgroundRefresh } from './hooks/useBackgroundRefresh';
-
 import { useBrowserSearch } from './hooks/useBrowserSearch';
 import { useBrowserResultsController } from './hooks/useBrowserResultsController';
 import { useWebSearchController } from './hooks/useWebSearchController';
 import { useLauncherCommandModel } from './hooks/useLauncherCommandModel';
 import { useLauncherInlineArguments } from './hooks/useLauncherInlineArguments';
-import { useLauncherActionModel } from './hooks/useLauncherActionModel';
-import { useLauncherLocalSystemCommands } from './hooks/useLauncherLocalSystemCommands';
-import { useLauncherCommandExecution } from './hooks/useLauncherCommandExecution';
-import { useLauncherWindowShownHandler } from './hooks/useLauncherWindowShownHandler';
-import { useLauncherKeyboardControls } from './hooks/useLauncherKeyboardControls';
+import { useLauncherRouting } from './hooks/useLauncherRouting';
+import { keyCombo, opensInBrowser, useLauncherKeyboardControls } from './hooks/useLauncherKeyboardControls';
 import { AI_CHAT_STORAGE_KEY, LAST_LAUNCHER_QUERY_KEY, MAX_LAUNCHER_QUERY_HISTORY, MAX_RECENT_COMMANDS } from './utils/constants';
 import { applyBaseColor } from './utils/base-color';
-import {
-  type MemoryFeedback,
-  formatShortcutLabel,
-  getCommandDisplayTitle,
-} from './utils/command-helpers';
-import {
-  readJsonObject, writeJsonObject,
-  getScriptCmdArgsKey,
-  getMissingRequiredScriptArguments, toScriptArgumentMapFromArray,
-} from './utils/script-command-arguments';
-import { applyAppFontSize, getDefaultAppFontSize } from './utils/font-size';
+import { getCommandDisplayTitle, getShortcutDisplayParts, renderCommandIcon } from './utils/command-helpers';
+import { getMissingRequiredScriptArguments, getScriptCmdArgsKey, readJsonObject, toScriptArgumentMapFromArray, writeJsonObject } from './utils/script-command-arguments';
+import { applyAppFontSize } from './utils/font-size';
 import { refreshThemeFromStorage, setForcedTheme } from './utils/theme';
 import { applyUiStyle } from './utils/ui-style';
+import { launcherActionsFor } from './utils/launcher-actions';
 import ScriptCommandSetupView from './views/ScriptCommandSetupView';
 import ScriptCommandOutputView from './views/ScriptCommandOutputView';
 import AiChatView from './views/AiChatView';
@@ -63,1732 +45,667 @@ import CursorPromptView from './views/CursorPromptView';
 import AppUninstallView from './views/AppUninstallView';
 import BrowserResultsView from './views/BrowserResultsView';
 import WebSearchView from './views/WebSearchView';
-import LauncherMainView from './views/LauncherMainView';
-import DetachedOverlayRunners from './components/DetachedOverlayRunners';
-import LauncherViewShell from './components/LauncherViewShell';
-import type { LauncherContextMenuState } from './components/LauncherContextMenuOverlay';
-import type { QuickLinkDynamicPromptState } from './components/QuickLinkDynamicPromptOverlay';
+import LauncherSurface from './components/LauncherSurface';
+import LauncherSearchHeader from './components/LauncherSearchHeader';
+import LauncherCompactShowMoreRow from './components/LauncherCompactShowMoreRow';
+import LauncherCommandList from './components/LauncherCommandList';
+import LauncherFooter from './components/LauncherFooter';
+import { isGlassyTheme, isNativeLiquidGlass, useActionPanel } from './components/ActionPanel';
+import { FillValuesDialog } from './components/ManagerKit';
 import { useI18n } from './i18n';
 import {
-  getFileBasename,
-  getFileResultPathFromCommand,
-  getLauncherFileSearchTerms,
-  isPathLikeLauncherFileQuery,
-  matchesLauncherFileNameTerms,
-  matchesLauncherPathQuery,
-  MAX_LAUNCHER_FILE_CANDIDATE_RESULTS,
-  MAX_LAUNCHER_FILE_RESULTS,
-  MAX_LAUNCHER_FILE_RESULT_ICONS,
-  MIN_LAUNCHER_FILE_QUERY_LENGTH,
-  normalizeLauncherFileSearchText,
+  getFileBasename, getFileResultPathFromCommand, getLauncherFileSearchTerms, isPathLikeLauncherFileQuery, matchesLauncherFileNameTerms,
+  matchesLauncherPathQuery, MAX_LAUNCHER_FILE_CANDIDATE_RESULTS, MAX_LAUNCHER_FILE_RESULTS, MAX_LAUNCHER_FILE_RESULT_ICONS,
+  MIN_LAUNCHER_FILE_QUERY_LENGTH, normalizeLauncherFileSearchText,
 } from './utils/launcher-file-results';
+import { BROWSER_SEARCH_SHOW_ALL_RESULTS_ID, isBrowserSearchCommand, normalizeBrowserSearchResultGroups } from './utils/browser-search-commands';
 import {
-  BROWSER_SEARCH_SHOW_ALL_RESULTS_ID,
-  DEFAULT_BROWSER_SEARCH_RESULT_GROUPS,
-  isBrowserSearchCommand,
-  normalizeBrowserSearchResultGroups,
-} from './utils/browser-search-commands';
-import {
-  DEFAULT_LAUNCHER_BACKGROUND_BLUR_PERCENT,
-  DEFAULT_LAUNCHER_BACKGROUND_OPACITY_PERCENT,
-  clampLauncherBackgroundPercent,
-  toFileUrl,
+  DEFAULT_LAUNCHER_BACKGROUND_BLUR_PERCENT, DEFAULT_LAUNCHER_BACKGROUND_OPACITY_PERCENT, clampLauncherBackgroundPercent, toFileUrl,
 } from './utils/launcher-background';
-import {
-  DIRECT_LAUNCH_EXPANSION_GUARD_MS,
-  MAX_INLINE_QUICK_LINK_ARGUMENTS,
-  getQuickLinkIdFromCommandId,
-} from './utils/launcher-misc';
-import {
-  WEB_SEARCH_ROOT_BANG_PREFIX,
-  buildBangSearchUrl,
-  getSearchBangByKeyFromList,
-  parseSearchBangState,
-} from './utils/web-search-bangs';
-import {
-  recordRootSearchLaunchInState,
-  type RootSearchRankingState,
-} from './utils/root-search-ranking';
+import { DIRECT_LAUNCH_EXPANSION_GUARD_MS, MAX_INLINE_QUICK_LINK_ARGUMENTS, getQuickLinkIdFromCommandId, isEditableElement } from './utils/launcher-misc';
+import { WEB_SEARCH_ROOT_BANG_PREFIX, buildBangSearchUrl, getSearchBangByKeyFromList, parseSearchBangState } from './utils/web-search-bangs';
+import { recordRootSearchLaunchInState, type RootSearchRankingState } from './utils/root-search-ranking';
 
 const BROWSER_APP_PATHS: Partial<Record<BrowserSearchSource, string[]>> = {
-  chrome: [
-    '/Applications/Google Chrome.app',
-    '/System/Applications/Google Chrome.app',
-  ],
+  chrome: ['/Applications/Google Chrome.app', '/System/Applications/Google Chrome.app'],
   brave: ['/Applications/Brave Browser.app'],
   edge: ['/Applications/Microsoft Edge.app'],
   vivaldi: ['/Applications/Vivaldi.app'],
   helium: ['/Applications/Helium.app'],
   arc: ['/Applications/Arc.app'],
 };
-
 const DEFAULT_POP_TO_ROOT_TIMEOUT_SECONDS = 90;
+/** Commands whose confirmation dialog main shows itself. */
+const MAIN_CONFIRMED_COMMANDS = new Set(['system-close-all-apps', 'system-restart', 'system-logout']);
 
-// Intern cache: commandId → stable iconDataUrl string reference.
-// Prevents duplicate base64 strings accumulating across repeated fetchCommands() IPC calls.
-const _commandIconCache = new Map<string, string>();
+// One string per command icon, so repeated fetches do not pile up equal base64 copies.
+const commandIconCache = new Map<string, string>();
+
+const trimmedRecord = (record: Record<string, unknown> | undefined) => Object.fromEntries(Object.entries(record || {})
+  .map(([key, value]) => [String(key || '').trim(), String(value || '').trim()]).filter(([key, value]) => key && value)) as Record<string, string>;
+
+/** The launcher's view of the settings. */
+function launcherPrefs(settings: Partial<AppSettings>) {
+  return {
+    pinnedCommands: settings.pinnedCommands || [],
+    pinnedFiles: Array.isArray(settings.pinnedFiles) ? settings.pinnedFiles.map((p) => String(p || '').trim()).filter(Boolean) : [],
+    recentCommands: settings.recentCommands || [],
+    recentCommandLaunchCounts: Object.fromEntries(Object.entries(settings.recentCommandLaunchCounts || {})
+      .map(([id, count]) => [String(id || '').trim(), Math.floor(Number(count))] as const)
+      .filter(([id, count]) => id && Number.isFinite(count) && count > 0)) as Record<string, number>,
+    commandAliases: trimmedRecord(settings.commandAliases),
+    commandHotkeys: trimmedRecord(settings.commandHotkeys),
+    launcherShortcut: settings.globalShortcut || 'Alt+Space',
+    resultGroups: normalizeBrowserSearchResultGroups(settings.browserSearch?.resultGroups),
+    webSearchSuggestionsEnabled: settings.browserSearch?.webSearchSuggestionsEnabled !== false,
+    rootSearchAutocompleteEnabled: settings.rootSearchAutocompleteEnabled !== false,
+    disableFileSearchResults: Boolean(settings.disableFileSearchResults),
+    launcherViewMode: (settings.launcherViewMode || 'expanded') as 'expanded' | 'compact',
+    navigationStyle: settings.navigationStyle === 'macos' ? 'macos' : 'vim',
+    autoQuitAppPaths: new Set<string>((settings.autoQuitApps || []).map((app: any) => app.appPath)),
+    background: {
+      url: toFileUrl(String(settings.launcherBackgroundImagePath || '')),
+      everywhere: Boolean(settings.launcherBackgroundImageEverywhere),
+      blur: clampLauncherBackgroundPercent(settings.launcherBackgroundImageBlurPercent as number, DEFAULT_LAUNCHER_BACKGROUND_BLUR_PERCENT),
+      opacity: clampLauncherBackgroundPercent(settings.launcherBackgroundImageOpacityPercent as number, DEFAULT_LAUNCHER_BACKGROUND_OPACITY_PERCENT),
+    },
+  };
+}
+type LauncherPrefs = ReturnType<typeof launcherPrefs>;
+type SavedPrefs = Partial<Pick<LauncherPrefs, 'pinnedCommands' | 'pinnedFiles' | 'recentCommands' | 'recentCommandLaunchCounts'>>;
+
+/** Newest first, deduplicated: Up on the empty launcher recalls these titles. */
+function rememberLaunchTitle(title: string) {
+  if (!title) return;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LAST_LAUNCHER_QUERY_KEY) || '[]');
+    const previous = Array.isArray(parsed) ? parsed.filter((entry: unknown) => typeof entry === 'string' && entry && entry !== title) : [];
+    localStorage.setItem(LAST_LAUNCHER_QUERY_KEY, JSON.stringify([title, ...previous].slice(0, MAX_LAUNCHER_QUERY_HISTORY)));
+  } catch {
+    // An older version stored a plain string here.
+    try { localStorage.setItem(LAST_LAUNCHER_QUERY_KEY, JSON.stringify([title])); } catch {}
+  }
+}
+
+const iconFor = (path: string) => window.electron.getFileIconDataUrl(path, 20).then((icon) => icon || '', () => '');
 
 const App: React.FC = () => {
   const { t } = useI18n();
+  const views = useAppViewManager();
   const [commands, setCommands] = useState<CommandInfo[]>([]);
-  const [commandAliases, setCommandAliases] = useState<Record<string, string>>({});
-  const [commandHotkeys, setCommandHotkeys] = useState<Record<string, string>>({});
-  const [pinnedCommands, setPinnedCommands] = useState<string[]>([]);
-  const [pinnedFiles, setPinnedFiles] = useState<string[]>([]);
-  const [recentCommands, setRecentCommands] = useState<string[]>([]);
-  const [recentCommandLaunchCounts, setRecentCommandLaunchCounts] = useState<Record<string, number>>({});
-  const [launcherBackgroundImagePath, setLauncherBackgroundImagePath] = useState('');
-  const [launcherBackgroundImageEverywhere, setLauncherBackgroundImageEverywhere] = useState(false);
-  const [launcherBackgroundImageBlurPercent, setLauncherBackgroundImageBlurPercent] = useState(
-    DEFAULT_LAUNCHER_BACKGROUND_BLUR_PERCENT
-  );
-  const [launcherBackgroundImageOpacityPercent, setLauncherBackgroundImageOpacityPercent] = useState(
-    DEFAULT_LAUNCHER_BACKGROUND_OPACITY_PERCENT
-  );
-  const [searchQuery, setSearchQuery] = useState('');
-  const deferredSearchQuery = useDeferredValue(searchQuery);
-  const [autoQuitAppPaths, setAutoQuitAppPaths] = useState<Set<string>>(new Set());
-  const browserSearch = useBrowserSearch(searchQuery);
-  const [, setBrowserSearchSkipAutoComplete] = useState(false);
-  const [browserSearchResultGroups, setBrowserSearchResultGroups] = useState<BrowserSearchResultGroupSetting[]>(
-    DEFAULT_BROWSER_SEARCH_RESULT_GROUPS
-  );
-  const [webSearchSuggestionsEnabled, setWebSearchSuggestionsEnabled] = useState(true);
-  const [rootSearchAutocompleteEnabled, setRootSearchAutocompleteEnabled] = useState(true);
+  const [prefs, setPrefs] = useState<LauncherPrefs>(() => launcherPrefs({}));
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
   const [rootSearchRanking, setRootSearchRanking] = useState<RootSearchRankingState>({});
   const rootSearchRankingRef = useRef<RootSearchRankingState>({});
-  const [launcherFileResults, setLauncherFileResults] = useState<IndexedFileSearchResult[]>([]);
-  const [disableFileSearchResults, setDisableFileSearchResults] = useState(false);
-  const [launcherViewMode, setLauncherViewMode] = useState<'expanded' | 'compact'>('expanded');
+  rootSearchRankingRef.current = rootSearchRanking;
+  const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
   const [isCompactCollapsed, setIsCompactCollapsed] = useState(true);
-  const [launcherFileIcons, setLauncherFileIcons] = useState<Record<string, string>>({});
+  const [launcherFileResults, setLauncherFileResults] = useState<IndexedFileSearchResult[]>([]);
+  const [fileIcons, setFileIcons] = useState<Record<string, string>>({});
   const [fileIsDirectoryMap, setFileIsDirectoryMap] = useState<Record<string, boolean>>({});
   const [defaultBrowserIconDataUrl, setDefaultBrowserIconDataUrl] = useState('');
   const [browserAppIconDataUrls, setBrowserAppIconDataUrls] = useState<Record<string, string>>({});
-  const [launcherFooterStatus, setLauncherFooterStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const launcherFooterStatusTimerRef = useRef<number | null>(null);
+  const [footerStatus, setFooterStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const footerStatusTimer = useRef<number>();
   const [fileSearchInitialDetailPath, setFileSearchInitialDetailPath] = useState<string | null>(null);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [navigationStyle, setNavigationStyle] = useState<'vim' | 'macos'>('vim');
-  const [isLoading, setIsLoading] = useState(false);
-  const homeDir = String((window.electron as any).homeDir || '');
-  useEffect(() => {
-    rootSearchRankingRef.current = rootSearchRanking;
-  }, [rootSearchRanking]);
-  const {
-    scriptCommandSetup, scriptCommandOutput,
-    showClipboardManager, clipboardManagerOpenedViaShortcut, showSnippetManager, showNotesSearch, showCanvasSearch, showQuickLinkManager, showFileSearch, showCursorPrompt,
-      showCamera, showSchedule, showWindowManager, showMenuItemSearch, showAppUninstall,   showOnboarding, aiMode,
-    openOnboarding,  openClipboardManager,
-    openSnippetManager, openNotesSearch, openCanvasSearch, openQuickLinkManager, openFileSearch, openCursorPrompt,  openCamera, openSchedule, openWindowManager, openMenuItemSearch, openAppUninstall,
-    setScriptCommandSetup, setScriptCommandOutput,
-    setShowClipboardManager, setClipboardManagerOpenedViaShortcut, setShowSnippetManager, setShowNotesSearch, setShowCanvasSearch, setShowQuickLinkManager, setShowFileSearch, setShowCursorPrompt,
-      setShowCamera, setShowSchedule, setShowWindowManager, setShowMenuItemSearch, setShowAppUninstall,
-    setShowOnboarding, setAiMode,
-  } = useAppViewManager();
-
+  const [quickLinkEditId, setQuickLinkEditId] = useState<string | null>(null);
   const [onboardingRequiresShortcutFix, setOnboardingRequiresShortcutFix] = useState(false);
   const [onboardingHotkeyPresses, setOnboardingHotkeyPresses] = useState(0);
-  const [launcherShortcut, setLauncherShortcut] = useState('Alt+Space');
+  const [menu, setMenu] = useState<{ command: CommandInfo; at?: { x: number; y: number } } | null>(null);
+  const homeDir = String((window.electron as any).homeDir || '');
+  const compact = prefs.launcherViewMode === 'compact';
 
-  const [showActions, setShowActions] = useState(false);
-  const [actionsCommand, setActionsCommand] = useState<CommandInfo | null>(null);
-  const [contextMenu, setContextMenu] = useState<LauncherContextMenuState | null>(null);
-  const [selectedActionIndex, setSelectedActionIndex] = useState(0);
-  const [selectedContextActionIndex, setSelectedContextActionIndex] = useState(0);
-  const [quickLinkEditId, setQuickLinkEditId] = useState<string | null>(null);
-  const [quickLinkDynamicPrompt, setQuickLinkDynamicPrompt] =
-    useState<QuickLinkDynamicPromptState | null>(null);
-  const [selectedTextSnapshot, setSelectedTextSnapshot] = useState('');
-  const [memoryFeedback, setMemoryFeedback] = useState<MemoryFeedback>(null);
-  const [memoryActionLoading, setMemoryActionLoading] = useState(false);
-  const memoryFeedbackTimerRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const {
-    browserResultsViewQuery,
-    setBrowserResultsViewQuery,
-    browserResultsViewScope,
-    setBrowserResultsViewScope,
-    browserResultsViewSelectedIndex,
-    setBrowserResultsViewSelectedIndex,
-
-    browserResultsViewInputRef,
-    bookmarkNicknameInputRef,
-
-    browserResultsViewResults,
-    browserResultsViewSections,
-    selectedBrowserResult,
-
-    browserHistoryProfileOptions,
-    effectiveBrowserHistoryProfileIds,
-    showHistoryProfilePicker,
-    historyProfileFilterLabel,
-    browserAlternateProfileLabel,
-    browserAlternateProfileBrowserId,
-    browserHistoryProfileMenuOpen,
-    setBrowserHistoryProfileMenuOpen,
-    setBrowserHistorySelectedProfileIds,
-
-    browserResultsPlaceholder,
-
-    bookmarkNicknamePrompt,
-    setBookmarkNicknamePrompt,
-    bookmarkNicknameSuggestion,
-    openBookmarkNicknamePrompt,
-    closeBookmarkNicknamePrompt,
-
-    activateBrowserResult,
-    loadMoreBrowserResults,
-    closeBrowserResults,
-
-    isBrowserResultsViewOpen,
-  } = useBrowserResultsController({
-    browserSearch,
-    resultGroups: browserSearchResultGroups,
-    launcherInputRef: inputRef,
-    t,
-  });
-  const submitBrowserSearchRef = useRef<
-    (query: string, options?: Parameters<typeof browserSearch.executeBrowserSearch>[1]) => void | Promise<boolean>
-  >(() => Promise.resolve(false));
-  const isLauncherModeActiveRef = useRef(false);
-  const fileSearchRequestSeqRef = useRef(0);
-  const commandsRef = useRef<CommandInfo[]>([]);
-  const lastCommandsFetchAtRef = useRef(0);
-  const executingCommandRef = useRef(false);
-  const showActionsRef = useRef(false);
-  const showAppUninstallRef = useRef<string | null>(null);
-  const selectedCommandRef = useRef<CommandInfo | null>(null);
-  commandsRef.current = commands;
-
-  const restoreLauncherFocus = useCallback(() => {
-    requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
-  }, []);
-
-  const onExitAiMode = useCallback(() => {
-    if (launcherViewMode === 'compact') {
-      setSearchQuery('');
-      setIsCompactCollapsed(true);
-      window.electron.resizeLauncherWindow(false);
-    }
-    setTimeout(() => inputRef.current?.focus(), 50);
-  }, [launcherViewMode]);
-
-  const {
-    messages: aiMessages, aiStreaming, aiAvailable, aiQuery, setAiQuery,
-    aiResponseRef, aiInputRef, setAiAvailable,
-    conversations: aiConversations, activeConversationId: aiActiveConversationId,
-    startAiChat, sendMessage: aiSendMessage, stopStreaming: aiStopStreaming,
-    newChat: aiNewChat, selectConversation: aiSelectConversation,
-    deleteConversation: aiDeleteConversation, exitAiMode,
-  } = useAiChat({
-    setAiMode,
-    onExitAiMode,
-  });
-
-  const {
-    cursorPromptText, setCursorPromptText,
-    cursorPromptStatus,
-    cursorPromptResult,
-    cursorPromptError,
-    cursorPromptInputRef,
-    submitCursorPrompt, applyCursorPromptResultToEditor,
-    closeCursorPrompt, resetCursorPromptState,
-  } = useCursorPrompt({
-    showCursorPrompt,
-    setShowCursorPrompt,
-    setAiAvailable,
-  });
-
-  const acceptCursorPrompt = applyCursorPromptResultToEditor;
-
   const listRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const actionsOverlayRef = useRef<HTMLDivElement>(null);
-  const contextMenuRef = useRef<HTMLDivElement>(null);
-  const quickLinkDynamicInputRef = useRef<HTMLInputElement>(null);
-  const lastWindowHiddenAtRef = useRef<number>(0);
-  const directLaunchExpansionGuardUntilRef = useRef<number>(0);
-  const pinnedCommandsRef = useRef<string[]>([]);
-  const pinnedFilesRef = useRef<string[]>([]);
-  pinnedCommandsRef.current = pinnedCommands;
-  pinnedFilesRef.current = pinnedFiles;
+  const commandsRef = useRef<CommandInfo[]>([]);
+  commandsRef.current = commands;
+  const lastCommandsFetchAtRef = useRef(0);
+  const lastWindowHiddenAtRef = useRef(0);
+  const directLaunchGuardUntilRef = useRef(0);
+  const popToRootTimeoutMsRef = useRef(DEFAULT_POP_TO_ROOT_TIMEOUT_SECONDS * 1000);
+  const executingCommandRef = useRef(false);
+  const fileSearchSeqRef = useRef(0);
+  const submitBrowserSearchRef = useRef<(query: string, options?: any) => void | Promise<boolean>>(() => Promise.resolve(false));
+
+  const focusSearch = useCallback(() => requestAnimationFrame(() => inputRef.current?.focus()), []);
+  const setCompactCollapsed = useCallback((collapsed: boolean) => {
+    setIsCompactCollapsed(collapsed);
+    void window.electron.resizeLauncherWindow(!collapsed);
+  }, []);
+  const flashFooterStatus = useCallback((type: 'success' | 'error', text: string) => {
+    window.clearTimeout(footerStatusTimer.current);
+    setFooterStatus({ type, text });
+    footerStatusTimer.current = window.setTimeout(() => setFooterStatus(null), 3000);
+  }, []);
+  useEffect(() => () => window.clearTimeout(footerStatusTimer.current), []);
 
   const expandLauncherForDirectLaunch = useCallback(() => {
-    directLaunchExpansionGuardUntilRef.current = Date.now() + DIRECT_LAUNCH_EXPANSION_GUARD_MS;
-    setIsCompactCollapsed(false);
-    void window.electron.resizeLauncherWindow(true);
-
-    // Script direct launches are dispatched with executeJavaScript(),
-    // which can beat the async window-shown IPC reset. Retry briefly so the
-    // direct launch remains expanded regardless of delivery order.
-    [0, 80, 180].forEach((delayMs) => {
-      window.setTimeout(() => {
-        if (Date.now() > directLaunchExpansionGuardUntilRef.current) return;
-        setIsCompactCollapsed(false);
-        void window.electron.resizeLauncherWindow(true);
-      }, delayMs);
+    directLaunchGuardUntilRef.current = Date.now() + DIRECT_LAUNCH_EXPANSION_GUARD_MS;
+    // Script direct launches can beat the window-shown reset; retry briefly so they stay expanded.
+    [undefined, 0, 80, 180].forEach((delay) => {
+      const expand = () => { if (Date.now() <= directLaunchGuardUntilRef.current) setCompactCollapsed(false); };
+      if (delay === undefined) expand(); else window.setTimeout(expand, delay);
     });
-  }, []);
+  }, [setCompactCollapsed]);
 
-  const {
-    webSearchQuery,
-    setWebSearchQuery,
-    webSearchSelectedIndex,
-    setWebSearchSelectedIndex,
-
-    webSearchInputRef,
-    webSearchBangInputRef,
-
-    webSearchDefaultBangKey,
-    webSearchBangUsage,
-    webSearchShowHiddenBangs,
-
-    effectiveSearchBangs,
-    enabledSearchBangs,
-    rootBangState,
-    rootWebSearchSuggestions,
-
-    webSearchResults,
-    visibleWebSearchSections,
-    selectedWebSearchResult,
-    isWebSearchBangManager,
-    activeWebSearchBang,
-
-    webSearchBangPrompt,
-    setWebSearchBangPrompt,
-    webSearchCustomBangPrompt,
-    setWebSearchCustomBangPrompt,
-
-    openWebSearchMode,
-    closeWebSearch,
-    activateWebSearchResult,
-    loadMoreWebSearchResults,
-
-    openWebSearchBangPrompt,
-    saveWebSearchBangAliases,
-    toggleWebSearchBangDisabled,
-    toggleWebSearchShowHidden,
-
-    openWebSearchCustomBangPrompt,
-    closeWebSearchCustomBangPrompt,
-    saveWebSearchCustomBang,
-
-    hydrateWebSearchSettings,
-  } = useWebSearchController({
+  const browserSearch = useBrowserSearch(searchQuery);
+  const browserResults = useBrowserResultsController({ browserSearch, resultGroups: prefs.resultGroups, launcherInputRef: inputRef, t });
+  const onExitAiMode = useCallback(() => {
+    if (compact) { setSearchQuery(''); setCompactCollapsed(true); }
+    setTimeout(() => inputRef.current?.focus(), 50);
+  }, [compact, setCompactCollapsed]);
+  const ai = useAiChat({ setAiMode: views.setAiMode, onExitAiMode });
+  const prompt = useCursorPrompt({ showCursorPrompt: views.showCursorPrompt, setShowCursorPrompt: views.setShowCursorPrompt, setAiAvailable: ai.setAiAvailable });
+  const web = useWebSearchController({
     launcherInputRef: inputRef,
     expandLauncherForDirectLaunch,
     submitBrowserSearchRef,
     setLauncherSearchQuery: setSearchQuery,
     setLauncherSelectedIndex: setSelectedIndex,
     rootSearchQuery: deferredSearchQuery,
-    aiMode,
+    aiMode: views.aiMode,
     t,
     browserSearchEnabled: browserSearch.enabled,
   });
 
-  // Configurable timeout (ms) before the launcher resets to root search after
-  // it has been hidden. Synced from settings.popToRootSearchTimeoutSeconds.
-  // 0 = reset immediately on every reopen.
-  const popToRootTimeoutMsRef = useRef<number>(DEFAULT_POP_TO_ROOT_TIMEOUT_SECONDS * 1000);
-  const hasPersistableView = Boolean(
-    showClipboardManager ||
-    showSnippetManager ||
-    showQuickLinkManager ||
-    showFileSearch ||
-    showNotesSearch ||
-    showCanvasSearch ||
-    isBrowserResultsViewOpen ||
-    webSearchQuery !== null ||
-    showCamera ||
-    showSchedule ||
-    showAppUninstall
-  );
-
-  const closeClipboardView = useCallback(() => {
-    setShowClipboardManager(false);
-    setClipboardManagerOpenedViaShortcut(false);
-  }, [setShowClipboardManager, setClipboardManagerOpenedViaShortcut]);
+  const closeClipboardView = useCallback(() => views.close('showClipboardManager', 'clipboardManagerOpenedViaShortcut'), [views.close]);
   const { clipboardViewKey, handleClipboardSessionEnded } = useClipboardSession(closeClipboardView);
-
-  const cursorPromptPortalTarget = useDetachedPortalWindow(showCursorPrompt, {
-    name: 'supercmd-prompt-window',
-    title: 'Griff Prompt',
-    width: 500,
-    height: 132,
-    anchor: 'caret',
-    onClosed: () => {
-      setShowCursorPrompt(false);
-    },
+  const cursorPromptPortal = useDetachedPortalWindow(views.showCursorPrompt, {
+    name: 'supercmd-prompt-window', title: 'Griff Prompt', width: 500, height: 132, anchor: 'caret', onClosed: () => views.setShowCursorPrompt(false),
+  });
+  const windowManagerPortal = useDetachedPortalWindow(views.showWindowManager, {
+    name: 'supercmd-window-manager-window', title: 'Griff Window Manager', width: 380, height: 276, anchor: 'bottom-right', onClosed: () => views.setShowWindowManager(false),
   });
 
-  const windowManagerPortalTarget = useDetachedPortalWindow(showWindowManager, {
-    name: 'supercmd-window-manager-window',
-    title: 'Griff Window Manager',
-    width: 380,
-    height: 276,
-    anchor: 'bottom-right',
-    onClosed: () => {
-      setShowWindowManager(false);
-    },
-  });
+  // ─── Settings ────────────────────────────────────────────────────
 
-  const showLauncherFooterStatus = useCallback((type: 'success' | 'error', text: string, durationMs = 3000) => {
-    if (launcherFooterStatusTimerRef.current !== null) {
-      window.clearTimeout(launcherFooterStatusTimerRef.current);
-      launcherFooterStatusTimerRef.current = null;
-    }
-    setLauncherFooterStatus({ type, text });
-    launcherFooterStatusTimerRef.current = window.setTimeout(() => {
-      setLauncherFooterStatus(null);
-      launcherFooterStatusTimerRef.current = null;
-    }, durationMs);
-  }, []);
-
-  const showMemoryFeedback = useCallback((type: 'success' | 'error', text: string) => {
-    if (memoryFeedbackTimerRef.current !== null) {
-      window.clearTimeout(memoryFeedbackTimerRef.current);
-      memoryFeedbackTimerRef.current = null;
-    }
-    setMemoryFeedback({ type, text });
-    memoryFeedbackTimerRef.current = window.setTimeout(() => {
-      setMemoryFeedback(null);
-      memoryFeedbackTimerRef.current = null;
-    }, 2800);
-  }, []);
-
-  const refreshSelectedTextSnapshot = useCallback(async () => {
-    try {
-      const selected = String(await window.electron.getSelectedTextStrict() || '').trim();
-      setSelectedTextSnapshot(selected);
-    } catch {
-      setSelectedTextSnapshot('');
-    }
-  }, []);
+  const applySettings = useCallback((settings: Partial<AppSettings>) => {
+    setPrefs(launcherPrefs(settings));
+    setRootSearchRanking(settings.rootSearchRanking || {});
+    web.hydrateWebSearchSettings(settings as AppSettings);
+    applyAppFontSize(settings.fontSize);
+    applyUiStyle(settings.uiStyle || 'default');
+    applyBaseColor(settings.baseColor || '#101113');
+    const seconds = Number(settings.popToRootSearchTimeoutSeconds);
+    popToRootTimeoutMsRef.current = (Number.isFinite(seconds) ? Math.max(0, seconds) : DEFAULT_POP_TO_ROOT_TIMEOUT_SECONDS) * 1000;
+  }, [web.hydrateWebSearchSettings]);
 
   const loadLauncherPreferences = useCallback(async () => {
     try {
       const settings = (await window.electron.getSettings()) as AppSettings;
       const shortcutStatus = await window.electron.getGlobalShortcutStatus();
-      setPinnedCommands(settings.pinnedCommands || []);
-      setPinnedFiles(
-        Array.isArray(settings.pinnedFiles)
-          ? settings.pinnedFiles.map((p) => String(p || '').trim()).filter(Boolean)
-          : []
-      );
-      setRecentCommands(settings.recentCommands || []);
-      setRecentCommandLaunchCounts(
-        Object.entries(settings.recentCommandLaunchCounts || {}).reduce((acc, [commandId, launchCount]) => {
-          const normalizedCommandId = String(commandId || '').trim();
-          const normalizedLaunchCount = Math.floor(Number(launchCount));
-          if (!normalizedCommandId || !Number.isFinite(normalizedLaunchCount) || normalizedLaunchCount <= 0) {
-            return acc;
-          }
-          acc[normalizedCommandId] = normalizedLaunchCount;
-          return acc;
-        }, {} as Record<string, number>)
-      );
-      setCommandAliases(
-        Object.entries(settings.commandAliases || {}).reduce((acc, [commandId, alias]) => {
-          const normalizedCommandId = String(commandId || '').trim();
-          const normalizedAlias = String(alias || '').trim();
-          if (!normalizedCommandId || !normalizedAlias) return acc;
-          acc[normalizedCommandId] = normalizedAlias;
-          return acc;
-        }, {} as Record<string, string>)
-      );
-      setCommandHotkeys(
-        Object.entries(settings.commandHotkeys || {}).reduce((acc, [commandId, hotkey]) => {
-          const normalizedCommandId = String(commandId || '').trim();
-          const normalizedHotkey = String(hotkey || '').trim();
-          if (!normalizedCommandId || !normalizedHotkey) return acc;
-          acc[normalizedCommandId] = normalizedHotkey;
-          return acc;
-        }, {} as Record<string, string>)
-      );
-      setLauncherShortcut(settings.globalShortcut || 'Alt+Space');
-      setBrowserSearchResultGroups(normalizeBrowserSearchResultGroups(settings.browserSearch?.resultGroups));
-      setWebSearchSuggestionsEnabled(settings.browserSearch?.webSearchSuggestionsEnabled !== false);
-      setRootSearchAutocompleteEnabled(settings.rootSearchAutocompleteEnabled !== false);
-      setRootSearchRanking(settings.rootSearchRanking || {});
-      hydrateWebSearchSettings(settings);
-
-      setLauncherBackgroundImagePath(String(settings.launcherBackgroundImagePath || ''));
-      setLauncherBackgroundImageEverywhere(Boolean(settings.launcherBackgroundImageEverywhere));
-      setLauncherBackgroundImageBlurPercent(
-        clampLauncherBackgroundPercent(
-          settings.launcherBackgroundImageBlurPercent,
-          DEFAULT_LAUNCHER_BACKGROUND_BLUR_PERCENT
-        )
-      );
-      setLauncherBackgroundImageOpacityPercent(
-        clampLauncherBackgroundPercent(
-          settings.launcherBackgroundImageOpacityPercent,
-          DEFAULT_LAUNCHER_BACKGROUND_OPACITY_PERCENT
-        )
-      );
-      setDisableFileSearchResults(Boolean(settings.disableFileSearchResults));
-      setLauncherViewMode(settings.launcherViewMode || 'expanded');
-      applyAppFontSize(settings.fontSize);
-      applyUiStyle(settings.uiStyle || 'default');
-      applyBaseColor(settings.baseColor || '#101113');
-      setNavigationStyle(settings.navigationStyle === 'macos' ? 'macos' : 'vim');
-      // Load auto-quit app paths
-      const aqApps = settings.autoQuitApps || [];
-      setAutoQuitAppPaths(new Set(aqApps.map((a: any) => a.appPath)));
-      const popToRootSeconds = Number(settings.popToRootSearchTimeoutSeconds);
-      popToRootTimeoutMsRef.current = (Number.isFinite(popToRootSeconds) ? Math.max(0, popToRootSeconds) : DEFAULT_POP_TO_ROOT_TIMEOUT_SECONDS) * 1000;
-      const shouldShowOnboarding = !settings.hasSeenOnboarding;
-      setShowOnboarding(shouldShowOnboarding);
-      setOnboardingRequiresShortcutFix(shouldShowOnboarding && !shortcutStatus.ok);
-    } catch (e) {
-      console.error('Failed to load launcher preferences:', e);
-      setPinnedCommands([]);
-      setPinnedFiles([]);
-      setRecentCommands([]);
-      setRecentCommandLaunchCounts({});
-      setCommandAliases({});
-      setCommandHotkeys({});
-      setLauncherShortcut('Alt+Space');
-      setWebSearchSuggestionsEnabled(true);
-      setRootSearchRanking({});
-
-      setLauncherBackgroundImagePath('');
-      setLauncherBackgroundImageEverywhere(false);
-      setLauncherBackgroundImageBlurPercent(DEFAULT_LAUNCHER_BACKGROUND_BLUR_PERCENT);
-      setLauncherBackgroundImageOpacityPercent(DEFAULT_LAUNCHER_BACKGROUND_OPACITY_PERCENT);
-      applyAppFontSize(getDefaultAppFontSize());
-      applyUiStyle('default');
-      applyBaseColor('#101113');
-      setShowOnboarding(false);
+      applySettings(settings);
+      views.setShowOnboarding(!settings.hasSeenOnboarding);
+      setOnboardingRequiresShortcutFix(!settings.hasSeenOnboarding && !shortcutStatus.ok);
+    } catch (error) {
+      console.error('Failed to load launcher preferences:', error);
+      applySettings({});
+      views.setShowOnboarding(false);
       setOnboardingRequiresShortcutFix(false);
     }
-  }, [hydrateWebSearchSettings]);
+  }, [applySettings]);
+  useEffect(() => window.electron.onSettingsUpdated?.((settings: AppSettings) => applySettings(settings)), [applySettings]);
+
+  const savePrefs = useCallback(async (patch: SavedPrefs) => {
+    setPrefs((current) => ({ ...current, ...patch }));
+    await window.electron.saveSettings(patch);
+  }, []);
 
   const fetchCommands = useCallback(async (options?: { showLoading?: boolean }) => {
-    const shouldShowLoading = options?.showLoading ?? commandsRef.current.length === 0;
-    if (shouldShowLoading) {
-      setIsLoading(true);
-    }
+    const showLoading = options?.showLoading ?? commandsRef.current.length === 0;
+    if (showLoading) setIsLoading(true);
     try {
-      const fetchedCommands = await window.electron.getCommands();
-      for (const cmd of fetchedCommands) {
-        if (cmd.iconDataUrl) {
-          const cached = _commandIconCache.get(cmd.id);
-          if (cached !== undefined) {
-            cmd.iconDataUrl = cached;
-          } else {
-            _commandIconCache.set(cmd.id, cmd.iconDataUrl);
-          }
-        }
+      const fetched = await window.electron.getCommands();
+      for (const command of fetched) {
+        if (!command.iconDataUrl) continue;
+        const cached = commandIconCache.get(command.id);
+        if (cached !== undefined) command.iconDataUrl = cached;
+        else commandIconCache.set(command.id, command.iconDataUrl);
       }
-      setCommands(fetchedCommands);
+      setCommands(fetched);
       lastCommandsFetchAtRef.current = Date.now();
     } catch (error) {
       console.error('Failed to fetch commands:', error);
     } finally {
-      if (shouldShowLoading) {
-        setIsLoading(false);
-      }
+      if (showLoading) setIsLoading(false);
     }
   }, []);
 
-  // Mount-only initial load — must NOT re-run when callbacks are recreated
-  // or the loading flash triggers on every aiStreaming state change.
+  // Mount only: re-running on callback changes would flash the loading state.
   useEffect(() => {
-    fetchCommands({ showLoading: false });
-    loadLauncherPreferences();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    const cleanupWindowHidden = window.electron.onWindowHidden(() => {
-      lastWindowHiddenAtRef.current = Date.now();
-      setSearchQuery('');
-      setSelectedIndex(0);
-    });
-    return cleanupWindowHidden;
-  }, []);
-
-  useEffect(() => {
-    const cleanup = window.electron.onCommandsUpdated?.(() => {
-      fetchCommands({ showLoading: false });
-    });
-    return cleanup;
-  }, [fetchCommands]);
-
-  useLauncherWindowShownHandler({
-    hasPersistableView,
-    directLaunchExpansionGuardUntilRef,
-    popToRootTimeoutMsRef,
-    lastWindowHiddenAtRef,
-    commandsRef,
-    lastCommandsFetchAtRef,
-    inputRef,
-
-    expandLauncherForDirectLaunch,
-    exitAiMode,
-    resetCursorPromptState,
-    fetchCommands,
-    loadLauncherPreferences,
-
-    openCursorPrompt,
-    openClipboardManager,
-    openSnippetManager,
-    openNotesSearch,
-    openCanvasSearch,
-    openQuickLinkManager,
-    openFileSearch,
-    openSchedule,
-    openCamera,
-    openOnboarding,
-    setAiAvailable,
-    setSelectedTextSnapshot,
-    setMemoryFeedback,
-    setMemoryActionLoading,
-    setShowCursorPrompt,
-
-    setShowCamera,
-    setShowWindowManager,
-    setShowQuickLinkManager,
-    setScriptCommandSetup,
-    setScriptCommandOutput,
-    setBrowserResultsViewQuery,
-    setShowSnippetManager,
-    setShowFileSearch,
-    setShowClipboardManager,
-    setBrowserResultsViewScope,
-    setBrowserHistoryProfileMenuOpen,
-    setShowActions,
-    setContextMenu,
-    setShowNotesSearch,
-    setShowCanvasSearch,
-
-    setShowSchedule,
-
-    setIsCompactCollapsed,
-    refreshBrowserOpenTabs: browserSearch.refreshOpenTabs,
-    refreshBrowserEntries: browserSearch.refreshBrowserEntries,
-    refreshBrowserEntriesIfStale: browserSearch.refreshBrowserEntriesIfStale,
-  });
-
-  useEffect(() => {
-    const cleanupSelectionSnapshotUpdated = window.electron.onSelectionSnapshotUpdated((payload) => {
-      setSelectedTextSnapshot(String(payload?.selectedTextSnapshot || '').trim());
-    });
-    return cleanupSelectionSnapshotUpdated;
-  }, []);
-
-  useEffect(() => {
-    const cleanup = window.electron.onSettingsUpdated?.((settings: AppSettings) => {
-      applyAppFontSize(settings.fontSize);
-      applyUiStyle(settings.uiStyle || 'default');
-      applyBaseColor(settings.baseColor || '#101113');
-      setLauncherBackgroundImagePath(String(settings.launcherBackgroundImagePath || ''));
-      setLauncherBackgroundImageEverywhere(Boolean(settings.launcherBackgroundImageEverywhere));
-      setLauncherBackgroundImageBlurPercent(
-        clampLauncherBackgroundPercent(
-          settings.launcherBackgroundImageBlurPercent,
-          DEFAULT_LAUNCHER_BACKGROUND_BLUR_PERCENT
-        )
-      );
-      setLauncherBackgroundImageOpacityPercent(
-        clampLauncherBackgroundPercent(
-          settings.launcherBackgroundImageOpacityPercent,
-          DEFAULT_LAUNCHER_BACKGROUND_OPACITY_PERCENT
-        )
-      );
-      setLauncherShortcut(settings.globalShortcut || 'Alt+Space');
-      setBrowserSearchResultGroups(normalizeBrowserSearchResultGroups(settings.browserSearch?.resultGroups));
-      setWebSearchSuggestionsEnabled(settings.browserSearch?.webSearchSuggestionsEnabled !== false);
-      setRootSearchAutocompleteEnabled(settings.rootSearchAutocompleteEnabled !== false);
-      setRootSearchRanking(settings.rootSearchRanking || {});
-      hydrateWebSearchSettings(settings);
-      setDisableFileSearchResults(Boolean(settings.disableFileSearchResults));
-      setNavigationStyle(settings.navigationStyle === 'macos' ? 'macos' : 'vim');
-      const popToRootSeconds = Number(settings.popToRootSearchTimeoutSeconds);
-      popToRootTimeoutMsRef.current = (Number.isFinite(popToRootSeconds) ? Math.max(0, popToRootSeconds) : DEFAULT_POP_TO_ROOT_TIMEOUT_SECONDS) * 1000;
-    });
-    return cleanup;
-  }, [hydrateWebSearchSettings]);
-
-  // Onboarding is intentionally always shown in dark mode for consistent
-  // contrast and readability, independent of the user's regular theme.
-  useEffect(() => {
-    setForcedTheme(showOnboarding ? 'dark' : null, false);
-    if (!showOnboarding) {
-      refreshThemeFromStorage(false);
-      return;
-    }
-  }, [showOnboarding]);
-
-  useEffect(() => {
-    const onRunScript = (event: Event) => {
-      const custom = event as CustomEvent<{
-        commandId?: string;
-        arguments?: string[];
-      }>;
-      const commandId = String(custom.detail?.commandId || '').trim();
-      if (!commandId) return;
-      void (async () => {
-        let command = commands.find((cmd) => cmd.id === commandId && cmd.category === 'script');
-        if (!command) {
-          const all = await window.electron.getAllCommands();
-          command = all.find((cmd) => cmd.id === commandId && cmd.category === 'script');
-        }
-        if (!command) return;
-        const values = toScriptArgumentMapFromArray(command, custom.detail?.arguments || []);
-        writeJsonObject(getScriptCmdArgsKey(command.id), values);
-        const result = await window.electron.runScriptCommand({
-          commandId: command.id,
-          arguments: values,
-          background: false,
-        });
-        if (!result) return;
-        if (result.needsArguments) {
-          expandLauncherForDirectLaunch();
-          setShowFileSearch(false);
-          setScriptCommandSetup({
-            command,
-            values: { ...values },
-          });
-          return;
-        }
-        if (result.mode === 'fullOutput') {
-          expandLauncherForDirectLaunch();
-          setShowFileSearch(false);
-          setScriptCommandOutput({
-            command,
-            output: String(result.output || result.stdout || result.stderr || '').trim(),
-            exitCode: Number(result.exitCode || 0),
-          });
-          return;
-        }
-        if (result.mode === 'inline') {
-          await fetchCommands();
-        } else {
-                    // Silent/default mode: hide the launcher window so focus returns to the user's active app.
-                    // Mirrors the behaviour of useLauncherCommandExecution (background:false path).
-                    void window.electron.hideWindow();
-        }
-      })();
-    };
-    window.addEventListener('sc-run-script-command', onRunScript as EventListener);
-    return () => window.removeEventListener('sc-run-script-command', onRunScript as EventListener);
-  }, [commands, expandLauncherForDirectLaunch, fetchCommands]);
-
-  useBackgroundRefresh({
-    commands,
-    fetchCommands,
-  });
-
-  useEffect(() => {
+    void fetchCommands({ showLoading: false });
+    void loadLauncherPreferences();
     inputRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    void refreshSelectedTextSnapshot();
-  }, [refreshSelectedTextSnapshot]);
-
-  const saveLauncherPreferences = useCallback(
-    async (next: { pinnedCommands?: string[]; pinnedFiles?: string[]; recentCommands?: string[]; recentCommandLaunchCounts?: Record<string, number> }) => {
-      const patch: Partial<AppSettings> = {};
-      if (next.pinnedCommands) patch.pinnedCommands = next.pinnedCommands;
-      if (next.pinnedFiles) patch.pinnedFiles = next.pinnedFiles;
-      if (next.recentCommands) patch.recentCommands = next.recentCommands;
-      if (next.recentCommandLaunchCounts) patch.recentCommandLaunchCounts = next.recentCommandLaunchCounts;
-      if (Object.keys(patch).length > 0) {
-        await window.electron.saveSettings(patch);
-      }
-    },
-    []
-  );
-
-  const updateRecentCommands = useCallback(
-    async (commandId: string) => {
-      const updated = [
-        commandId,
-        ...recentCommands.filter((id) => id !== commandId),
-      ].slice(0, MAX_RECENT_COMMANDS);
-      const updatedLaunchCounts = {
-        ...recentCommandLaunchCounts,
-        [commandId]: (recentCommandLaunchCounts[commandId] || 0) + 1,
-      };
-      setRecentCommands(updated);
-      setRecentCommandLaunchCounts(updatedLaunchCounts);
-      await saveLauncherPreferences({
-        recentCommands: updated,
-        recentCommandLaunchCounts: updatedLaunchCounts,
-      });
-    },
-    [recentCommands, recentCommandLaunchCounts, saveLauncherPreferences]
-  );
-
-  const updatePinnedCommands = useCallback(
-    async (nextPinned: string[]) => {
-      setPinnedCommands(nextPinned);
-      await saveLauncherPreferences({ pinnedCommands: nextPinned });
-    },
-    [saveLauncherPreferences]
-  );
-
-  const pinToggleForCommand = useCallback(
-    async (command: CommandInfo) => {
-      console.log('[PIN-TOGGLE] called for command:', command?.id, command?.name);
-      const currentPinned = pinnedCommandsRef.current;
-      const exists = currentPinned.includes(command.id);
-      console.log('[PIN-TOGGLE] currentPinned:', currentPinned, 'exists:', exists);
-      if (exists) {
-        await updatePinnedCommands(
-          currentPinned.filter((id) => id !== command.id)
-        );
-      } else {
-        await updatePinnedCommands([command.id, ...currentPinned]);
-      }
-      console.log('[PIN-TOGGLE] done, new pinned:', pinnedCommandsRef.current);
-    },
-    [updatePinnedCommands]
-  );
-
-  const updatePinnedFiles = useCallback(
-    async (nextPinned: string[]) => {
-      setPinnedFiles(nextPinned);
-      await saveLauncherPreferences({ pinnedFiles: nextPinned });
-    },
-    [saveLauncherPreferences]
-  );
-
-  const pinToggleForFile = useCallback(
-    async (filePath: string) => {
-      const normalized = String(filePath || '').trim();
-      if (!normalized) return;
-      const currentPinned = pinnedFilesRef.current;
-      const exists = currentPinned.includes(normalized);
-      const name = getFileBasename(normalized) || normalized;
-      let isDirectory = Boolean(fileIsDirectoryMap[normalized]);
-      if (fileIsDirectoryMap[normalized] === undefined) {
-        try {
-          const stat = window.electron.statSync(normalized);
-          if (stat && stat.exists) isDirectory = Boolean(stat.isDirectory);
-        } catch {
-          // ignore
-        }
-      }
-      const kindLabel = isDirectory ? 'folder' : 'file';
-      if (exists) {
-        await updatePinnedFiles(currentPinned.filter((p) => p !== normalized));
-        showLauncherFooterStatus('success', `Unpinned ${kindLabel} "${name}"`);
-      } else {
-        await updatePinnedFiles([normalized, ...currentPinned]);
-        showLauncherFooterStatus('success', `Pinned ${kindLabel} "${name}"`);
-      }
-    },
-    [updatePinnedFiles, fileIsDirectoryMap, showLauncherFooterStatus]
-  );
-
-  const disableCommand = useCallback(
-    async (command: CommandInfo) => {
-      await window.electron.toggleCommandEnabled(command.id, false);
-      await updatePinnedCommands(pinnedCommands.filter((id) => id !== command.id));
-      const nextRecent = recentCommands.filter((id) => id !== command.id);
-      const { [command.id]: _removed, ...nextLaunchCounts } = recentCommandLaunchCounts;
-      setRecentCommands(nextRecent);
-      setRecentCommandLaunchCounts(nextLaunchCounts);
-      await saveLauncherPreferences({
-        recentCommands: nextRecent,
-        recentCommandLaunchCounts: nextLaunchCounts,
-      });
-      await fetchCommands();
-    },
-    [
-      pinnedCommands,
-      recentCommands,
-      recentCommandLaunchCounts,
-      updatePinnedCommands,
-      saveLauncherPreferences,
-      fetchCommands,
-    ]
-  );
-
-  const movePinnedCommand = useCallback(
-    async (command: CommandInfo, direction: 'up' | 'down') => {
-      const idx = pinnedCommands.indexOf(command.id);
-      if (idx === -1) return;
-      const target = direction === 'up' ? idx - 1 : idx + 1;
-      if (target < 0 || target >= pinnedCommands.length) return;
-      const next = [...pinnedCommands];
-      const [item] = next.splice(idx, 1);
-      next.splice(target, 0, item);
-      await updatePinnedCommands(next);
-    },
-    [pinnedCommands, updatePinnedCommands]
-  );
-
-  useEffect(() => {
-    if (!contextMenu) return;
-    const onMouseDown = (e: MouseEvent) => {
-      // If the click is inside the context menu panel, don't dismiss —
-      // the action item's onClick needs to fire first (mousedown precedes click).
-      if (contextMenuRef.current?.contains(e.target as Node)) return;
-      setContextMenu(null);
-    };
-    window.addEventListener('mousedown', onMouseDown);
-    return () => window.removeEventListener('mousedown', onMouseDown);
-  }, [contextMenu]);
-
-  useEffect(() => {
-    if (!showActions) return;
-    setSelectedActionIndex(0);
-    setTimeout(() => actionsOverlayRef.current?.focus(), 0);
-  }, [showActions]);
-
-  useEffect(() => {
-    showActionsRef.current = showActions;
-    showAppUninstallRef.current = showAppUninstall;
-    if (!showActions) {
-      setActionsCommand(null);
-    }
-  }, [showActions, showAppUninstall]);
-
-  useEffect(() => {
-    if (!contextMenu) return;
-    setSelectedContextActionIndex(0);
-    setTimeout(() => contextMenuRef.current?.focus(), 0);
-  }, [contextMenu]);
-
-  useEffect(() => {
-    if (!showActions && !contextMenu && !quickLinkDynamicPrompt && !bookmarkNicknamePrompt && !aiMode && !showClipboardManager && !showSnippetManager && !showNotesSearch && !showQuickLinkManager && !showFileSearch && !showMenuItemSearch && !showCursorPrompt && !showCamera && !showSchedule && !showWindowManager && !showAppUninstall && !showOnboarding && browserResultsViewQuery === null && webSearchQuery === null) {
-      restoreLauncherFocus();
-    }
-  }, [showActions, contextMenu, quickLinkDynamicPrompt, bookmarkNicknamePrompt, aiMode, showClipboardManager, showSnippetManager, showNotesSearch, showQuickLinkManager, showFileSearch, showMenuItemSearch, showCursorPrompt,   showCamera, showSchedule, showWindowManager, showAppUninstall, showOnboarding,  browserResultsViewQuery, webSearchQuery, restoreLauncherFocus]);
-
-  const isLauncherModeActive =
-    !showActions &&
-    !contextMenu &&
-    !quickLinkDynamicPrompt &&
-    !bookmarkNicknamePrompt &&
-    !aiMode &&
-    !showClipboardManager &&
-    !showSnippetManager &&
-    !showNotesSearch &&
-    !showCanvasSearch &&
-    browserResultsViewQuery === null &&
-    webSearchQuery === null &&
-    !showQuickLinkManager &&
-    !showFileSearch &&
-    !showCursorPrompt &&
-    !showCamera &&
-    !showSchedule &&
-    !showWindowManager &&
-    !showMenuItemSearch &&
-    !showOnboarding ;
-  isLauncherModeActiveRef.current = isLauncherModeActive;
-  const shouldKeepLauncherSearchResults =
-    isLauncherModeActive || showActions || Boolean(contextMenu);
-
-  useEffect(() => {
-    if (launcherViewMode !== 'compact' || isLauncherModeActive) return;
-    setIsCompactCollapsed(false);
-    void window.electron.resizeLauncherWindow(true);
-  }, [isLauncherModeActive, launcherViewMode]);
-
-  useEffect(() => {
-    fileSearchRequestSeqRef.current += 1;
-    const requestSeq = fileSearchRequestSeqRef.current;
-    const trimmed = searchQuery.trim();
-    const pathLikeQuery = isPathLikeLauncherFileQuery(trimmed);
-    const terms = pathLikeQuery ? [] : getLauncherFileSearchTerms(trimmed);
-    const minimumQueryLength = pathLikeQuery ? 1 : MIN_LAUNCHER_FILE_QUERY_LENGTH;
-
-    if (disableFileSearchResults || !shouldKeepLauncherSearchResults || trimmed.length < minimumQueryLength) {
-      setLauncherFileResults([]);
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          let candidates = await window.electron.searchIndexedFiles(trimmed, { limit: MAX_LAUNCHER_FILE_CANDIDATE_RESULTS });
-          if (fileSearchRequestSeqRef.current !== requestSeq) return;
-
-          if (candidates.length === 0) {
-            const status = await window.electron.getFileSearchIndexStatus().catch(() => null);
-            if (fileSearchRequestSeqRef.current !== requestSeq) return;
-
-            if (status && !status.ready && !status.indexing) {
-              await window.electron.refreshFileSearchIndex('launcher-query').catch(() => null);
-            }
-
-            if (status && (!status.ready || status.indexing)) {
-              await new Promise((resolve) => window.setTimeout(resolve, 220));
-              if (fileSearchRequestSeqRef.current !== requestSeq) return;
-              candidates = await window.electron.searchIndexedFiles(trimmed, { limit: MAX_LAUNCHER_FILE_CANDIDATE_RESULTS });
-            }
-          }
-
-          const seenPaths = new Set<string>();
-          const results: IndexedFileSearchResult[] = [];
-          for (const candidate of candidates) {
-            const candidatePath = String(candidate?.path || '').trim();
-            if (!candidatePath || seenPaths.has(candidatePath)) continue;
-            if (pathLikeQuery) {
-              if (!matchesLauncherPathQuery(candidatePath, trimmed, homeDir)) continue;
-            } else {
-              const candidateName = String(candidate?.name || '');
-              if (!matchesLauncherFileNameTerms(candidateName, terms)) {
-                const normalizedCandidateText = normalizeLauncherFileSearchText([
-                  candidateName,
-                  candidatePath,
-                  String(candidate?.parentPath || ''),
-                  String(candidate?.displayPath || ''),
-                ].join(' '));
-                if (!terms.every((term) => normalizedCandidateText.includes(term))) continue;
-              }
-            }
-            seenPaths.add(candidatePath);
-            results.push(candidate);
-            if (results.length >= MAX_LAUNCHER_FILE_RESULTS) break;
-          }
-
-          if (fileSearchRequestSeqRef.current !== requestSeq) return;
-          setLauncherFileResults(results);
-
-          const iconTargets = results.slice(0, MAX_LAUNCHER_FILE_RESULT_ICONS);
-          const iconEntries = await Promise.all(
-            iconTargets.map(async (result) => {
-              try {
-                const dataUrl = await window.electron.getFileIconDataUrl(result.path, 20);
-                return [result.path, dataUrl || ''] as const;
-              } catch {
-                return [result.path, ''] as const;
-              }
-            })
-          );
-          if (fileSearchRequestSeqRef.current !== requestSeq) return;
-          setLauncherFileIcons((prev) => {
-            const next = { ...prev };
-            for (const [targetPath, icon] of iconEntries) {
-              if (icon) next[targetPath] = icon;
-            }
-            return next;
-          });
-        } catch (error) {
-          console.error('Failed to search indexed files for launcher:', error);
-          if (fileSearchRequestSeqRef.current === requestSeq) {
-            setLauncherFileResults([]);
-          }
-        }
-      })();
-    }, 110);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [searchQuery, shouldKeepLauncherSearchResults, homeDir, disableFileSearchResults]);
-
-  useEffect(() => {
-    if (!isLauncherModeActive) return;
-    const onWindowKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      if (showAppUninstallRef.current) return;
-      if (!e.metaKey || String(e.key || '').toLowerCase() !== 'k' || e.repeat) return;
-
-      const target = e.target as HTMLElement | null;
-      const active = document.activeElement as HTMLElement | null;
-      const searchInput = inputRef.current;
-      if (searchInput && (target === searchInput || active === searchInput)) return;
-
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
-
-      e.preventDefault();
-      e.stopPropagation();
-      if (showActionsRef.current) {
-        setShowActions(false);
-        return;
-      }
-
-      const command = selectedCommandRef.current;
-      if (!command) return;
-      setContextMenu(null);
-      setActionsCommand(command);
-      setSelectedActionIndex(0);
-      setShowActions(true);
-    };
-
-    window.addEventListener('keydown', onWindowKeyDown, true);
-    return () => window.removeEventListener('keydown', onWindowKeyDown, true);
-  }, [isLauncherModeActive]);
-
-  useEffect(() => {
-    return () => {
-      if (memoryFeedbackTimerRef.current !== null) {
-        window.clearTimeout(memoryFeedbackTimerRef.current);
-        memoryFeedbackTimerRef.current = null;
-      }
-      if (launcherFooterStatusTimerRef.current !== null) {
-        window.clearTimeout(launcherFooterStatusTimerRef.current);
-        launcherFooterStatusTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (pinnedFiles.length === 0) return;
-    let cancelled = false;
-    (async () => {
-      const missing = pinnedFiles.filter((p) => !launcherFileIcons[p]);
-      if (missing.length === 0) return;
-      const entries = await Promise.all(
-        missing.map(async (filePath) => {
-          try {
-            const dataUrl = await window.electron.getFileIconDataUrl(filePath, 20);
-            return [filePath, dataUrl || ''] as const;
-          } catch {
-            return [filePath, ''] as const;
-          }
-        })
-      );
-      if (cancelled) return;
-      setLauncherFileIcons((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        for (const [filePath, icon] of entries) {
-          if (icon && !next[filePath]) {
-            next[filePath] = icon;
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [pinnedFiles, launcherFileIcons]);
-
-  useEffect(() => {
-    const pending: Array<[string, boolean]> = [];
-    for (const result of launcherFileResults) {
-      const path = String(result?.path || '').trim();
-      if (!path) continue;
-      if (fileIsDirectoryMap[path] === undefined) {
-        pending.push([path, Boolean(result?.isDirectory)]);
-      }
-    }
-    for (const pinnedPath of pinnedFiles) {
-      if (!pinnedPath || fileIsDirectoryMap[pinnedPath] !== undefined) continue;
-      try {
-        const stat = window.electron.statSync(pinnedPath);
-        if (stat && stat.exists) {
-          pending.push([pinnedPath, Boolean(stat.isDirectory)]);
-        }
-      } catch {
-        // ignore
-      }
-    }
-    if (pending.length === 0) return;
-    setFileIsDirectoryMap((prev) => {
-      const next = { ...prev };
-      let changed = false;
-      for (const [path, isDirectory] of pending) {
-        if (next[path] !== isDirectory) {
-          next[path] = isDirectory;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [launcherFileResults, pinnedFiles, fileIsDirectoryMap]);
-
-  useEffect(() => {
-    let disposed = false;
-    void window.electron.getDefaultApplication('https://example.com')
-      .then((defaultApp) => {
-        if (disposed || !defaultApp?.path) return null;
-        return window.electron.getAppIconDataUrl(defaultApp.path, 20)
-          .then((appIcon) => appIcon || window.electron.getFileIconDataUrl(defaultApp.path, 20));
-      })
-      .then((iconDataUrl) => {
-        if (disposed || !iconDataUrl) return;
-        setDefaultBrowserIconDataUrl(iconDataUrl);
-      })
-      .catch(() => {
-        if (!disposed) setDefaultBrowserIconDataUrl('');
-      });
-    return () => {
-      disposed = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    const browserIds = Array.from(
-      new Set(
-        (browserSearch.profiles || [])
-          .map((profile) => profile.browserId)
-          .filter((browserId): browserId is BrowserSearchSource => Boolean(browserId))
-      )
-    ).filter((browserId) => !browserAppIconDataUrls[String(browserId)]);
-    if (browserIds.length === 0) return;
-
-    let disposed = false;
-    const timer = window.setTimeout(() => {
-      void Promise.all(
-        browserIds.map(async (browserId) => {
-          const paths = BROWSER_APP_PATHS[browserId] || [];
-          for (const appPath of paths) {
-            const appIcon = await window.electron.getAppIconDataUrl(appPath, 20).catch(() => null);
-            const icon = appIcon || await window.electron.getFileIconDataUrl(appPath, 20).catch(() => null);
-            if (icon) return [String(browserId), icon] as const;
-          }
-          return null;
-        })
-      ).then((entries) => {
-        if (disposed) return;
-        const nextEntries = entries.filter((entry): entry is readonly [string, string] => Boolean(entry));
-        if (nextEntries.length === 0) return;
-        setBrowserAppIconDataUrls((prev) => {
-          let changed = false;
-          const next = { ...prev };
-          for (const [browserId, icon] of nextEntries) {
-            if (next[browserId] !== icon) {
-              next[browserId] = icon;
-              changed = true;
-            }
-          }
-          return changed ? next : prev;
-        });
-      });
-    }, 450);
-
-    return () => {
-      disposed = true;
-      window.clearTimeout(timer);
-    };
-  }, [browserSearch.profiles, browserAppIconDataUrls]);
-
-  const {
-    calcResult,
-    calcOffset,
-    displayCommands,
-    launcherCommandSections,
-    selectedCommand,
-    selectedFileResultPath,
-    rootSearchAutoComplete,
-  } = useLauncherCommandModel({
-    commands,
-    searchQuery: deferredSearchQuery,
-    commandAliases,
-    homeDir,
-    launcherFileResults,
-    launcherFileIcons,
-    pinnedFiles,
-    pinnedCommands,
-    recentCommands,
-    recentCommandLaunchCounts,
-    selectedTextSnapshot,
-    browserSearch,
-    browserSearchResultGroups,
-    aiMode,
-    rootSearchRanking,
-    webSearchSuggestionsEnabled,
-    rootSearchAutocompleteEnabled,
-    rootBangState,
-    enabledSearchBangs,
-    effectiveSearchBangs,
-    webSearchDefaultBangKey,
-    webSearchBangUsage,
-    rootWebSearchSuggestions,
-    selectedIndex,
-    defaultBrowserIconDataUrl,
-    browserAppIconDataUrls,
-    t,
-  });
-
-  const browserSearchAutoComplete = deferredSearchQuery === searchQuery ? rootSearchAutoComplete : null;
-  const launcherInputValue = searchQuery;
-
-  const {
-    inlineArgumentLaneRef,
-    inlineArgumentClusterRef,
-    inlineQuickLinkInputRefs,
-
-    selectedQuickLinkId,
-    selectedQuickLinkDynamicFields,
-    selectedInlineQuickLinkDynamicFields,
-    selectedInlineQuickLinkDynamicValues,
-    hasSelectedQuickLinkOverflowDynamicFields,
-
-    isShowingInlineArgumentInputs,
-    shouldHideAskAi,
-    selectedInlineArgumentLeadingIcon,
-    inlineArgumentStartPx,
-
-    inlineQuickLinkDynamicFieldsById,
-    inlineQuickLinkDynamicValuesById,
-
-    getDynamicFieldsForQuickLink,
-    updateInlineQuickLinkDynamicValue,
-    clearInlineQuickLinkDynamicValuesForId,
-  } = useLauncherInlineArguments({
-    selectedCommand,
-    selectedCommandId: selectedCommand?.id,
-    searchQuery,
-    isLauncherModeActive,
-    inputRef,
-  });
-
-  useEffect(() => {
-    itemRefs.current = itemRefs.current.slice(0, displayCommands.length + calcOffset);
-  }, [displayCommands.length, calcOffset]);
-
-  const scrollToSelected = useCallback(() => {
-    const selectedElement = itemRefs.current[selectedIndex];
-    const scrollContainer = listRef.current;
-
-    if (selectedElement && scrollContainer) {
-      const containerRect = scrollContainer.getBoundingClientRect();
-      const elementRect = selectedElement.getBoundingClientRect();
-
-      if (elementRect.top < containerRect.top) {
-        selectedElement.scrollIntoView({ block: 'start', behavior: 'smooth' });
-      } else if (elementRect.bottom > containerRect.bottom) {
-        selectedElement.scrollIntoView({ block: 'end', behavior: 'smooth' });
-      }
-    }
-  }, [selectedIndex]);
-
-  useEffect(() => {
-    scrollToSelected();
-  }, [selectedIndex, scrollToSelected]);
-
-  useEffect(() => {
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => window.electron.onWindowHidden(() => {
+    lastWindowHiddenAtRef.current = Date.now();
+    setSearchQuery('');
     setSelectedIndex(0);
-  }, [searchQuery]);
-
+  }), []);
+  useEffect(() => window.electron.onCommandsUpdated?.(() => void fetchCommands({ showLoading: false })), [fetchCommands]);
+  useEffect(() => window.electron.onOnboardingHotkeyPressed(() => setOnboardingHotkeyPresses((n) => n + 1)), []);
+  useBackgroundRefresh({ commands, fetchCommands });
+  // Onboarding is always dark for contrast, whatever the regular theme.
   useEffect(() => {
-    const max = Math.max(0, displayCommands.length + calcOffset - 1);
-    setSelectedIndex((prev) => (prev > max ? max : prev));
-  }, [displayCommands.length, calcOffset]);
-
+    setForcedTheme(views.showOnboarding ? 'dark' : null, false);
+    if (!views.showOnboarding) refreshThemeFromStorage(false);
+  }, [views.showOnboarding]);
+  // Chats saved by older versions in localStorage move into the chat store.
   useEffect(() => {
-    selectedCommandRef.current = selectedCommand;
-  }, [selectedCommand]);
-
-  useEffect(() => {
-    if (!showFileSearch && fileSearchInitialDetailPath) {
-      setFileSearchInitialDetailPath(null);
-    }
-  }, [showFileSearch, fileSearchInitialDetailPath]);
-
-  const openFileResultByPath = useCallback(async (targetPath: string) => {
-    if (!targetPath) return;
     try {
-      await window.electron.execCommand('open', [targetPath]);
-      await window.electron.hideWindow();
-    } catch (error) {
-      console.error('Failed to open file result:', error);
-    }
+      const parsed = JSON.parse(localStorage.getItem(AI_CHAT_STORAGE_KEY) || 'null');
+      if (!Array.isArray(parsed) || !parsed.length) return;
+      void window.electron.mergeAiChatSnapshot({
+        version: 1,
+        conversations: parsed.map((conversation: any) => ({ ...conversation, source: conversation?.source === 'raycast' ? 'raycast' : 'local' })),
+      });
+    } catch {}
   }, []);
+  // Main waits for this before sending the first window-shown and run-system-command messages.
+  useEffect(() => { window.electron.rendererReady(); }, []);
 
-  const revealFileResultByPath = useCallback(async (targetPath: string) => {
-    if (!targetPath) return;
-    try {
-      await window.electron.execCommand('open', ['-R', targetPath]);
-    } catch (error) {
-      console.error('Failed to reveal file result:', error);
+  // ─── Pins, recents, ranking ──────────────────────────────────────
+
+  const updateRecentCommands = useCallback(async (commandId: string) => {
+    const { recentCommands, recentCommandLaunchCounts } = prefsRef.current;
+    await savePrefs({
+      recentCommands: [commandId, ...recentCommands.filter((id) => id !== commandId)].slice(0, MAX_RECENT_COMMANDS),
+      recentCommandLaunchCounts: { ...recentCommandLaunchCounts, [commandId]: (recentCommandLaunchCounts[commandId] || 0) + 1 },
+    });
+  }, [savePrefs]);
+
+  const togglePinCommand = useCallback(async (command: CommandInfo) => {
+    const pinned = prefsRef.current.pinnedCommands;
+    await savePrefs({ pinnedCommands: pinned.includes(command.id) ? pinned.filter((id) => id !== command.id) : [command.id, ...pinned] });
+  }, [savePrefs]);
+
+  const movePinnedCommand = useCallback(async (command: CommandInfo, direction: 'up' | 'down') => {
+    const pinned = [...prefsRef.current.pinnedCommands];
+    const from = pinned.indexOf(command.id);
+    const to = from + (direction === 'up' ? -1 : 1);
+    if (from < 0 || to < 0 || to >= pinned.length) return;
+    pinned.splice(to, 0, ...pinned.splice(from, 1));
+    await savePrefs({ pinnedCommands: pinned });
+  }, [savePrefs]);
+
+  const disableCommand = useCallback(async (command: CommandInfo) => {
+    await window.electron.toggleCommandEnabled(command.id, false);
+    const { pinnedCommands, recentCommands, recentCommandLaunchCounts } = prefsRef.current;
+    const { [command.id]: _removed, ...counts } = recentCommandLaunchCounts;
+    await savePrefs({
+      pinnedCommands: pinnedCommands.filter((id) => id !== command.id),
+      recentCommands: recentCommands.filter((id) => id !== command.id),
+      recentCommandLaunchCounts: counts,
+    });
+    await fetchCommands();
+  }, [savePrefs, fetchCommands]);
+
+  const togglePinFile = useCallback(async (filePath: string) => {
+    const path = String(filePath || '').trim();
+    if (!path) return;
+    let isDirectory = fileIsDirectoryMap[path];
+    if (isDirectory === undefined) {
+      try { const stat = window.electron.statSync(path); isDirectory = Boolean(stat?.exists && stat.isDirectory); } catch {}
     }
-  }, []);
+    const pinned = prefsRef.current.pinnedFiles;
+    const unpin = pinned.includes(path);
+    await savePrefs({ pinnedFiles: unpin ? pinned.filter((p) => p !== path) : [path, ...pinned] });
+    flashFooterStatus('success', `${unpin ? 'Unpinned' : 'Pinned'} ${isDirectory ? 'folder' : 'file'} "${getFileBasename(path) || path}"`);
+  }, [fileIsDirectoryMap, savePrefs, flashFooterStatus]);
 
-  const copyFileResultPath = useCallback(async (targetPath: string) => {
-    if (!targetPath) return;
-    try {
-      await window.electron.clipboardWrite({ text: targetPath });
-    } catch (error) {
-      console.error('Failed to copy file path:', error);
+  const toggleAutoQuit = useCallback(async (appPath: string, appName: string) => {
+    const paths = new Set(prefsRef.current.autoQuitAppPaths);
+    if (paths.delete(appPath)) {
+      await window.electron.autoQuitRemoveApp(appPath);
+    } else {
+      await window.electron.autoQuitAddApp({ appPath, appName, timeoutSeconds: await window.electron.autoQuitGetDefaultTimeout() });
+      paths.add(appPath);
     }
-  }, []);
-
-  const copyCommandDeeplink = useCallback(async (command: CommandInfo) => {
-    const deeplink = String(command?.deeplink || '').trim();
-    if (!deeplink) return;
-    try {
-      await window.electron.clipboardWrite({ text: deeplink });
-    } catch (error) {
-      console.error('Failed to copy deeplink:', error);
-    }
-  }, []);
-
-  const showFileResultDetailsByPath = useCallback(
-    (targetPath: string) => {
-      if (!targetPath) return;
-      setFileSearchInitialDetailPath(targetPath);
-      openFileSearch();
-    },
-    [openFileSearch]
-  );
-
-  const submitBrowserSearch = useCallback(
-    async (input: string, options?: Parameters<typeof browserSearch.executeBrowserSearch>[1]) => {
-      const trimmed = input.trim();
-      if (!trimmed) return false;
-      const bangState = parseSearchBangState(trimmed, enabledSearchBangs);
-      if (bangState.mode === 'active' && bangState.query) {
-        const ok = await window.electron.browserTabsOpenUrlProfile?.(
-          buildBangSearchUrl(bangState.bang, bangState.query),
-          { event: options?.event, sourceProfileId: options?.openInSourceProfile ? options.sourceProfileId : null }
-        ).then((result) => result.ok).catch(() => window.electron.openUrl(buildBangSearchUrl(bangState.bang, bangState.query)));
-        if (ok) {
-          setBrowserSearchSkipAutoComplete(false);
-          try { window.electron.hideWindow(); } catch {}
-        }
-        return Boolean(ok);
-      }
-      const resolved = browserSearch.resolve(trimmed);
-      if (resolved?.type === 'search') {
-        const defaultBang = getSearchBangByKeyFromList(webSearchDefaultBangKey, effectiveSearchBangs);
-        const ok = await window.electron.browserTabsOpenUrlProfile?.(
-          buildBangSearchUrl(defaultBang, trimmed),
-          { event: options?.event, sourceProfileId: options?.openInSourceProfile ? options.sourceProfileId : null }
-        ).then((result) => result.ok).catch(() => window.electron.openUrl(buildBangSearchUrl(defaultBang, trimmed)));
-        if (ok) {
-          setBrowserSearchSkipAutoComplete(false);
-          try { window.electron.hideWindow(); } catch {}
-        }
-        return Boolean(ok);
-      }
-      const ok = await browserSearch.executeBrowserSearch(trimmed, options);
-      if (ok) {
-        setBrowserSearchSkipAutoComplete(false);
-        try { window.electron.hideWindow(); } catch {}
-      }
-      return ok;
-    },
-    [browserSearch, webSearchDefaultBangKey, effectiveSearchBangs, enabledSearchBangs]
-  );
-
-  submitBrowserSearchRef.current = submitBrowserSearch;
+    setPrefs((current) => ({ ...current, autoQuitAppPaths: paths }));
+    flashFooterStatus('success', `Auto Quit ${paths.has(appPath) ? 'enabled' : 'disabled'} for ${appName}`);
+  }, [flashFooterStatus]);
 
   const recordRootSearchLaunch = useCallback(async (command: CommandInfo, query: string) => {
-    const stableKey = String(command.rootSearchStableKey || '').trim();
-    const normalizedQuery = String(query || '').trim();
-    if (!stableKey || !normalizedQuery) return;
-    if (command.id === BROWSER_SEARCH_SHOW_ALL_RESULTS_ID) return;
-    const nextRanking = recordRootSearchLaunchInState(rootSearchRankingRef.current, stableKey, normalizedQuery);
-    rootSearchRankingRef.current = nextRanking;
-    setRootSearchRanking(nextRanking);
+    const key = String(command.rootSearchStableKey || '').trim();
+    const q = String(query || '').trim();
+    if (!key || !q || command.id === BROWSER_SEARCH_SHOW_ALL_RESULTS_ID) return;
+    const apply = (ranking: RootSearchRankingState) => { rootSearchRankingRef.current = ranking; setRootSearchRanking(ranking); };
+    apply(recordRootSearchLaunchInState(rootSearchRankingRef.current, key, q));
     try {
-      const latest = (await window.electron.recordRootSearchLaunch(
-        stableKey,
-        normalizedQuery
-      )) as RootSearchRankingState;
-      rootSearchRankingRef.current = latest;
-      setRootSearchRanking(latest);
+      apply((await window.electron.recordRootSearchLaunch(key, q)) as RootSearchRankingState);
     } catch (error) {
       console.warn('Failed to record root search launch:', error);
     }
   }, []);
 
-  const { runLocalSystemCommand } = useLauncherLocalSystemCommands({
+  // ─── Launcher state ──────────────────────────────────────────────
+
+  const anyViewOpen = Boolean(views.scriptCommandSetup || views.scriptCommandOutput || views.showClipboardManager || views.showSnippetManager
+    || views.showNotesSearch || views.showCanvasSearch || views.showQuickLinkManager || views.showFileSearch || views.showCursorPrompt
+    || views.showCamera || views.showSchedule || views.showWindowManager || views.showMenuItemSearch || views.showAppUninstall
+    || views.showOnboarding || views.aiMode || browserResults.browserResultsViewQuery !== null || web.webSearchQuery !== null);
+  const hasPersistableView = Boolean(views.showClipboardManager || views.showSnippetManager || views.showQuickLinkManager || views.showFileSearch
+    || views.showNotesSearch || views.showCanvasSearch || browserResults.isBrowserResultsViewOpen || web.webSearchQuery !== null
+    || views.showCamera || views.showSchedule || views.showAppUninstall);
+
+  // Indexed file results for the root search, debounced.
+  const keepRootResults = !anyViewOpen;
+  useEffect(() => {
+    const seq = ++fileSearchSeqRef.current;
+    const query = searchQuery.trim();
+    const pathLike = isPathLikeLauncherFileQuery(query);
+    const terms = pathLike ? [] : getLauncherFileSearchTerms(query);
+    if (prefs.disableFileSearchResults || !keepRootResults || query.length < (pathLike ? 1 : MIN_LAUNCHER_FILE_QUERY_LENGTH)) {
+      setLauncherFileResults([]);
+      return;
+    }
+    const stale = () => fileSearchSeqRef.current !== seq;
+    const timer = window.setTimeout(async () => {
+      try {
+        const search = () => window.electron.searchIndexedFiles(query, { limit: MAX_LAUNCHER_FILE_CANDIDATE_RESULTS });
+        let candidates = await search();
+        if (stale()) return;
+        if (!candidates.length) {
+          // The index may still be building: start it if idle, then ask once more.
+          const status = await window.electron.getFileSearchIndexStatus().catch(() => null);
+          if (stale()) return;
+          if (status && !status.ready && !status.indexing) await window.electron.refreshFileSearchIndex('launcher-query').catch(() => null);
+          if (status && (!status.ready || status.indexing)) {
+            await new Promise((resolve) => window.setTimeout(resolve, 220));
+            if (stale()) return;
+            candidates = await search();
+          }
+        }
+        const seen = new Set<string>();
+        const results = candidates.filter((candidate) => {
+          const path = String(candidate?.path || '').trim();
+          if (!path || seen.has(path) || seen.size >= MAX_LAUNCHER_FILE_RESULTS) return false;
+          const matches = pathLike
+            ? matchesLauncherPathQuery(path, query, homeDir)
+            : matchesLauncherFileNameTerms(String(candidate?.name || ''), terms) || terms.every((term) => normalizeLauncherFileSearchText(
+              [candidate?.name, path, candidate?.parentPath, candidate?.displayPath].map((v) => String(v || '')).join(' ')).includes(term));
+          if (matches) seen.add(path);
+          return matches;
+        });
+        if (stale()) return;
+        setLauncherFileResults(results);
+        const icons = await Promise.all(results.slice(0, MAX_LAUNCHER_FILE_RESULT_ICONS).map(async (r) => [r.path, await iconFor(r.path)] as const));
+        if (!stale()) setFileIcons((prev) => ({ ...prev, ...Object.fromEntries(icons.filter(([, icon]) => icon)) }));
+      } catch (error) {
+        console.error('Failed to search indexed files for launcher:', error);
+        if (!stale()) setLauncherFileResults([]);
+      }
+    }, 110);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery, keepRootResults, homeDir, prefs.disableFileSearchResults]);
+
+  // Icons for pinned files, and which files are folders.
+  useEffect(() => {
+    const missing = prefs.pinnedFiles.filter((p) => !fileIcons[p]);
+    if (!missing.length) return;
+    let cancelled = false;
+    void Promise.all(missing.map(async (p) => [p, await iconFor(p)] as const)).then((entries) => {
+      const found = entries.filter(([, icon]) => icon);
+      if (!cancelled && found.length) setFileIcons((prev) => ({ ...Object.fromEntries(found), ...prev }));
+    });
+    return () => { cancelled = true; };
+  }, [prefs.pinnedFiles, fileIcons]);
+  useEffect(() => {
+    const pending: Array<[string, boolean]> = [];
+    for (const result of launcherFileResults) {
+      const path = String(result?.path || '').trim();
+      if (path && fileIsDirectoryMap[path] === undefined) pending.push([path, Boolean(result?.isDirectory)]);
+    }
+    for (const path of prefs.pinnedFiles) {
+      if (!path || fileIsDirectoryMap[path] !== undefined) continue;
+      try { const stat = window.electron.statSync(path); if (stat?.exists) pending.push([path, Boolean(stat.isDirectory)]); } catch {}
+    }
+    if (pending.some(([path, isDirectory]) => fileIsDirectoryMap[path] !== isDirectory)) setFileIsDirectoryMap((prev) => ({ ...prev, ...Object.fromEntries(pending) }));
+  }, [launcherFileResults, prefs.pinnedFiles, fileIsDirectoryMap]);
+
+  // Browser icons for browser rows.
+  useEffect(() => {
+    let disposed = false;
+    window.electron.getDefaultApplication('https://example.com')
+      .then((defaultApp) => defaultApp?.path ? window.electron.getAppIconDataUrl(defaultApp.path, 20).then((icon) => icon || window.electron.getFileIconDataUrl(defaultApp.path, 20)) : null)
+      .then((icon) => { if (!disposed && icon) setDefaultBrowserIconDataUrl(icon); }, () => { if (!disposed) setDefaultBrowserIconDataUrl(''); });
+    return () => { disposed = true; };
+  }, []);
+  useEffect(() => {
+    const browserIds = [...new Set((browserSearch.profiles || []).map((p) => p.browserId).filter(Boolean) as BrowserSearchSource[])].filter((id) => !browserAppIconDataUrls[id]);
+    if (!browserIds.length) return;
+    let disposed = false;
+    const timer = window.setTimeout(async () => {
+      const entries = await Promise.all(browserIds.map(async (browserId) => {
+        for (const appPath of BROWSER_APP_PATHS[browserId] || []) {
+          const icon = await window.electron.getAppIconDataUrl(appPath, 20).catch(() => null) || await window.electron.getFileIconDataUrl(appPath, 20).catch(() => null);
+          if (icon) return [browserId, icon] as const;
+        }
+        return null;
+      }));
+      const found = entries.filter((entry): entry is readonly [BrowserSearchSource, string] => Boolean(entry));
+      if (!disposed && found.length) setBrowserAppIconDataUrls((prev) => ({ ...prev, ...Object.fromEntries(found) }));
+    }, 450);
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [browserSearch.profiles, browserAppIconDataUrls]);
+
+  const model = useLauncherCommandModel({
+    commands,
+    searchQuery: deferredSearchQuery,
+    commandAliases: prefs.commandAliases,
+    homeDir,
+    launcherFileResults,
+    launcherFileIcons: fileIcons,
+    pinnedFiles: prefs.pinnedFiles,
+    pinnedCommands: prefs.pinnedCommands,
+    recentCommands: prefs.recentCommands,
+    recentCommandLaunchCounts: prefs.recentCommandLaunchCounts,
+    browserSearch,
+    browserSearchResultGroups: prefs.resultGroups,
+    aiMode: views.aiMode,
+    rootSearchRanking,
+    webSearchSuggestionsEnabled: prefs.webSearchSuggestionsEnabled,
+    rootSearchAutocompleteEnabled: prefs.rootSearchAutocompleteEnabled,
+    rootBangState: web.rootBangState,
+    enabledSearchBangs: web.enabledSearchBangs,
+    effectiveSearchBangs: web.effectiveSearchBangs,
+    webSearchDefaultBangKey: web.webSearchDefaultBangKey,
+    webSearchBangUsage: web.webSearchBangUsage,
+    rootWebSearchSuggestions: web.rootWebSearchSuggestions,
+    selectedIndex,
+    defaultBrowserIconDataUrl,
+    browserAppIconDataUrls,
+    t,
+  });
+  const { displayCommands, calcResult, calcOffset, selectedCommand, selectedFileResultPath } = model;
+  const autoComplete = deferredSearchQuery === searchQuery ? model.rootSearchAutoComplete : null;
+  const selectedCommandRef = useRef(selectedCommand);
+  selectedCommandRef.current = selectedCommand;
+
+  useEffect(() => { setSelectedIndex(0); }, [searchQuery]);
+  useEffect(() => {
+    itemRefs.current = itemRefs.current.slice(0, displayCommands.length + calcOffset);
+    const max = Math.max(0, displayCommands.length + calcOffset - 1);
+    setSelectedIndex((i) => Math.min(i, max));
+  }, [displayCommands.length, calcOffset]);
+  useEffect(() => {
+    const element = itemRefs.current[selectedIndex];
+    const container = listRef.current?.getBoundingClientRect();
+    if (!element || !container) return;
+    const rect = element.getBoundingClientRect();
+    if (rect.top < container.top) element.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    else if (rect.bottom > container.bottom) element.scrollIntoView({ block: 'end', behavior: 'smooth' });
+  }, [selectedIndex]);
+  useEffect(() => { if (!views.showFileSearch) setFileSearchInitialDetailPath(null); }, [views.showFileSearch]);
+
+  // ─── Running things ──────────────────────────────────────────────
+
+  const runScriptCommand = useCallback(async (command: CommandInfo, values: Record<string, any> = {}, options: { direct?: boolean } = {}) => {
+    const result = await window.electron.runScriptCommand({ commandId: command.id, arguments: values, background: false });
+    if (!result) return false;
+    if (result.needsArguments || result.mode === 'fullOutput') {
+      if (options.direct) expandLauncherForDirectLaunch();
+      views.setShowFileSearch(false);
+      if (result.needsArguments) {
+        views.setScriptCommandSetup({ command, values: { ...readJsonObject(getScriptCmdArgsKey(command.id)), ...values } });
+        return false;
+      }
+      views.setScriptCommandOutput({ command, output: String(result.output || result.stdout || result.stderr || '').trim(), exitCode: Number(result.exitCode || 0) });
+    } else if (result.mode === 'inline') {
+      await fetchCommands();
+    } else {
+      // Silent: hiding returns focus to the user's app.
+      await window.electron.hideWindow();
+    }
+    if (!options.direct) await updateRecentCommands(command.id);
+    return Boolean(result.success);
+  }, [expandLauncherForDirectLaunch, fetchCommands, updateRecentCommands]);
+
+  // Script commands run by deeplink or hotkey, with their arguments.
+  useEffect(() => {
+    const onRunScript = (event: Event) => {
+      const detail = (event as CustomEvent<{ commandId?: string; arguments?: string[] }>).detail;
+      const commandId = String(detail?.commandId || '').trim();
+      if (!commandId) return;
+      void (async () => {
+        const isScript = (cmd: CommandInfo) => cmd.id === commandId && cmd.category === 'script';
+        const command = commandsRef.current.find(isScript) || (await window.electron.getAllCommands()).find(isScript);
+        if (!command) return;
+        const values = toScriptArgumentMapFromArray(command, detail?.arguments || []);
+        writeJsonObject(getScriptCmdArgsKey(command.id), values);
+        await runScriptCommand(command, values, { direct: true });
+      })();
+    };
+    window.addEventListener('sc-run-script-command', onRunScript);
+    return () => window.removeEventListener('sc-run-script-command', onRunScript);
+  }, [runScriptCommand]);
+
+  const submitBrowserSearch = useCallback(async (input: string, options?: Parameters<typeof browserSearch.executeBrowserSearch>[1]) => {
+    const query = input.trim();
+    if (!query) return false;
+    const bang = parseSearchBangState(query, web.enabledSearchBangs);
+    const searchUrl = bang.mode === 'active' && bang.query ? buildBangSearchUrl(bang.bang, bang.query)
+      : browserSearch.resolve(query)?.type === 'search' ? buildBangSearchUrl(getSearchBangByKeyFromList(web.webSearchDefaultBangKey, web.effectiveSearchBangs), query)
+        : null;
+    const ok = searchUrl
+      ? await window.electron.browserTabsOpenUrlProfile?.(searchUrl, { event: options?.event, sourceProfileId: options?.openInSourceProfile ? options.sourceProfileId : null })
+        .then((result) => result.ok).catch(() => window.electron.openUrl(searchUrl))
+      : await browserSearch.executeBrowserSearch(query, options);
+    if (ok) try { window.electron.hideWindow(); } catch {}
+    return Boolean(ok);
+  }, [browserSearch, web.webSearchDefaultBangKey, web.effectiveSearchBangs, web.enabledSearchBangs]);
+  submitBrowserSearchRef.current = submitBrowserSearch;
+
+  const browserSubject = (command: CommandInfo) => String(command.browserActionInput || searchQuery).trim();
+  const openInBrowser = (command: CommandInfo, options: { focusExistingTab?: boolean; event?: { altKey?: boolean; numberKey?: string | null } }) =>
+    submitBrowserSearch(browserSubject(command), {
+      ...options, kind: command.browserResultKind, url: command.browserUrl, sourceProfileId: command.browserSourceProfileId,
+      openInSourceProfile: command.browserNicknameMatch === true, windowId: command.browserWindowId, tabId: command.browserTabId,
+    });
+
+  const runLocalSystemCommand = useLauncherRouting({
+    views,
+    hasPersistableView,
+    inputRef,
+    directLaunchGuardUntilRef,
+    popToRootTimeoutMsRef,
+    lastWindowHiddenAtRef,
+    commandCount: commands.length,
+    lastCommandsFetchAtRef,
     expandLauncherForDirectLaunch,
-    memoryActionLoading,
-    selectedTextSnapshot,
-    setSelectedTextSnapshot,
-    setMemoryActionLoading,
-    setMemoryFeedback,
-    showOnboarding,
-    showWindowManager,
-
-    openOnboarding,
-
-    openClipboardManager,
-    openSnippetManager,
-    openNotesSearch,
-    openCanvasSearch,
-    openQuickLinkManager,
-    openFileSearch,
-    openWebSearchMode,
-    openCamera,
-
-    openWindowManager,
-    openMenuItemSearch,
-    openSchedule,
-
-    setShowWindowManager,
+    setIsCompactCollapsed,
     setSearchQuery,
     setSelectedIndex,
-    setBrowserResultsViewQuery,
-    setBrowserResultsViewScope,
-    setBrowserHistoryProfileMenuOpen,
-    setWebSearchQuery,
+    closeMenus: () => panel.setOpen(false),
+    exitAiMode: ai.exitAiMode,
+    setAiAvailable: ai.setAiAvailable,
+    resetCursorPromptState: prompt.resetCursorPromptState,
+    fetchCommands,
+    loadLauncherPreferences,
+    openWebSearchMode: web.openWebSearchMode,
+    setWebSearchQuery: web.setWebSearchQuery,
+    setBrowserResultsViewQuery: browserResults.setBrowserResultsViewQuery,
+    setBrowserResultsViewScope: browserResults.setBrowserResultsViewScope,
+    setBrowserHistoryProfileMenuOpen: browserResults.setBrowserHistoryProfileMenuOpen,
     refreshBrowserOpenTabs: browserSearch.refreshOpenTabs,
-    refreshBrowserEntries: browserSearch.refreshBrowserEntries,
     refreshBrowserEntriesIfStale: browserSearch.refreshBrowserEntriesIfStale,
   });
 
-  useEffect(() => {
-    const cleanup = window.electron.onOnboardingHotkeyPressed(() => {
-      setOnboardingHotkeyPresses((prev) => prev + 1);
-    });
-    return cleanup;
-  }, []);
-
-  // Signal main process that the renderer is mounted and IPC listeners are
-  // registered.  Main waits for this before dispatching the initial
-  // window-shown / run-system-command messages so they are never lost.
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(AI_CHAT_STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed) || parsed.length === 0) return;
-      void window.electron.mergeAiChatSnapshot({
-        version: 1,
-        conversations: parsed.map((conversation: any) => ({
-          ...conversation,
-          source: conversation?.source === 'raycast' ? 'raycast' : 'local',
-        })),
-      });
-    } catch {}
-  }, []);
-
-  useEffect(() => {
-    window.electron.rendererReady();
-  }, []);
-
-  const {
-    runScriptCommand,
-    executeQuickLinkCommand,
-  } = useLauncherCommandExecution({
-    fetchCommands,
-    updateRecentCommands,
-    setShowFileSearch,
-    setShowActions,
-    setContextMenu,
-    setScriptCommandSetup,
-    setScriptCommandOutput,
-    inputRef,
-    getDynamicFieldsForQuickLink,
-    inlineQuickLinkDynamicValuesById,
-    selectedQuickLinkId,
-    selectedInlineQuickLinkDynamicFields,
-    inlineQuickLinkInputRefs,
-    clearInlineQuickLinkDynamicValuesForId,
-    setQuickLinkDynamicPrompt,
-  });
-
-  const cancelQuickLinkDynamicPrompt = useCallback(() => {
-    setQuickLinkDynamicPrompt(null);
-    restoreLauncherFocus();
-  }, [restoreLauncherFocus]);
-
-  const submitQuickLinkDynamicPrompt = useCallback(async () => {
-    if (!quickLinkDynamicPrompt) return;
-    try {
-      await executeQuickLinkCommand(quickLinkDynamicPrompt.command, {
-        skipPrompt: true,
-        dynamicValues: quickLinkDynamicPrompt.values,
-      });
-    } catch (error) {
-      console.error('Failed to run quick link with dynamic values:', error);
-    }
-  }, [executeQuickLinkCommand, quickLinkDynamicPrompt]);
-
-  useEffect(() => {
-    if (!quickLinkDynamicPrompt) return;
-    const timer = window.setTimeout(() => {
-      quickLinkDynamicInputRef.current?.focus();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [quickLinkDynamicPrompt?.quickLinkId]);
-
-  useEffect(() => {
-    if (!quickLinkDynamicPrompt) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      const plainEnter =
-        (event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter') &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !event.shiftKey;
-
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        cancelQuickLinkDynamicPrompt();
-        return;
-      }
-
-      if (plainEnter || (event.key === 'Enter' && event.metaKey)) {
-        event.preventDefault();
-        void submitQuickLinkDynamicPrompt();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [cancelQuickLinkDynamicPrompt, quickLinkDynamicPrompt, submitQuickLinkDynamicPrompt]);
-
-  // Global nav-key rebinding — works in the main launcher AND inside
-  // extensions. Ctrl+<key> is translated into a synthetic arrow key event
-  // dispatched at the original target so whichever component handles arrow
-  // keys (list, grid, submenu, text input) picks it up naturally.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      const keyLower = event.key.toLowerCase();
-      const navMap: Record<string, 'ArrowDown' | 'ArrowUp' | 'ArrowLeft' | 'ArrowRight'> =
-        navigationStyle === 'vim'
-          ? { j: 'ArrowDown', k: 'ArrowUp', h: 'ArrowLeft', l: 'ArrowRight' }
-          : { n: 'ArrowDown', p: 'ArrowUp', b: 'ArrowLeft', f: 'ArrowRight' };
-      const mapped = navMap[keyLower];
-      if (!mapped) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const target =
-        (event.target as HTMLElement | null) ||
-        (document.activeElement as HTMLElement | null);
-      target?.dispatchEvent(
-        new KeyboardEvent('keydown', { key: mapped, bubbles: true, cancelable: true })
-      );
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [navigationStyle]);
-
   const handleCommandExecute = async (command: CommandInfo) => {
-    // Drop a second Enter while the first command is still resolving — a
-    // fast double-press could otherwise re-fire the same command or a
-    // different one if selection moved during the IPC roundtrip.
+    // A second Enter while the first command resolves would run it (or another) again.
     if (executingCommandRef.current) return;
+    executingCommandRef.current = true;
     const launchQuery = searchQuery;
+    const launched = async (recent = true) => {
+      if (recent) await updateRecentCommands(command.id);
+      await recordRootSearchLaunch(command, launchQuery);
+    };
     try {
-      executingCommandRef.current = true;
-      // Maintain a launcher-command history (newest first, deduped, capped)
-      // so the user can cycle back through recent commands with the Up arrow
-      // on the empty launcher. We deliberately store command titles, not the
-      // raw search text — pressing Up should bring back "Slack", not "sl".
-      const recallTitle = String(getCommandDisplayTitle(command, t) || command.title || '').trim();
-      if (recallTitle) {
-        try {
-          const raw = localStorage.getItem(LAST_LAUNCHER_QUERY_KEY);
-          const parsed = raw ? JSON.parse(raw) : [];
-          const previous = Array.isArray(parsed)
-            ? parsed.filter((entry: unknown): entry is string => typeof entry === 'string' && entry.length > 0 && entry !== recallTitle)
-            : [];
-          const next = [recallTitle, ...previous].slice(0, MAX_LAUNCHER_QUERY_HISTORY);
-          localStorage.setItem(LAST_LAUNCHER_QUERY_KEY, JSON.stringify(next));
-        } catch {
-          // localStorage may hold a stale string value from earlier versions;
-          // overwrite it with a fresh single-entry array.
-          try {
-            localStorage.setItem(LAST_LAUNCHER_QUERY_KEY, JSON.stringify([recallTitle]));
-          } catch {}
-        }
-      }
-      // Browser-search synthetic action: open the resolved URL/search query
-      // in the default browser. Bypasses recent-commands tracking — the
-      // browser-search history module records the entry itself.
+      rememberLaunchTitle(String(getCommandDisplayTitle(command, t) || command.title || '').trim());
+      // A bang row puts its bang into the search field.
       if (command.id.startsWith(WEB_SEARCH_ROOT_BANG_PREFIX)) {
         const bangKey = String(command.browserActionInput || command.id.slice(WEB_SEARCH_ROOT_BANG_PREFIX.length)).trim();
-        if (bangKey) {
-          setSearchQuery((current) => {
-            const state = parseSearchBangState(current, enabledSearchBangs);
-            if (state.mode === 'selecting') {
-              const parts = current.trim().split(/\s+/).filter(Boolean);
-              parts[state.tokenIndex] = `!${bangKey}`;
-              return `${parts.join(' ')} `;
-            }
-            return `!${bangKey} `;
-          });
-          setSelectedIndex(0);
-          window.setTimeout(() => inputRef.current?.focus(), 0);
-        }
+        if (!bangKey) return;
+        setSearchQuery((current) => {
+          const state = parseSearchBangState(current, web.enabledSearchBangs);
+          if (state.mode !== 'selecting') return `!${bangKey} `;
+          const parts = current.trim().split(/\s+/).filter(Boolean);
+          parts[state.tokenIndex] = `!${bangKey}`;
+          return `${parts.join(' ')} `;
+        });
+        setSelectedIndex(0);
+        window.setTimeout(() => inputRef.current?.focus(), 0);
         return;
       }
       if (isBrowserSearchCommand(command)) {
+        // The browser history module records these itself.
         if (command.id === BROWSER_SEARCH_SHOW_ALL_RESULTS_ID) {
-          setBrowserResultsViewScope('all');
-          setBrowserResultsViewQuery(String(command.browserActionInput || launcherInputValue).trim());
-          setShowActions(false);
-          return;
-        }
-        const subject = String(command.browserActionInput || launcherInputValue).trim();
-        if (subject) {
+          browserResults.setBrowserResultsViewScope('all');
+          browserResults.setBrowserResultsViewQuery(browserSubject(command));
+          panel.setOpen(false);
+        } else if (browserSubject(command)) {
           try { window.electron.hideWindow(); } catch {}
-          const ok = await submitBrowserSearch(subject, {
-            focusExistingTab: false,
-            kind: command.browserResultKind,
-            url: command.browserUrl,
-            sourceProfileId: command.browserSourceProfileId,
-            openInSourceProfile: command.browserNicknameMatch === true,
-            windowId: command.browserWindowId,
-            tabId: command.browserTabId,
-          });
-          if (ok) await recordRootSearchLaunch(command, launchQuery);
+          if (await openInBrowser(command, { focusExistingTab: false })) await launched(false);
         }
         return;
       }
-
       const filePath = getFileResultPathFromCommand(command);
       if (filePath) {
-        await openFileResultByPath(filePath);
-        await recordRootSearchLaunch(command, launchQuery);
-        return;
+        await openFile(filePath);
+        return void await launched(false);
       }
-
-      if (await runLocalSystemCommand(command.id)) {
-        await updateRecentCommands(command.id);
-        await recordRootSearchLaunch(command, launchQuery);
-        return;
-      }
-
+      if (await runLocalSystemCommand(command.id)) return void await launched();
       if (getQuickLinkIdFromCommandId(command.id)) {
-        await executeQuickLinkCommand(command);
-        await recordRootSearchLaunch(command, launchQuery);
-        return;
+        await ql.executeQuickLink(command);
+        return void await launched(false);
       }
-
       if (command.category === 'script') {
-        if (command.needsConfirmation) {
-          const ok = window.confirm(`Run "${command.title}"?`);
-          if (!ok) return;
-        }
+        if (command.needsConfirmation && !window.confirm(`Run "${command.title}"?`)) return;
         const storedArgs = readJsonObject(getScriptCmdArgsKey(command.id));
-        const missing = getMissingRequiredScriptArguments(command, storedArgs);
-        if (missing.length > 0) {
-          setShowFileSearch(false);
-          setScriptCommandSetup({
-            command,
-            values: { ...storedArgs },
-          });
+        if (getMissingRequiredScriptArguments(command, storedArgs).length > 0) {
+          views.setShowFileSearch(false);
+          views.setScriptCommandSetup({ command, values: { ...storedArgs } });
           return;
         }
         await runScriptCommand(command, storedArgs);
-        await recordRootSearchLaunch(command, launchQuery);
-        return;
+        return void await launched(false);
       }
-
       if (command.needsConfirmation) {
-        // Commands where the main process owns the confirmation dialog (native Electron dialog with icon).
-        if (
-          command.id === 'system-close-all-apps' ||
-          command.id === 'system-restart' ||
-          command.id === 'system-logout'
-        ) {
-          const confirmed = await window.electron.executeCommand(command.id);
-          if (!confirmed) return;
-          await updateRecentCommands(command.id);
-          await recordRootSearchLaunch(command, launchQuery);
+        if (MAIN_CONFIRMED_COMMANDS.has(command.id)) {
+          if (!(await window.electron.executeCommand(command.id))) return;
+          await launched();
           try { window.electron.hideWindow(); } catch {}
           return;
         }
-        const ok = window.confirm(`Run "${command.title}"?`);
-        if (!ok) return;
+        if (!window.confirm(`Run "${command.title}"?`)) return;
       }
-
       await window.electron.executeCommand(command.id);
-      await updateRecentCommands(command.id);
-      await recordRootSearchLaunch(command, launchQuery);
+      await launched();
       try { window.electron.hideWindow(); } catch {}
     } catch (error) {
       console.error('Failed to execute command:', error);
@@ -1796,193 +713,132 @@ const App: React.FC = () => {
       executingCommandRef.current = false;
     }
   };
-  const handleCommandRowClick = useCallback(
-    async (command: CommandInfo, absoluteIndex: number, event?: React.MouseEvent<HTMLDivElement>) => {
-      const isAlreadySelected = absoluteIndex === selectedIndex;
 
-      const quickLinkId = getQuickLinkIdFromCommandId(command.id);
-      if (!isAlreadySelected && quickLinkId) {
-        const cachedFields = inlineQuickLinkDynamicFieldsById[quickLinkId];
-        const quickLinkFields =
-          cachedFields !== undefined ? cachedFields : await getDynamicFieldsForQuickLink(quickLinkId);
-        const hasInlineQuickLinkArguments =
-          quickLinkFields.length > 0 && quickLinkFields.length <= MAX_INLINE_QUICK_LINK_ARGUMENTS;
-        if (hasInlineQuickLinkArguments) {
-          setSelectedIndex(absoluteIndex);
-          return;
-        }
-      }
-
-      if (
-        event?.metaKey &&
-        !event.altKey &&
-        isBrowserSearchCommand(command) &&
-        command.browserResultKind === 'open-tab' &&
-        command.id !== BROWSER_SEARCH_SHOW_ALL_RESULTS_ID &&
-        !command.id.startsWith(WEB_SEARCH_ROOT_BANG_PREFIX)
-      ) {
-        const subject = String(command.browserActionInput || launcherInputValue).trim();
-        if (subject) {
-          try { window.electron.hideWindow(); } catch {}
-          void submitBrowserSearch(subject, {
-            focusExistingTab: true,
-            kind: command.browserResultKind,
-            url: command.browserUrl,
-            sourceProfileId: command.browserSourceProfileId,
-            openInSourceProfile: command.browserNicknameMatch === true,
-            windowId: command.browserWindowId,
-            tabId: command.browserTabId,
-          });
-        }
-        return;
-      }
-
-      if (
-        event?.altKey &&
-        isBrowserSearchCommand(command) &&
-        command.id !== BROWSER_SEARCH_SHOW_ALL_RESULTS_ID &&
-        !command.id.startsWith(WEB_SEARCH_ROOT_BANG_PREFIX)
-      ) {
-        const subject = String(command.browserActionInput || launcherInputValue).trim();
-        if (subject) {
-          try { window.electron.hideWindow(); } catch {}
-          void submitBrowserSearch(subject, {
-            focusExistingTab: false,
-            event: { altKey: true, numberKey: null },
-            kind: command.browserResultKind,
-            url: command.browserUrl,
-            sourceProfileId: command.browserSourceProfileId,
-            openInSourceProfile: command.browserNicknameMatch === true,
-            windowId: command.browserWindowId,
-            tabId: command.browserTabId,
-          });
-        }
-        return;
-      }
-
-      void handleCommandExecute(command);
-    },
-    [
-      launcherInputValue,
-      getDynamicFieldsForQuickLink,
-      handleCommandExecute,
-      inlineQuickLinkDynamicFieldsById,
-      selectedIndex,
-      submitBrowserSearch,
-    ]
-  );
-
-  const toggleAutoQuitForApp = useCallback(async (appPath: string, appName: string) => {
-    const isEnabled = autoQuitAppPaths.has(appPath);
-    if (isEnabled) {
-      await window.electron.autoQuitRemoveApp(appPath);
-      setAutoQuitAppPaths((prev) => {
-        const next = new Set(prev);
-        next.delete(appPath);
-        return next;
-      });
-      showLauncherFooterStatus('success', `Auto Quit disabled for ${appName}`);
-      return;
+  const openFile = async (path: string) => {
+    try {
+      await window.electron.execCommand('open', [path]);
+      await window.electron.hideWindow();
+    } catch (error) {
+      console.error('Failed to open file result:', error);
     }
+  };
+  const revealFile = (path: string) => window.electron.execCommand('open', ['-R', path]).catch((error) => console.error('Failed to reveal file result:', error));
+  const copyText = (text: string) => window.electron.clipboardWrite({ text }).catch((error) => console.error('Failed to copy:', error));
+  const showFileDetails = (path: string) => { setFileSearchInitialDetailPath(path); views.openFileSearch(); };
+  const appPathOf = (file: string | null, command: CommandInfo | null) =>
+    file?.endsWith('.app') ? file : command?.category === 'app' && command.path?.endsWith('.app') ? command.path : null;
 
-    const timeout = await window.electron.autoQuitGetDefaultTimeout();
-    await window.electron.autoQuitAddApp({ appPath, appName, timeoutSeconds: timeout });
-    setAutoQuitAppPaths((prev) => new Set(prev).add(appPath));
-    showLauncherFooterStatus('success', `Auto Quit enabled for ${appName}`);
-  }, [autoQuitAppPaths, showLauncherFooterStatus]);
-
-  const {
-    selectedActions,
-    actionsOverlayActions,
-    contextActions,
-    handleActionsOverlayKeyDown,
-    handleContextMenuKeyDown,
-    openLauncherCommandContextMenu,
-    openSelectedCommandActions,
-  } = useLauncherActionModel({
-    selectedCommand,
-    actionsCommand,
-    contextMenu,
-    selectedActionIndex,
-    selectedContextActionIndex,
-    setSearchQuery,
-    setSelectedIndex,
-    setShowActions,
-    setActionsCommand,
-    setContextMenu,
-    setSelectedActionIndex,
-    setSelectedContextActionIndex,
-    pinnedCommands,
-    pinnedFiles,
+  const actionsFor = (command: CommandInfo | null) => launcherActionsFor(command, {
+    t,
+    pinnedCommands: prefs.pinnedCommands,
+    pinnedFiles: prefs.pinnedFiles,
     fileIsDirectoryMap,
-    autoQuitAppPaths,
-    launcherInputValue,
-    handleCommandExecute,
-    submitBrowserSearch,
-    openFileResultByPath,
-    showFileResultDetailsByPath,
-    revealFileResultByPath,
-    copyFileResultPath,
-    pinToggleForFile,
-    copyCommandDeeplink,
-    pinToggleForCommand,
+    autoQuitAppPaths: prefs.autoQuitAppPaths,
+    execute: handleCommandExecute,
+    focusExistingTab: (cmd) => openInBrowser(cmd, { focusExistingTab: true }),
+    openFile,
+    showFileDetails,
+    revealFile,
+    copyText,
+    togglePinFile,
+    togglePinCommand,
     disableCommand,
     movePinnedCommand,
-    fetchCommands,
-    openQuickLinkManager,
-    setQuickLinkEditId,
-    openAppUninstall,
-    toggleAutoQuitForApp,
-    restoreLauncherFocus,
-    t,
+    toggleAutoQuit,
+    openAppUninstall: views.openAppUninstall,
+    openQuickLinkManager: (mode, editId) => { if (editId) setQuickLinkEditId(editId); views.openQuickLinkManager(mode); },
+    refreshCommands: () => fetchCommands({ showLoading: false }),
+    clearSearch: () => { setSearchQuery(''); setSelectedIndex(0); },
+  });
+  const menuActions = actionsFor(menu?.command ?? null);
+  const panel = useActionPanel(menuActions.map((action) => ({ ...action, shortcut: action.shortcut ? getShortcutDisplayParts(action.shortcut) : undefined })),
+    { wide: true, at: menu?.at, shortcutsWhenClosed: false });
+  const ql = useLauncherInlineArguments({
+    selectedCommand,
+    searchQuery,
+    isLauncherModeActive: !anyViewOpen && !panel.open && !browserResults.bookmarkNicknamePrompt,
+    inputRef,
+    onOpened: (command) => updateRecentCommands(command.id),
+    closeMenus: () => panel.setOpen(false),
+  });
+  const openMenu = (command: CommandInfo | null, at?: { x: number; y: number }) => {
+    if (!command) return;
+    setMenu({ command, at });
+    panel.setOpen(true);
+  };
+  // The panel takes its keys at the window while it is open.
+  useEffect(() => {
+    if (!panel.open) return;
+    const onKey = (event: KeyboardEvent) => { panel.handleKey(event); };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   });
 
-  const detachedOverlayRunners = (
-    <DetachedOverlayRunners
+  const isLauncherModeActive = !anyViewOpen && !panel.open && !ql.prompt && !browserResults.bookmarkNicknamePrompt;
+  const isLauncherModeActiveRef = useRef(isLauncherModeActive);
+  isLauncherModeActiveRef.current = isLauncherModeActive;
+  useEffect(() => { if (isLauncherModeActive) focusSearch(); }, [isLauncherModeActive, focusSearch]);
+  useEffect(() => {
+    if (compact && !isLauncherModeActive) setCompactCollapsed(false);
+  }, [isLauncherModeActive, compact, setCompactCollapsed]);
+  // ⌘K also opens actions when focus has left the search field.
+  useEffect(() => {
+    if (!isLauncherModeActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !e.metaKey || e.key.toLowerCase() !== 'k' || e.repeat) return;
+      if (e.target === inputRef.current || document.activeElement === inputRef.current || isEditableElement(e.target as Element)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openMenu(selectedCommandRef.current);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isLauncherModeActive]);
 
-      showWindowManager={showWindowManager}
-      windowManagerPortalTarget={windowManagerPortalTarget}
-      onWindowManagerClose={() => {
-        setShowWindowManager(false);
-      }}
-      showCursorPrompt={showCursorPrompt}
-      cursorPromptPortalTarget={cursorPromptPortalTarget}
-      cursorPromptText={cursorPromptText}
-      setCursorPromptText={setCursorPromptText}
-      cursorPromptStatus={cursorPromptStatus}
-      cursorPromptResult={cursorPromptResult}
-      cursorPromptError={cursorPromptError}
-      cursorPromptInputRef={cursorPromptInputRef}
-      aiAvailable={aiAvailable}
-      submitCursorPrompt={submitCursorPrompt}
-      closeCursorPrompt={closeCursorPrompt}
-      acceptCursorPrompt={acceptCursorPrompt}
-    />
-  );
+  // Ctrl+J/K/H/L (vim) or Ctrl+N/P/B/F (macOS) act as arrow keys everywhere in the window.
+  useEffect(() => {
+    const map: Record<string, string> = prefs.navigationStyle === 'vim'
+      ? { j: 'ArrowDown', k: 'ArrowUp', h: 'ArrowLeft', l: 'ArrowRight' }
+      : { n: 'ArrowDown', p: 'ArrowUp', b: 'ArrowLeft', f: 'ArrowRight' };
+    const onKey = (event: KeyboardEvent) => {
+      const key = map[event.key.toLowerCase()];
+      if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !key) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const target = (event.target as HTMLElement | null) || (document.activeElement as HTMLElement | null);
+      target?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [prefs.navigationStyle]);
 
-  const alwaysMountedRunners = detachedOverlayRunners;
-  const launcherBackgroundImageUrl = toFileUrl(launcherBackgroundImagePath);
-  const shouldUseBackgroundEverywhere = Boolean(launcherBackgroundImageUrl) && launcherBackgroundImageEverywhere;
-  const isGlassyTheme =
-    document.documentElement.classList.contains('sc-glassy') ||
-    document.body.classList.contains('sc-glassy');
-  const isNativeLiquidGlass =
-    document.documentElement.classList.contains('sc-native-liquid-glass') ||
-    document.body.classList.contains('sc-native-liquid-glass');
-  const quickLinkDynamicPromptTitle = quickLinkDynamicPrompt
-    ? getCommandDisplayTitle(quickLinkDynamicPrompt.command, t)
-    : '';
-  const {
-    handleKeyDown,
-    handleLauncherSearchBlur,
-    handleLauncherInputChange,
-    copyCalculatorResult,
-    showCompactLauncher,
-    handleInlineQuickLinkDynamicValueChange,
-  } = useLauncherKeyboardControls({
+  const shortcuts = (file: string | null, command: CommandInfo | null): Record<string, () => unknown> => {
+    const map: Record<string, () => unknown> = file ? {
+      'cmd+d': () => showFileDetails(file),
+      'cmd+Enter': () => revealFile(file),
+      'cmd+shift+c': () => copyText(file),
+      'cmd+shift+p': () => togglePinFile(file),
+    } : command ? {
+      'cmd+shift+p': () => togglePinCommand(command),
+      'cmd+shift+d': () => disableCommand(command),
+      'cmd+alt+ArrowUp': () => movePinnedCommand(command, 'up'),
+      'cmd+alt+ArrowDown': () => movePinnedCommand(command, 'down'),
+      ...(command.deeplink && { 'cmd+shift+l': () => copyText(String(command.deeplink).trim()) }),
+    } : {};
+    const appPath = appPathOf(file, command);
+    if (appPath) map['ctrl+x'] = () => views.openAppUninstall(appPath);
+    return map;
+  };
+
+  const canAskAi = ai.aiAvailable && !ql.quickLinkId && !ql.fields.length;
+  const copyCalculatorResult = () => {
+    if (!calcResult) return;
+    navigator.clipboard.writeText(calcResult.result);
+    window.electron.hideWindow();
+  };
+  const keys = useLauncherKeyboardControls({
     inputRef,
-    isLauncherModeActiveRef,
-    inlineQuickLinkInputRefs,
+    inlineInputRefs: ql.inputRefs,
     displayCommands,
     selectedCommand,
     selectedIndex,
@@ -1990,605 +846,258 @@ const App: React.FC = () => {
     calcOffset,
     calcResult,
     searchQuery,
-    browserSearchAutoComplete,
-    launcherInputValue,
-    aiAvailable,
-    shouldHideAskAi,
-    isShowingInlineArgumentInputs,
-    selectedInlineQuickLinkDynamicFields,
-    selectedQuickLinkId,
-    showActions,
-    contextMenu,
-    quickLinkDynamicPrompt,
-    bookmarkNicknamePrompt,
-    showAppUninstall,
-    launcherViewMode,
-    isCompactCollapsed,
+    autoCompletion: autoComplete?.completion || null,
+    canAskAi,
+    inlineFields: ql.fields,
+    blocked: Boolean(views.showAppUninstall || ql.prompt || browserResults.bookmarkNicknamePrompt),
+    compact,
+    compactCollapsed: isCompactCollapsed,
     setSearchQuery,
     setSelectedIndex,
-    setIsCompactCollapsed,
-    setShowActions,
-    setContextMenu,
-    setActionsCommand,
-    setSelectedActionIndex,
-    startAiChat,
-    restoreLauncherFocus,
-    handleCommandExecute,
-    submitBrowserSearch,
-    pinToggleForCommand,
-    disableCommand,
-    movePinnedCommand,
-    showFileResultDetailsByPath,
-    revealFileResultByPath,
-    copyFileResultPath,
-    pinToggleForFile,
-    copyCommandDeeplink,
-    openAppUninstall,
-    updateInlineQuickLinkDynamicValue,
+    setCompactCollapsed,
+    toggleActions: () => (panel.open ? panel.setOpen(false) : openMenu(selectedCommand)),
+    startAiChat: ai.startAiChat,
+    execute: handleCommandExecute,
+    openInBrowser,
+    copyCalculatorResult,
+    shortcuts,
   });
+  // Focus that leaves for something other than a text field comes back to the search field.
+  const handleSearchBlur = () => {
+    if (!isLauncherModeActiveRef.current) return;
+    requestAnimationFrame(() => {
+      if (isLauncherModeActiveRef.current && document.activeElement !== inputRef.current && !isEditableElement(document.activeElement)) inputRef.current?.focus();
+    });
+  };
 
-  // Same order as the early returns below.
+  const handleRowClick = async (command: CommandInfo, index: number, event?: React.MouseEvent<HTMLDivElement>) => {
+    // The first click on a quick link with inline arguments selects it for typing them.
+    const quickLinkId = getQuickLinkIdFromCommandId(command.id);
+    if (index !== selectedIndex && quickLinkId) {
+      const fields = ql.fieldsById[quickLinkId] ?? await ql.getFields(quickLinkId);
+      if (fields.length > 0 && fields.length <= MAX_INLINE_QUICK_LINK_ARGUMENTS) return setSelectedIndex(index);
+    }
+    // ⌥-click opens a browser row in the next profile; ⌘-click focuses an open tab.
+    if (opensInBrowser(command) && (event?.altKey || (event?.metaKey && command.browserResultKind === 'open-tab'))) {
+      if (!browserSubject(command)) return;
+      try { window.electron.hideWindow(); } catch {}
+      void openInBrowser(command, event.altKey ? { focusExistingTab: false, event: { altKey: true, numberKey: null } } : { focusExistingTab: true });
+      return;
+    }
+    void handleCommandExecute(command);
+  };
+
+  // Same order as the views below.
   useMemoryDiagnosticsViews([
-    { view: 'script-setup', mounted: Boolean(scriptCommandSetup) },
-    { view: 'script-output', mounted: Boolean(scriptCommandOutput) },
-    { view: 'clipboard', mounted: Boolean(showClipboardManager) },
-    { view: 'camera', mounted: Boolean(showCamera) },
-    { view: 'schedule', mounted: Boolean(showSchedule) },
-    { view: 'cursor-prompt', mounted: showCursorPrompt && !cursorPromptPortalTarget },
-    { view: 'web-search', mounted: webSearchQuery !== null },
-    { view: 'browser-results', mounted: browserResultsViewQuery !== null },
-    { view: 'notes-search', mounted: Boolean(showNotesSearch) },
-    { view: 'canvas-search', mounted: Boolean(showCanvasSearch) },
-    { view: 'snippets', mounted: Boolean(showSnippetManager) },
-    { view: 'quick-links', mounted: Boolean(showQuickLinkManager) },
-    { view: 'file-search', mounted: Boolean(showFileSearch) },
-    { view: 'menu-item-search', mounted: Boolean(showMenuItemSearch) },
-    { view: 'ai-chat', mounted: Boolean(aiMode) },
-    { view: 'app-uninstall', mounted: Boolean(showAppUninstall) },
-    { view: 'onboarding', mounted: Boolean(showOnboarding) },
+    { view: 'script-setup', mounted: Boolean(views.scriptCommandSetup) },
+    { view: 'script-output', mounted: Boolean(views.scriptCommandOutput) },
+    { view: 'clipboard', mounted: views.showClipboardManager },
+    { view: 'camera', mounted: views.showCamera },
+    { view: 'schedule', mounted: views.showSchedule },
+    { view: 'cursor-prompt', mounted: views.showCursorPrompt && !cursorPromptPortal },
+    { view: 'web-search', mounted: web.webSearchQuery !== null },
+    { view: 'browser-results', mounted: browserResults.browserResultsViewQuery !== null },
+    { view: 'notes-search', mounted: views.showNotesSearch },
+    { view: 'canvas-search', mounted: views.showCanvasSearch },
+    { view: 'snippets', mounted: Boolean(views.showSnippetManager) },
+    { view: 'quick-links', mounted: Boolean(views.showQuickLinkManager) },
+    { view: 'file-search', mounted: views.showFileSearch },
+    { view: 'menu-item-search', mounted: views.showMenuItemSearch },
+    { view: 'ai-chat', mounted: views.aiMode },
+    { view: 'app-uninstall', mounted: Boolean(views.showAppUninstall) },
+    { view: 'onboarding', mounted: views.showOnboarding },
   ], [
-    { view: 'detached-cursor-prompt', mounted: Boolean(showCursorPrompt && cursorPromptPortalTarget) },
-    { view: 'detached-window-manager', mounted: Boolean(showWindowManager && windowManagerPortalTarget) },
+    { view: 'detached-cursor-prompt', mounted: Boolean(views.showCursorPrompt && cursorPromptPortal) },
+    { view: 'detached-window-manager', mounted: Boolean(views.showWindowManager && windowManagerPortal) },
   ]);
 
-  // ─── Script Command Setup ───────────────────────────────────────
-  if (scriptCommandSetup) {
-    return (
-      <ScriptCommandSetupView
-        setup={scriptCommandSetup}
-        alwaysMountedRunners={alwaysMountedRunners}
-        onBack={() => {
-          setScriptCommandSetup(null);
-          setSearchQuery('');
-          setSelectedIndex(0);
-        }}
-        onContinue={(command, values) => {
-          setScriptCommandSetup(null);
-          void runScriptCommand(command, values);
-        }}
-        setScriptCommandSetup={setScriptCommandSetup}
-      />
-    );
-  }
+  // ─── Rendering ───────────────────────────────────────────────────
 
-  // ─── Script Output ──────────────────────────────────────────────
-  if (scriptCommandOutput) {
-    return (
-      <ScriptCommandOutputView
-        output={scriptCommandOutput}
-        alwaysMountedRunners={alwaysMountedRunners}
-        onBack={() => {
-          setScriptCommandOutput(null);
-          setSearchQuery('');
-          setSelectedIndex(0);
-        }}
-      />
-    );
-  }
-
-  // ─── Clipboard Manager mode ───────────────────────────────────────
-  if (showClipboardManager) {
-    return (
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-      >
-        <ClipboardManager
-          key={clipboardViewKey}
-          onSessionEnded={handleClipboardSessionEnded}
-          onClose={() => {
-            const openedViaShortcut = clipboardManagerOpenedViaShortcut;
-            closeClipboardView();
-            setSearchQuery('');
-            setSelectedIndex(0);
-            if (openedViaShortcut) {
-              // Opened directly via global shortcut; there is no launcher
-              // list to fall back to, so one Escape dismisses the window (#407).
-              window.electron.hideWindow();
-              return;
-            }
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-        />
-      </LauncherViewShell>
-    );
-  }
-
-  // ─── Camera mode ──────────────────────────────────────────────────
-  if (showCamera) {
-    return (
-      <>
-        {alwaysMountedRunners}
-        <div className="w-full h-full">
-          <div className="overflow-hidden h-full flex flex-col">
-            <CameraExtension
-              onClose={() => {
-                setShowCamera(false);
-                setSearchQuery('');
-                setSelectedIndex(0);
-                setTimeout(() => inputRef.current?.focus(), 50);
-              }}
-            />
-          </div>
-        </div>
-      </>
-    );
-  }
-
-  // ─── Schedule mode ───────────────────────────────────────────────
-  if (showSchedule) {
-    return (
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-      >
-        <ScheduleExtension
-          onClose={() => {
-            setShowSchedule(false);
-            setSearchQuery('');
-            setSelectedIndex(0);
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-        />
-      </LauncherViewShell>
-    );
-  }
-
-  // ─── Cursor Prompt mode ───────────────────────────────────────────
-  if (showCursorPrompt && !cursorPromptPortalTarget) {
-    return (
-      <CursorPromptView
-        variant="inline"
-        cursorPromptText={cursorPromptText}
-        setCursorPromptText={setCursorPromptText}
-        cursorPromptStatus={cursorPromptStatus}
-        cursorPromptResult={cursorPromptResult}
-        cursorPromptError={cursorPromptError}
-        cursorPromptInputRef={cursorPromptInputRef}
-        aiAvailable={aiAvailable}
-        submitCursorPrompt={submitCursorPrompt}
-        closeCursorPrompt={closeCursorPrompt}
-        acceptCursorPrompt={acceptCursorPrompt}
-        alwaysMountedRunners={alwaysMountedRunners}
-      />
-    );
-  }
-
-  // ─── Web Search mode ─────────────────────────────────────────────
-  if (webSearchQuery !== null) {
-    return (
-      <WebSearchView
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-        query={webSearchQuery}
-        setQuery={setWebSearchQuery}
-        inputRef={webSearchInputRef}
-        onClose={closeWebSearch}
-        results={webSearchResults}
-        visibleSections={visibleWebSearchSections}
-        selectedIndex={webSearchSelectedIndex}
-        setSelectedIndex={setWebSearchSelectedIndex}
-        selectedResult={selectedWebSearchResult}
-        activateResult={activateWebSearchResult}
-        submitSearch={(query) => { void submitBrowserSearch(query); }}
-        loadMoreResults={loadMoreWebSearchResults}
-        effectiveSearchBangs={effectiveSearchBangs}
-        activeBang={activeWebSearchBang}
-        isBangManager={isWebSearchBangManager}
-        showHiddenBangs={webSearchShowHiddenBangs}
-        toggleShowHidden={toggleWebSearchShowHidden}
-        bangPrompt={webSearchBangPrompt}
-        bangInputRef={webSearchBangInputRef}
-        setBangPrompt={setWebSearchBangPrompt}
-        openBangPrompt={openWebSearchBangPrompt}
-        saveBangAliases={saveWebSearchBangAliases}
-        customBangPrompt={webSearchCustomBangPrompt}
-        setCustomBangPrompt={setWebSearchCustomBangPrompt}
-        openCustomBangPrompt={openWebSearchCustomBangPrompt}
-        closeCustomBangPrompt={closeWebSearchCustomBangPrompt}
-        saveCustomBang={saveWebSearchCustomBang}
-        toggleBangDisabled={toggleWebSearchBangDisabled}
-        isNativeLiquidGlass={isNativeLiquidGlass}
-        isGlassyTheme={isGlassyTheme}
-        t={t}
-      />
-    );
-  }
-
-  // ─── Browser Results mode ────────────────────────────────────────
-  if (browserResultsViewQuery !== null) {
-    return (
-      <BrowserResultsView
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-        query={browserResultsViewQuery}
-        setQuery={setBrowserResultsViewQuery}
-        inputRef={browserResultsViewInputRef}
-        placeholder={browserResultsPlaceholder}
-        onClose={closeBrowserResults}
-        scope={browserResultsViewScope}
-        results={browserResultsViewResults}
-        sections={browserResultsViewSections}
-        selectedIndex={browserResultsViewSelectedIndex}
-        setSelectedIndex={setBrowserResultsViewSelectedIndex}
-        selectedResult={selectedBrowserResult}
-        activateResult={activateBrowserResult}
-        loadMoreResults={loadMoreBrowserResults}
-        showHistoryProfilePicker={showHistoryProfilePicker}
-        historyProfileOptions={browserHistoryProfileOptions}
-        effectiveHistoryProfileIds={effectiveBrowserHistoryProfileIds}
-        historyProfileFilterLabel={historyProfileFilterLabel}
-        browserAlternateProfileLabel={browserAlternateProfileLabel}
-        browserAlternateProfileBrowserId={browserAlternateProfileBrowserId}
-        browserProfiles={browserSearch.profiles}
-        browserAppIconDataUrls={browserAppIconDataUrls}
-        historyProfileMenuOpen={browserHistoryProfileMenuOpen}
-        setHistoryProfileMenuOpen={setBrowserHistoryProfileMenuOpen}
-        setHistorySelectedProfileIds={setBrowserHistorySelectedProfileIds}
-        bookmarkNicknamePrompt={bookmarkNicknamePrompt}
-        bookmarkNicknameSuggestion={bookmarkNicknameSuggestion}
-        bookmarkNicknameInputRef={bookmarkNicknameInputRef}
-        setBookmarkNicknamePrompt={setBookmarkNicknamePrompt}
-        openBookmarkNicknamePrompt={openBookmarkNicknamePrompt}
-        closeBookmarkNicknamePrompt={closeBookmarkNicknamePrompt}
-        isNativeLiquidGlass={isNativeLiquidGlass}
-        isGlassyTheme={isGlassyTheme}
-        t={t}
-      />
-    );
-  }
-
-  // ─── Notes Search mode ───────────────────────────────────────────
-  if (showNotesSearch) {
-    return (
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-      >
-        <NotesSearchInline
-          onClose={() => {
-            setShowNotesSearch(false);
-            setSearchQuery('');
-            setSelectedIndex(0);
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-        />
-      </LauncherViewShell>
-    );
-  }
-
-  // ─── Canvas Search mode ──────────────────────────────────────────
-  if (showCanvasSearch) {
-    return (
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-      >
-        <CanvasSearchInline
-          onClose={() => {
-            setShowCanvasSearch(false);
-            setSearchQuery('');
-            setSelectedIndex(0);
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-        />
-      </LauncherViewShell>
-    );
-  }
-
-  // ─── Snippet Manager mode ─────────────────────────────────────────
-  if (showSnippetManager) {
-    return (
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-      >
-        <SnippetManager
-          initialView={showSnippetManager}
-          onClose={() => {
-            setShowSnippetManager(null);
-            setSearchQuery('');
-            setSelectedIndex(0);
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-        />
-      </LauncherViewShell>
-    );
-  }
-
-  // ─── Quick Link Manager mode ──────────────────────────────────────
-  if (showQuickLinkManager) {
-    return (
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-      >
-        <QuickLinkManager
-          initialView={showQuickLinkManager}
-          commandAliases={commandAliases}
-          initialEditId={quickLinkEditId ?? undefined}
-          onClose={() => {
-            setShowQuickLinkManager(null);
-            setQuickLinkEditId(null);
-            setSearchQuery('');
-            setSelectedIndex(0);
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-        />
-      </LauncherViewShell>
-    );
-  }
-
-  // ─── File Search mode ─────────────────────────────────────────────
-  // ─── App Uninstall view (rendered as overlay in default return, not early-return) ─────
-
-  if (showFileSearch) {
-    return (
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-      >
-        <FileSearchExtension
-          initialDetailPath={fileSearchInitialDetailPath}
-          pinnedFiles={pinnedFiles}
-          onTogglePinFile={pinToggleForFile}
-          onClose={() => {
-            setShowFileSearch(false);
-            setFileSearchInitialDetailPath(null);
-            setSearchQuery('');
-            setSelectedIndex(0);
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-        />
-      </LauncherViewShell>
-    );
-  }
-
-  // ─── Menu Item Search mode ─────────────────────────────────────────
-  if (showMenuItemSearch) {
-    return (
-      <LauncherViewShell
-        alwaysMountedRunners={alwaysMountedRunners}
-        backgroundImageUrl={launcherBackgroundImageUrl}
-        showBackground={shouldUseBackgroundEverywhere}
-        backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-        backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-      >
-        <MenuItemSearch
-          onClose={() => {
-            setShowMenuItemSearch(false);
-            setSearchQuery('');
-            setSelectedIndex(0);
-            setTimeout(() => inputRef.current?.focus(), 50);
-          }}
-        />
-      </LauncherViewShell>
-    );
-  }
-
-  // ─── AI Chat mode ──────────────────────────────────────────────
-  if (aiMode) {
-    return (
-      <AiChatView
-        alwaysMountedRunners={alwaysMountedRunners}
-        aiQuery={aiQuery}
-        setAiQuery={setAiQuery}
-        messages={aiMessages}
-        aiStreaming={aiStreaming}
-        aiInputRef={aiInputRef as React.RefObject<HTMLInputElement>}
-        aiResponseRef={aiResponseRef as React.RefObject<HTMLDivElement>}
-        conversations={aiConversations}
-        activeConversationId={aiActiveConversationId}
-        sendMessage={aiSendMessage}
-        stopStreaming={aiStopStreaming}
-        newChat={aiNewChat}
-        selectConversation={aiSelectConversation}
-        deleteConversation={aiDeleteConversation}
-        exitAiMode={exitAiMode}
-      />
-    );
-  }
-
-  // ─── App Uninstall mode ────────────────────────────────────────
-  if (showAppUninstall) {
-    return (
-      <>
-        {alwaysMountedRunners}
-        <div className="w-full h-full">
-          <div className="glass-effect overflow-hidden h-full flex flex-col relative">
-            <AppUninstallView
-              appPath={showAppUninstall}
-              onClose={() => {
-                setShowAppUninstall(null);
-                setShowActions(false);
-                setContextMenu(null);
-                setSearchQuery('');
-                setSelectedIndex(0);
-                setTimeout(() => inputRef.current?.focus(), 50);
-              }}
-            />
-          </div>
-        </div>
-      </>
-    );
-  }
-
-  // ─── Onboarding mode ───────────────────────────────────────────
-  if (showOnboarding) {
-    return (
-      <>
-        {alwaysMountedRunners}
-        <OnboardingExtension
-          initialShortcut={launcherShortcut}
-          requireWorkingShortcut={onboardingRequiresShortcutFix}
-
-          onboardingHotkeyPresses={onboardingHotkeyPresses}
-          onClose={async () => {
-            await window.electron.setLauncherMode('default');
-            await window.electron.saveSettings({ hasSeenOnboarding: true,  });
-            setShowOnboarding(false);
-
-            setOnboardingRequiresShortcutFix(false);
-            await window.electron.hideWindow();
-          }}
-          onComplete={async () => {
-            await window.electron.setLauncherMode('default');
-            await window.electron.saveSettings({ hasSeenOnboarding: true,  });
-            setShowOnboarding(false);
-
-            setOnboardingRequiresShortcutFix(false);
-            await window.electron.hideWindow();
-          }}
-        />
-      </>
-    );
-  }
-
-  // ─── Launcher mode ──────────────────────────────────────────────
-  return (
-    <LauncherMainView
-      alwaysMountedRunners={alwaysMountedRunners}
-      backgroundImageUrl={launcherBackgroundImageUrl}
-      backgroundBlurPercent={launcherBackgroundImageBlurPercent}
-      backgroundOpacityPercent={launcherBackgroundImageOpacityPercent}
-
-      inlineArgumentLaneRef={inlineArgumentLaneRef}
-      inlineArgumentClusterRef={inlineArgumentClusterRef}
-      inlineQuickLinkInputRefs={inlineQuickLinkInputRefs}
-
-      inputRef={inputRef}
-      searchPlaceholder={aiMode ? t('launcher.aiMode.placeholder') : t('launcher.searchPlaceholder')}
-      launcherInputValue={launcherInputValue}
-      autocompleteSuffix={browserSearchAutoComplete?.suffix || ''}
-      onInputChange={handleLauncherInputChange}
-      onSearchBlur={handleLauncherSearchBlur}
-      onSearchKeyDown={handleKeyDown}
-
-      inlineArgumentStartPx={inlineArgumentStartPx}
-      selectedInlineArgumentLeadingIcon={selectedInlineArgumentLeadingIcon}
-
-      selectedQuickLinkId={selectedQuickLinkId}
-      selectedInlineQuickLinkDynamicFields={selectedInlineQuickLinkDynamicFields}
-      selectedInlineQuickLinkDynamicValues={selectedInlineQuickLinkDynamicValues}
-      hasSelectedQuickLinkOverflowDynamicFields={hasSelectedQuickLinkOverflowDynamicFields}
-      selectedQuickLinkOverflowCount={selectedQuickLinkDynamicFields.length - selectedInlineQuickLinkDynamicFields.length}
-      onInlineQuickLinkDynamicValueChange={handleInlineQuickLinkDynamicValueChange}
-
-      searchQuery={searchQuery}
-      aiAvailable={aiAvailable}
-      shouldHideAskAi={shouldHideAskAi}
-      onAskAi={() => startAiChat(searchQuery)}
-      onClearSearch={() => setSearchQuery('')}
-
-      launcherViewMode={launcherViewMode}
-      isCompactCollapsed={isCompactCollapsed}
-      onShowCompactLauncher={showCompactLauncher}
-
-      listRef={listRef}
-      itemRefs={itemRefs}
-      isLoading={isLoading}
-      displayCommands={displayCommands}
-      sections={launcherCommandSections}
-      calcResult={calcResult}
-      calcOffset={calcOffset}
-      selectedIndex={selectedIndex}
-      commandAliases={commandAliases}
-      commandHotkeys={commandHotkeys}
-      onCalculatorCopy={copyCalculatorResult}
-      onCommandClick={handleCommandRowClick}
-      onCommandContextMenu={openLauncherCommandContextMenu}
-
-      launcherFooterStatus={launcherFooterStatus}
-      selectedCommand={selectedCommand}
-      selectedAction={selectedActions[0]}
-      browserProfiles={browserSearch.profiles}
-      onOpenActions={openSelectedCommandActions}
-
-      quickLinkDynamicPrompt={quickLinkDynamicPrompt}
-      quickLinkDynamicInputRef={quickLinkDynamicInputRef}
-      quickLinkDynamicPromptTitle={quickLinkDynamicPromptTitle}
-      setQuickLinkDynamicPrompt={setQuickLinkDynamicPrompt}
-      cancelQuickLinkDynamicPrompt={cancelQuickLinkDynamicPrompt}
-      submitQuickLinkDynamicPrompt={submitQuickLinkDynamicPrompt}
-
-      showActions={showActions}
-      actionsOverlayActions={actionsOverlayActions}
-      selectedActionIndex={selectedActionIndex}
-      setSelectedActionIndex={setSelectedActionIndex}
-      actionsOverlayRef={actionsOverlayRef}
-      handleActionsOverlayKeyDown={handleActionsOverlayKeyDown}
-      closeActionsOverlay={() => setShowActions(false)}
-      onActionOverlayClick={async (action) => {
-        await Promise.resolve(action.execute());
-        setShowActions(false);
-        restoreLauncherFocus();
-      }}
-
-      contextMenu={contextMenu}
-      contextActions={contextActions}
-      selectedContextActionIndex={selectedContextActionIndex}
-      setSelectedContextActionIndex={setSelectedContextActionIndex}
-      contextMenuRef={contextMenuRef}
-      handleContextMenuKeyDown={handleContextMenuKeyDown}
-      closeContextMenu={() => setContextMenu(null)}
-      onContextMenuActionClick={async (action) => {
-        await Promise.resolve(action.execute());
-        setContextMenu(null);
-        restoreLauncherFocus();
-      }}
-
-      isNativeLiquidGlass={isNativeLiquidGlass}
-      isGlassyTheme={isGlassyTheme}
-      t={t}
-    />
+  const backToRoot = (close: () => void) => () => {
+    close();
+    setSearchQuery('');
+    setSelectedIndex(0);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  };
+  const { background } = prefs;
+  const backgroundProps = {
+    backgroundImageUrl: background.url,
+    showBackground: Boolean(background.url) && background.everywhere,
+    backgroundBlurPercent: background.blur,
+    backgroundOpacityPercent: background.opacity,
+  };
+  const surface = (children: React.ReactNode) => <LauncherSurface {...backgroundProps}>{children}</LauncherSurface>;
+  const plain = (children: React.ReactNode, glass = false) => (
+    <div className="w-full h-full"><div className={glass ? 'glass-effect overflow-hidden h-full flex flex-col relative' : 'overflow-hidden h-full flex flex-col'}>{children}</div></div>
   );
+  const promptProps = { ...prompt, acceptCursorPrompt: prompt.applyCursorPromptResultToEditor, aiAvailable: ai.aiAvailable };
+  const finishOnboarding = async () => {
+    await window.electron.setLauncherMode('default');
+    await window.electron.saveSettings({ hasSeenOnboarding: true });
+    views.setShowOnboarding(false);
+    setOnboardingRequiresShortcutFix(false);
+    await window.electron.hideWindow();
+  };
+  const glass = { isNativeLiquidGlass: isNativeLiquidGlass(), isGlassyTheme: isGlassyTheme(), t };
+
+  const runners = (
+    <>
+      {views.showWindowManager && windowManagerPortal
+        ? <WindowManagerPanel show portalTarget={windowManagerPortal} onClose={() => views.setShowWindowManager(false)} /> : null}
+      {views.showCursorPrompt && cursorPromptPortal ? createPortal(<CursorPromptView variant="portal" {...promptProps} />, cursorPromptPortal) : null}
+    </>
+  );
+
+  const renderView = (): React.ReactNode => {
+    if (views.scriptCommandSetup) {
+      return (
+        <ScriptCommandSetupView setup={views.scriptCommandSetup} alwaysMountedRunners={null} setScriptCommandSetup={views.setScriptCommandSetup}
+          onBack={backToRoot(() => views.setScriptCommandSetup(null))}
+          onContinue={(command, values) => { views.setScriptCommandSetup(null); void runScriptCommand(command, values); }} />
+      );
+    }
+    if (views.scriptCommandOutput) {
+      return <ScriptCommandOutputView output={views.scriptCommandOutput} alwaysMountedRunners={null} onBack={backToRoot(() => views.setScriptCommandOutput(null))} />;
+    }
+    if (views.showClipboardManager) {
+      return surface(
+        <ClipboardManager key={clipboardViewKey} onSessionEnded={handleClipboardSessionEnded}
+          onClose={() => {
+            const viaShortcut = views.clipboardManagerOpenedViaShortcut;
+            backToRoot(closeClipboardView)();
+            // Opened by its own hotkey there is no launcher to go back to: one Escape hides (#407).
+            if (viaShortcut) window.electron.hideWindow();
+          }} />,
+      );
+    }
+    if (views.showCamera) return plain(<CameraExtension onClose={backToRoot(() => views.setShowCamera(false))} />);
+    if (views.showSchedule) return surface(<ScheduleExtension onClose={backToRoot(() => views.setShowSchedule(false))} />);
+    if (views.showCursorPrompt && !cursorPromptPortal) return <CursorPromptView variant="inline" {...promptProps} />;
+    if (web.webSearchQuery !== null) {
+      return (
+        <WebSearchView alwaysMountedRunners={null} {...backgroundProps} {...glass}
+          query={web.webSearchQuery} setQuery={web.setWebSearchQuery} inputRef={web.webSearchInputRef} onClose={web.closeWebSearch}
+          results={web.webSearchResults} visibleSections={web.visibleWebSearchSections} selectedIndex={web.webSearchSelectedIndex}
+          setSelectedIndex={web.setWebSearchSelectedIndex} selectedResult={web.selectedWebSearchResult} activateResult={web.activateWebSearchResult}
+          submitSearch={(query) => { void submitBrowserSearch(query); }} loadMoreResults={web.loadMoreWebSearchResults}
+          effectiveSearchBangs={web.effectiveSearchBangs} activeBang={web.activeWebSearchBang} isBangManager={web.isWebSearchBangManager}
+          showHiddenBangs={web.webSearchShowHiddenBangs} toggleShowHidden={web.toggleWebSearchShowHidden} bangPrompt={web.webSearchBangPrompt}
+          bangInputRef={web.webSearchBangInputRef} setBangPrompt={web.setWebSearchBangPrompt} openBangPrompt={web.openWebSearchBangPrompt}
+          saveBangAliases={web.saveWebSearchBangAliases} customBangPrompt={web.webSearchCustomBangPrompt} setCustomBangPrompt={web.setWebSearchCustomBangPrompt}
+          openCustomBangPrompt={web.openWebSearchCustomBangPrompt} closeCustomBangPrompt={web.closeWebSearchCustomBangPrompt}
+          saveCustomBang={web.saveWebSearchCustomBang} toggleBangDisabled={web.toggleWebSearchBangDisabled} />
+      );
+    }
+    if (browserResults.browserResultsViewQuery !== null) {
+      const b = browserResults;
+      return (
+        <BrowserResultsView alwaysMountedRunners={null} {...backgroundProps} {...glass}
+          query={b.browserResultsViewQuery!} setQuery={b.setBrowserResultsViewQuery} inputRef={b.browserResultsViewInputRef} placeholder={b.browserResultsPlaceholder}
+          onClose={b.closeBrowserResults} scope={b.browserResultsViewScope} results={b.browserResultsViewResults} sections={b.browserResultsViewSections}
+          selectedIndex={b.browserResultsViewSelectedIndex} setSelectedIndex={b.setBrowserResultsViewSelectedIndex} selectedResult={b.selectedBrowserResult}
+          activateResult={b.activateBrowserResult} loadMoreResults={b.loadMoreBrowserResults} showHistoryProfilePicker={b.showHistoryProfilePicker}
+          historyProfileOptions={b.browserHistoryProfileOptions} effectiveHistoryProfileIds={b.effectiveBrowserHistoryProfileIds}
+          historyProfileFilterLabel={b.historyProfileFilterLabel} browserAlternateProfileLabel={b.browserAlternateProfileLabel}
+          browserAlternateProfileBrowserId={b.browserAlternateProfileBrowserId} browserProfiles={browserSearch.profiles} browserAppIconDataUrls={browserAppIconDataUrls}
+          historyProfileMenuOpen={b.browserHistoryProfileMenuOpen} setHistoryProfileMenuOpen={b.setBrowserHistoryProfileMenuOpen}
+          setHistorySelectedProfileIds={b.setBrowserHistorySelectedProfileIds} bookmarkNicknamePrompt={b.bookmarkNicknamePrompt}
+          bookmarkNicknameSuggestion={b.bookmarkNicknameSuggestion} bookmarkNicknameInputRef={b.bookmarkNicknameInputRef}
+          setBookmarkNicknamePrompt={b.setBookmarkNicknamePrompt} openBookmarkNicknamePrompt={b.openBookmarkNicknamePrompt}
+          closeBookmarkNicknamePrompt={b.closeBookmarkNicknamePrompt} />
+      );
+    }
+    if (views.showNotesSearch) return surface(<NotesSearchInline onClose={backToRoot(() => views.setShowNotesSearch(false))} />);
+    if (views.showCanvasSearch) return surface(<CanvasSearchInline onClose={backToRoot(() => views.setShowCanvasSearch(false))} />);
+    if (views.showSnippetManager) {
+      return surface(<SnippetManager initialView={views.showSnippetManager} onClose={backToRoot(() => views.setShowSnippetManager(null))} />);
+    }
+    if (views.showQuickLinkManager) {
+      return surface(
+        <QuickLinkManager initialView={views.showQuickLinkManager} commandAliases={prefs.commandAliases} initialEditId={quickLinkEditId ?? undefined}
+          onClose={backToRoot(() => { views.setShowQuickLinkManager(null); setQuickLinkEditId(null); })} />,
+      );
+    }
+    if (views.showFileSearch) {
+      return surface(
+        <FileSearchExtension initialDetailPath={fileSearchInitialDetailPath} pinnedFiles={prefs.pinnedFiles} onTogglePinFile={togglePinFile}
+          onClose={backToRoot(() => { views.setShowFileSearch(false); setFileSearchInitialDetailPath(null); })} />,
+      );
+    }
+    if (views.showMenuItemSearch) return surface(<MenuItemSearch onClose={backToRoot(() => views.setShowMenuItemSearch(false))} />);
+    if (views.aiMode) {
+      return <AiChatView alwaysMountedRunners={null} {...ai} aiInputRef={ai.aiInputRef as React.RefObject<HTMLInputElement>} aiResponseRef={ai.aiResponseRef as React.RefObject<HTMLDivElement>} />;
+    }
+    if (views.showAppUninstall) {
+      return plain(<AppUninstallView appPath={views.showAppUninstall} onClose={backToRoot(() => { views.setShowAppUninstall(null); panel.setOpen(false); })} />, true);
+    }
+    if (views.showOnboarding) {
+      return (
+        <OnboardingExtension initialShortcut={prefs.launcherShortcut} requireWorkingShortcut={onboardingRequiresShortcutFix}
+          onboardingHotkeyPresses={onboardingHotkeyPresses} onClose={finishOnboarding} onComplete={finishOnboarding} />
+      );
+    }
+
+    const collapsed = compact && isCompactCollapsed;
+    const selectedAction = actionsFor(selectedCommand)[0];
+    return (
+      <>
+        <LauncherSurface {...backgroundProps} showBackground={Boolean(background.url)} className="launcher-main-surface">
+          <LauncherSearchHeader
+            inputRef={inputRef}
+            placeholder={t('launcher.searchPlaceholder')}
+            value={searchQuery}
+            autocompleteSuffix={autoComplete?.suffix || ''}
+            onInputChange={keys.handleInputChange}
+            onBlur={handleSearchBlur}
+            onKeyDown={keys.handleKeyDown}
+            inline={ql}
+            leadingIcon={ql.fields.length && selectedCommand ? renderCommandIcon(selectedCommand) : null}
+            showAskAi={Boolean(searchQuery) && canAskAi}
+            onAskAi={() => ai.startAiChat(searchQuery)}
+            onClearSearch={() => setSearchQuery('')}
+          />
+          {collapsed && <LauncherCompactShowMoreRow onShowMore={() => setCompactCollapsed(false)} t={t} />}
+          <LauncherCommandList
+            listRef={listRef}
+            itemRefs={itemRefs}
+            isLoading={isLoading}
+            isHidden={collapsed}
+            displayCommands={displayCommands}
+            sections={model.launcherCommandSections}
+            calcResult={calcResult}
+            calcOffset={calcOffset}
+            selectedIndex={selectedIndex}
+            commandAliases={prefs.commandAliases}
+            commandHotkeys={prefs.commandHotkeys}
+            onCalculatorCopy={copyCalculatorResult}
+            onCommandClick={handleRowClick}
+            onCommandContextMenu={(event, command, index) => {
+              event.preventDefault();
+              setSelectedIndex(index);
+              openMenu(command, { x: event.clientX, y: event.clientY });
+            }}
+            t={t}
+          />
+          {!isLoading && !collapsed && (
+            <LauncherFooter status={footerStatus} selectedCommand={selectedCommand} selectedAction={selectedAction} browserProfiles={browserSearch.profiles}
+              resultCount={displayCommands.length} onOpenActions={() => openMenu(selectedCommand)} t={t} />
+          )}
+        </LauncherSurface>
+        {ql.prompt && (
+          <FillValuesDialog title="Fill Quick Link Arguments" subtitle={getCommandDisplayTitle(ql.prompt.command, t)} fields={ql.prompt.fields}
+            values={ql.prompt.values} onChange={(values) => ql.setPrompt((current) => current && { ...current, values })} submitLabel="Open Link"
+            onCancel={() => { ql.setPrompt(null); focusSearch(); }}
+            onSubmit={() => {
+              const current = ql.prompt;
+              if (current) ql.executeQuickLink(current.command, { skipPrompt: true, dynamicValues: current.values }).catch((error) => console.error('Failed to run quick link with dynamic values:', error));
+            }} />
+        )}
+        {panel.panel}
+      </>
+    );
+  };
+
+  return <>{runners}{renderView()}</>;
 };
 
 export default App;

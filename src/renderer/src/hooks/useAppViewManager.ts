@@ -41,6 +41,11 @@ export function useAppViewManager() {
   const [views, setViews] = useState<Views>(CLOSED);
   const resetAllViews = useCallback(() => setViews(CLOSED), []);
   const open = useCallback((patch: Partial<Views>) => setViews({ ...CLOSED, ...patch }), []);
+  const close = useCallback((...keys: Array<keyof Views>) => setViews((prev) => {
+    const next = { ...prev };
+    for (const key of keys) (next as Record<string, unknown>)[key] = CLOSED[key];
+    return keys.some((key) => prev[key] !== CLOSED[key]) ? next : prev;
+  }), []);
 
   // A setter per field, like individual useState setters.
   const setters = useMemo(() => Object.fromEntries((Object.keys(CLOSED) as Array<keyof Views>).map((key) => [
@@ -55,7 +60,7 @@ export function useAppViewManager() {
     ...views,
     ...setters,
     resetAllViews,
-    closeCurrentView: resetAllViews,
+    close,
     openScriptCommandSetup: useCallback((setup: ScriptCommandSetup) => open({ scriptCommandSetup: setup }), [open]),
     openScriptCommandOutput: useCallback((output: ScriptCommandOutput) => open({ scriptCommandOutput: output }), [open]),
     openClipboardManager: useCallback((viaShortcut = false) => open({ showClipboardManager: true, clipboardManagerOpenedViaShortcut: viaShortcut }), [open]),

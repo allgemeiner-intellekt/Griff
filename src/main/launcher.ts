@@ -400,7 +400,6 @@ export async function showWindow(options: { systemCommandId?: string } = {}): Pr
   // (Settings, Notes...), so activate the app in that case.
   const siblingFocused = BrowserWindow.getAllWindows().some((other) => other !== win && !other.isDestroyed() && other.isVisible() && other.isFocused());
   const activate = !isMac || onboarding || siblingFocused;
-  let selectionPromise: Promise<string> | null = null;
   L.entry = { app: null, windowId: null, workArea: null };
   if (!onboarding) {
     captureFrontmostAppContext();
@@ -410,12 +409,12 @@ export async function showWindow(options: { systemCommandId?: string } = {}): Pr
       L.entry.windowId = wmTarget.windowId;
       L.entry.workArea = normalizeRect(wmTarget.workArea);
     });
-    selectionPromise = captureSelectionBeforeShow();
+    // Remembered for the cursor prompt and AI commands.
+    void captureSelectionBeforeShow();
   }
 
   moveToCurrentAerospaceWorkspace();
   applyLauncherBounds(L.mode);
-  const initialSelection = recentSelection();
 
   // Show first, then notify: the renderer's window-shown work should not delay the window.
   if (activate) try { app.focus({ steal: true }); } catch {}
@@ -426,14 +425,7 @@ export async function showWindow(options: { systemCommandId?: string } = {}): Pr
   win.webContents.send('window-shown', {
     mode: L.mode,
     systemCommandId: options.systemCommandId,
-    selectedTextSnapshot: initialSelection,
     clipboardSessionKept: clipboardSessions.launcherShown(),
-  });
-
-  void selectionPromise?.then((snapshot) => {
-    if (alive(L.main) && snapshot.trim() !== initialSelection.trim()) {
-      L.main.webContents.send('selection-snapshot-updated', { selectedTextSnapshot: snapshot.trim() });
-    }
   });
 
   if (isMac && !onboarding) {
