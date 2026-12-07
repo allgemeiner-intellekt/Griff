@@ -72,6 +72,9 @@ interface CanvasEditorViewProps {
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 type Scene = { elements: any[]; appState: any; files: any };
 
+/** openError for a canvas the index does not list; translated when shown. */
+const NOT_LISTED = 'canvas-not-listed';
+
 const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) => {
   const { t } = useI18n();
   const [title, setTitle] = useState('Untitled Canvas');
@@ -119,22 +122,34 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
 
   // Open the canvas (or create one), loading its scene before Excalidraw mounts.
   useEffect(() => {
+    // Switching canvases in this window: save the open one now, then take its editor
+    // down, so nothing can pair the next canvas's id with this drawing.
+    if (excalidrawApiRef.current) {
+      if (saveTimerRef.current) void saveNow();
+      excalidrawApiRef.current = null;
+    }
+    setSceneReady(false);
+    setOpenError(null);
+    let stale = false;
     void (async () => {
       let id = canvasId;
       try {
       if (mode === 'edit' && id) {
         const canvas = (await window.electron.canvasGetAll()).find((c: any) => c.id === id);
         // Edits to a canvas the index does not list could never be saved.
-        if (!canvas) throw new Error(t('canvas.notListed'));
+        if (!canvas) throw Object.assign(new Error('not listed'), { code: NOT_LISTED });
+        if (stale) return;
         setTitle(canvas.title);
       } else {
         const canvas = await window.electron.canvasCreate({ title: await generateCanvasTitle() });
         id = canvas.id;
+        if (stale) return;
         setTitle(canvas.title);
       }
       setCurrentCanvasId(id);
       initialSceneRef.current = null;
       const scene = id ? await window.electron.canvasGetScene(id) : null;
+      if (stale) return;
       if (scene?.elements?.length) {
         initialSceneRef.current = scene;
         // Element colours are stored absolutely: reopen in the theme they were drawn in.
@@ -144,13 +159,15 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
       setExcalidrawKey((k) => k + 1);
       setSceneReady(true);
       } catch (error: any) {
-        // The canvas index could not be read: say so instead of loading forever.
+        if (stale) return;
+        // The canvas index or scene could not be read: say so instead of loading forever.
         console.error('[Canvas] Failed to open canvas:', error);
-        setOpenError(error?.message || t('canvas.openFailed'));
+        setOpenError(error?.code === NOT_LISTED ? NOT_LISTED : String(error?.message || ''));
         setSceneReady(true);
       }
     })();
-  }, [mode, canvasId]);
+    return () => { stale = true; };
+  }, [mode, canvasId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load the Excalidraw bundle (and its CSS) once installed and the scene is known.
   useEffect(() => {
@@ -331,9 +348,12 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
     return () => clearTimeout(timer);
   }, [excalidrawKey, sceneReady]);
 
-  // Main asks for a final save before closing the window.
+  // Main asks for a final save before closing the window; a failed save keeps it open, showing the error.
   useEffect(() => window.electron.onCanvasSaveBeforeClose(() => {
-    void saveForClose().finally(() => window.electron.canvasSaveComplete());
+    saveForClose().then(() => window.electron.canvasSaveComplete(true), () => {
+      setSaveStatus('error');
+      window.electron.canvasSaveComplete(false);
+    });
   }), [currentCanvasId, saveThumbnail]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Install screen
@@ -381,14 +401,14 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
     );
   }
 
-  if (openError || loadError) {
+  if (openError !== null || loadError) {
     return (
       <div className="flex-1 flex items-center justify-center">
         <div className="text-center max-w-sm">
           <div className="text-4xl mb-3">⚠️</div>
-          <p className="text-[14px] font-medium text-white/70 mb-1">{openError ? t('canvas.openFailed') : 'Failed to load canvas'}</p>
-          <p className="text-[12px] text-white/40 mb-4">{openError || loadError}</p>
-          {!openError && (
+          <p className="text-[14px] font-medium text-white/70 mb-1">{openError !== null ? t('canvas.openFailed') : 'Failed to load canvas'}</p>
+          <p className="text-[12px] text-white/40 mb-4">{openError === NOT_LISTED ? t('canvas.notListed') : openError ?? loadError}</p>
+          {openError === null && (
             <button onClick={() => { setLoadError(null); setIsExcalidrawLoaded(false); }} className="px-4 py-2 rounded-lg text-[13px] font-medium text-white bg-indigo-500/20">
               Retry
             </button>

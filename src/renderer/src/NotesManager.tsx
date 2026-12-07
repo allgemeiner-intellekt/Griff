@@ -14,6 +14,7 @@ import { BrowseOverlay } from './components/BrowseOverlay';
 import ConfirmDeleteDialog from './components/ConfirmDeleteDialog';
 import { useActionPanel } from './components/ActionPanel';
 import { useI18n } from './i18n';
+import { isImeComposing } from './utils/keyboard';
 import { MenuList, type MenuOption } from './components/Menu';
 import {
   detectPrefix, escapeHtml, formatRelativeTime, hasInlineFormatting, inlineHtml, newBlock, noteActions, noteTitle, orderedNumber, parseBlocks,
@@ -68,6 +69,8 @@ const placeCaretSoon = (el: HTMLElement, offset: number) => requestAnimationFram
 export interface BlockEditorHandle {
   wrapSelection: (prefix: string, suffix: string) => void;
   insertBlockType: (type: BlockType) => void;
+  /** The text as typed so far, including what has not reached onContentChange yet. */
+  content: () => string;
 }
 
 const BlockEditor = React.forwardRef<BlockEditorHandle, {
@@ -204,6 +207,8 @@ const BlockEditor = React.forwardRef<BlockEditorHandle, {
 
   const FORMAT_KEYS: Record<string, [string, string]> = { b: ['**', '**'], i: ['*', '*'], e: ['`', '`'], u: ['<u>', '</u>'] };
   const onKeyDown = (e: React.KeyboardEvent, block: Block) => {
+    // Enter or Backspace that confirms or edits an IME composition belongs to the IME.
+    if (isImeComposing(e.nativeEvent, e.keyCode)) return;
     const el = els.current.get(block.id);
     const meta = e.metaKey || e.ctrlKey;
     const index = blocksRef.current.findIndex((b) => b.id === block.id);
@@ -278,6 +283,7 @@ const BlockEditor = React.forwardRef<BlockEditorHandle, {
       setBlocks((prev) => [...prev, block]);
       focusLater(block.id, 0);
     }),
+    content: () => serializeBlocks(snapshot()),
   }));
 
   // Find: highlight matches with <mark>, the active one stronger.
@@ -452,21 +458,29 @@ const EditorView: React.FC<{
 
   useEffect(() => setContent(note?.content || ''), [note?.id]);
   useEffect(() => { if (showFind) setTimeout(() => findRef.current?.focus(), 50); }, [showFind]);
+  // Set while Escape's final save runs: a late autosave must not follow it with older text.
+  const closing = useRef(false);
   // Autosave (the draft is only created once it has content; see the manager).
   useEffect(() => {
-    const timer = setTimeout(() => onSave({ title, icon, content, theme }), 400);
+    const timer = setTimeout(() => { if (!closing.current) void onSave({ title, icon, content, theme }); }, 400);
     return () => clearTimeout(timer);
   }, [title, icon, content, theme, note]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isImeComposing(e, e.keyCode)) return;
       const meta = e.metaKey || e.ctrlKey;
       if (e.key === 'Escape') {
         e.preventDefault();
         if (showFind) return setShowFind(false);
         if (showToolbar) return setShowToolbar(false);
-        // Close the window once saved (an empty note needs no save); a failed save keeps it open.
-        void (content.trim() ? onSave({ title: title || 'Untitled', icon, content, theme }) : Promise.resolve(true)).then((saved) => { if (saved) window.close(); });
+        if (closing.current) return;
+        // Save what is on screen (typing reaches `content` after a pause), then close;
+        // an empty note needs no save, and a failed save keeps the window open.
+        const live = editorRef.current?.content() ?? content;
+        closing.current = true;
+        void (live.trim() ? onSave({ title: noteTitle(live) || 'Untitled', icon, content: live, theme }) : Promise.resolve(true))
+          .then((saved) => { if (saved) window.close(); else closing.current = false; });
         return;
       }
       if (meta && !e.altKey && e.key === 'f' && !e.shiftKey) { e.preventDefault(); setShowFind(true); setTimeout(() => findRef.current?.focus(), 50); return; }
@@ -503,6 +517,7 @@ const EditorView: React.FC<{
           <input ref={findRef} value={find.query} onChange={(e) => setFind((f) => ({ ...f, query: e.target.value, index: 0 }))} placeholder="Find in note..."
             className="flex-1 bg-transparent text-[var(--text-primary)] text-[13px] placeholder:text-[var(--text-disabled)] outline-none"
             onKeyDown={(e) => {
+              if (isImeComposing(e.nativeEvent, e.keyCode)) return;
               if (e.key === 'Escape') { closeFind(); e.stopPropagation(); }
               else if (e.key === 'Enter' && find.query && find.count) { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); }
             }} />
@@ -694,29 +709,35 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
     const kept = ids.slice(0, index + 1);
     return kept[kept.length - 1] === id ? { ids: kept, index: kept.length - 1 } : { ids: [...kept, id], index: kept.length };
   });
-  const open = useCallback((note: Note) => { setCurrent(note); setView('editor'); setShowBrowse(false); remember(note.id); }, []);
+  // The note a new draft became (or is becoming): overlapping saves of one draft create it once.
+  const draft = useRef<Promise<Note> | null>(null);
+  const open = useCallback((note: Note) => { draft.current = null; setCurrent(note); setView('editor'); setShowBrowse(false); remember(note.id); }, []);
   const go = (step: 1 | -1) => {
     const note = notes.find((n) => n.id === nav.ids[nav.index + step]);
     if (!note) return;
+    draft.current = null;
     setCurrent(note);
     setView('editor');
     setNav((n) => ({ ...n, index: n.index + step }));
   };
   // A new note is an in-memory draft until it has content, so an untouched one leaves nothing behind.
-  const newNote = useCallback(() => { setCurrent(null); setView('editor'); }, []);
+  const newNote = useCallback(() => { draft.current = null; setCurrent(null); setView('editor'); }, []);
 
   const [saveError, setSaveError] = useState('');
   /** False (with the reason shown in the editor) when the note could not be saved. */
   const save = useCallback(async (data: NoteData): Promise<boolean> => {
     if (!data.content.trim()) return true;
     try {
-      if (current) {
-        await window.electron.noteUpdate(current.id, data);
-        setCurrent((prev) => (prev ? { ...prev, ...data } : null));
+      const target = current ?? (draft.current && await draft.current.catch(() => null));
+      if (target) {
+        await window.electron.noteUpdate(target.id, data);
+        setCurrent((prev) => (prev?.id === target.id ? { ...prev, ...data } : prev));
       } else {
-        const created = await window.electron.noteCreate({ ...data, title: data.title || 'Untitled' });
-        setCurrent(created);
-        remember(created.id);
+        const creating = window.electron.noteCreate({ ...data, title: data.title || 'Untitled' });
+        draft.current = creating;
+        const created = await creating.catch((error) => { if (draft.current === creating) draft.current = null; throw error; });
+        // Adopt it unless another note was opened meanwhile.
+        if (draft.current === creating) { setCurrent(created); remember(created.id); }
       }
       setSaveError('');
       return true;
@@ -769,7 +790,7 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
 
   // The window may be reused: main sends the mode (and a note to open).
   const openPayload = useCallback((noteJson: string | null | undefined) => {
-    try { const note = noteJson ? JSON.parse(noteJson) : null; if (note?.id) { setCurrent(note); setView('editor'); return true; } } catch {}
+    try { const note = noteJson ? JSON.parse(noteJson) : null; if (note?.id) { draft.current = null; setCurrent(note); setView('editor'); return true; } } catch {}
     return false;
   }, []);
   useEffect(() => window.electron.onNotesMode((payload: any) => {

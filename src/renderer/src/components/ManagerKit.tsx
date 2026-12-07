@@ -10,6 +10,7 @@ import InlineArgumentField, { InlineArgumentLeadingIcon, InlineArgumentOverflowB
 import { getQuickLinkPromptPanelStyle } from './launcher-overlay-style';
 import { isGlassyTheme, isNativeLiquidGlass, Kbd } from './ActionPanel';
 import { useI18n } from '../i18n';
+import { isImeComposing } from '../utils/keyboard';
 
 export type ArgField = { key: string; name: string; defaultValue?: string };
 /** Arguments beyond this many are asked for in a dialog instead of inline. */
@@ -170,6 +171,7 @@ export const FormView: React.FC<{
   children: React.ReactNode;
 }> = ({ title, status, saveLabel, onSave, onCancel, saving, children }) => (
   <div className="snippet-view w-full h-full flex flex-col" onKeyDown={(e) => {
+    if (isImeComposing(e.nativeEvent, e.keyCode)) return;
     if (e.key === 'Enter' && e.metaKey) { e.preventDefault(); onSave(); }
     else if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
   }}>
@@ -219,6 +221,7 @@ export const FillValuesDialog: React.FC<{
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-5" style={{ background: 'var(--bg-scrim)' }} onMouseDown={onCancel}
       onKeyDown={(e) => {
+        if (isImeComposing(e.nativeEvent, e.keyCode)) return;
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
         else if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); onSubmit(); }
       }}>

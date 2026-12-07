@@ -221,8 +221,10 @@ export async function runCommandById(commandId: string, source: CommandSource = 
     // Only the panel keeps focus in Griff: the detached window manager closes on blur.
     return openLauncherAndRunSystemCommand(commandId, { showWindow: false, mode: L.mode, preserveFocusWhenHidden: commandId !== 'system-window-management' });
   }
-  if (commandId === 'system-import-snippets') return importSnippetsFromFile(L.main || undefined).then(() => true);
-  if (commandId === 'system-export-snippets') return exportSnippetsToFile(L.main || undefined).then(() => true);
+  // No view to show a failure in: say it through the status HUD.
+  const failed = (error: unknown) => { void showStatus('error', String((error as any)?.message || error)); return true; };
+  if (commandId === 'system-import-snippets') return importSnippetsFromFile(L.main || undefined).then((result) => (result.error ? failed(result.error) : true));
+  if (commandId === 'system-export-snippets') return exportSnippetsToFile(L.main || undefined).then(() => true, failed);
   if (commandId === 'system-create-script-command' || commandId === 'system-open-script-commands') {
     try {
       if (commandId === 'system-create-script-command') {

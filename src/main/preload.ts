@@ -111,7 +111,7 @@ const api = {
   rendererReady: () => ipcRenderer.send('renderer-ready'),
   pressAppMenuItem: (path: string) => ipcRenderer.invoke('press-app-menu-item', { path }),
   statSync: (filePath: string) => ipcRenderer.sendSync('stat-sync', filePath),
-  canvasSaveComplete: () => ipcRenderer.send('canvas-save-complete'),
+  canvasSaveComplete: (saved = true) => ipcRenderer.send('canvas-save-complete', saved),
   setMemoryDiagnosticsViews: (views: string[]) => {
     // Never retain anything large; main checks the allowlist.
     const short = Array.isArray(views) && views.length <= 22 && views.every((view) => typeof view === 'string' && view.length <= 32);

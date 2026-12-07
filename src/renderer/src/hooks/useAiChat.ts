@@ -4,6 +4,7 @@
  * first used.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isImeComposing } from '../utils/keyboard';
 import type { AiChatConversation as AiConversation, AiChatMessage as AiMessage, AiChatSnapshot } from '../../types/electron';
 
 export type { AiConversation, AiMessage };
@@ -192,7 +193,7 @@ export function useAiChat({ onExitAiMode, setAiMode }: { onExitAiMode?: () => vo
   useEffect(() => {
     if (!messages.length && !aiQuery && !aiStreaming) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
+      if (event.key !== 'Escape' || isImeComposing(event, event.keyCode)) return;
       event.preventDefault();
       exitAiMode();
     };

@@ -195,18 +195,35 @@ export function openCanvasWindow(mode?: 'create' | 'edit'): void {
     return { action: 'deny' };
   });
   // Let the renderer save first; force-close if it does not answer in 3 s.
-  let saving = false;
   win.on('close', (event) => {
-    if (L.quitting || saving) return;
+    if (L.quitting) return;
     event.preventDefault();
-    saving = true;
+    if (canvasClose.timer) return;
+    canvasClose.timer = setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, 3000);
     win.webContents.send('canvas-save-before-close');
-    setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, 3000);
   });
   win.on('closed', () => {
+    if (canvasClose.timer) clearTimeout(canvasClose.timer);
+    canvasClose = { timer: null, failedOnce: false };
     L.canvas = null;
     restoreOverlayPolicyIfPossible();
   });
+}
+
+let canvasClose: { timer: ReturnType<typeof setTimeout> | null; failedOnce: boolean } = { timer: null, failedOnce: false };
+
+/**
+ * The canvas window's answer to 'canvas-save-before-close'. A failed save keeps
+ * the window (and the drawing) open once, showing the error; closing again
+ * after a second failure closes it anyway, so the window cannot get stuck.
+ */
+export function canvasSaveFinished(saved: boolean): void {
+  const win = L.canvas;
+  if (canvasClose.timer) clearTimeout(canvasClose.timer);
+  canvasClose.timer = null;
+  if (!win || win.isDestroyed()) return;
+  if (saved || canvasClose.failedOnce) win.destroy();
+  else canvasClose.failedOnce = true;
 }
 
 /** Install the Excalidraw bundle: canvas-app/dist in development, else the published tarball. */

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import vm from 'node:vm';
+import util from 'node:util';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -31,7 +32,15 @@ function fixture(t, { readFault = null, renameFault = null } = {}) {
       return fs.unlinkSync(target);
     },
   };
-  const electron = { app: { isPackaged: false, getPath: () => userData }, dialog: {}, safeStorage: { isEncryptionAvailable: () => false } };
+  const promises = {
+    ...fs.promises,
+    async rename(from, to) {
+      if (state.renameFault && String(to).endsWith(state.renameFault)) throw Object.assign(new Error('Injected write failure'), { code: 'ENOSPC' });
+      return fs.promises.rename(from, to);
+    },
+  };
+  const unexpectedProcess = () => assert.fail('unexpected native invocation');
+  const electron = { app: { isPackaged: false, getPath: () => userData }, dialog: {}, shell: {}, safeStorage: { isEncryptionAvailable: () => false } };
   const modules = new Map();
   const load = (relative) => {
     const filename = path.join(srcDir, `${relative}.ts`);
@@ -48,10 +57,13 @@ function fixture(t, { readFault = null, renameFault = null } = {}) {
     compiled.get(filename)((specifier) => {
       if (specifier === 'electron') return electron;
       if (specifier === 'fs') return filesystem;
-      if (specifier === 'fs/promises') return fs.promises;
+      if (specifier === 'fs/promises') return promises;
       if (specifier === 'path') return path;
       if (specifier === 'crypto') return crypto;
-      if (specifier === 'child_process') return { spawnSync: () => assert.fail('unexpected native invocation') };
+      if (specifier === 'os') return os;
+      if (specifier === 'util') return util;
+      if (specifier === 'https') return {};
+      if (specifier === 'child_process') return { spawnSync: unexpectedProcess, execFile: unexpectedProcess };
       if (specifier.startsWith('.')) return load(path.join(dir, specifier));
       return assert.fail(`unexpected dependency: ${specifier}`);
     }, module, module.exports);
@@ -102,11 +114,51 @@ test('a scene is written only for a canvas the index records', async (t) => {
   const canvases = h.load('main/canvas-store');
   canvases.initCanvasStore();
   await assert.rejects(canvases.saveScene('a', { elements: [], appState: {}, files: {} }));
-  h.state.readFault = null;
-  const fresh = fixture(t).load('main/canvas-store');
-  fresh.initCanvasStore();
-  await assert.rejects(fresh.saveScene('unknown', { elements: [], appState: {}, files: {} }), /not found/);
   assert.deepEqual(fs.readdirSync(path.join(dir, 'data')), []);
+  const fresh = fixture(t);
+  const canvases2 = fresh.load('main/canvas-store');
+  canvases2.initCanvasStore();
+  await assert.rejects(canvases2.saveScene('unknown', { elements: [], appState: {}, files: {} }), /not found/);
+  const freshData = path.join(fresh.userData, 'canvas', 'data');
+  assert.deepEqual(fs.existsSync(freshData) ? fs.readdirSync(freshData) : [], []);
+});
+
+/** A canvas store with one listed canvas "a" and the given scene file contents. */
+function canvasFixture(t, scene, options) {
+  const h = fixture(t, options);
+  const data = path.join(h.userData, 'canvas', 'data');
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(h.userData, 'canvas', 'canvas.json'), '[{"id":"a","title":"Kept","createdAt":1,"updatedAt":1}]');
+  if (scene !== null) fs.writeFileSync(path.join(data, 'a.excalidraw'), scene);
+  const canvases = h.load('main/canvas-store');
+  canvases.initCanvasStore();
+  return { h, canvases, scenePath: path.join(data, 'a.excalidraw'), data };
+}
+
+test('a failed scene write keeps the last good drawing', async (t) => {
+  const good = JSON.stringify({ elements: [{ id: 'kept' }], appState: {}, files: {} });
+  const { h, canvases, scenePath, data } = canvasFixture(t, good);
+  h.state.renameFault = 'a.excalidraw';
+  await assert.rejects(canvases.saveScene('a', { elements: [{ id: 'lost' }], appState: {}, files: {} }), /Injected write failure/);
+  assert.equal(fs.readFileSync(scenePath, 'utf8'), good);
+  assert.deepEqual(fs.readdirSync(data), ['a.excalidraw']);
+});
+
+test('overlapping scene saves land in call order', async (t) => {
+  const { canvases, scenePath } = canvasFixture(t, null);
+  const saves = [1, 2, 3].map((n) => canvases.saveScene('a', { elements: [{ id: String(n) }], appState: {}, files: {} }));
+  await Promise.all(saves);
+  assert.deepEqual(JSON.parse(fs.readFileSync(scenePath, 'utf8')).elements, [{ id: '3' }]);
+});
+
+test('a scene read failure other than a missing file throws', (t) => {
+  const { canvases } = canvasFixture(t, '{"elements":[]}', { readFault: 'a.excalidraw' });
+  assert.throws(() => canvases.getScene('a'), /Injected read failure/);
+});
+
+test('a scene without an element list throws instead of opening blank', (t) => {
+  const { canvases } = canvasFixture(t, '{"elements":{"0":{"id":"x"}}}');
+  assert.throws(() => canvases.getScene('a'), /not a drawing/);
 });
 
 for (const contents of ['{not json', '{"not":"a list"}']) {
@@ -182,4 +234,27 @@ test('exports of an unreadable collection throw before asking where to save', as
     // The mocked dialog has no methods: reaching it would fail differently.
     await assert.rejects(store[exporter](), /could not be read/);
   }
+});
+
+for (const [name, contents] of [['corrupt', '[{"query":'], ['not a list', '{"entries":[]}']]) {
+  test(`${name} browser-search history is not written over`, (t) => {
+    const h = fixture(t);
+    const file = path.join(h.userData, 'browser-search', 'history.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, contents);
+    const history = h.load('main/browser-search-history');
+    history.pruneByRetentionNow();
+    history.recordResolvedInput('example', { type: 'search', url: 'https://example.com/?q=example', host: 'example.com' });
+    history.clearHistory();
+    assert.equal(fs.readFileSync(file, 'utf8'), contents);
+  });
+}
+
+test('browser-search history saves normally when the file is missing', (t) => {
+  const h = fixture(t);
+  const history = h.load('main/browser-search-history');
+  history.pruneByRetentionNow();
+  history.recordResolvedInput('example', { type: 'search', url: 'https://example.com/?q=example', host: 'example.com' });
+  const file = path.join(h.userData, 'browser-search', 'history.json');
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).map((e) => e.query), ['example']);
 });

@@ -2,6 +2,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { isImeComposing } from '../utils/keyboard';
 
 export type MenuOption = {
   value: string;
@@ -98,6 +99,7 @@ export const MenuList: React.FC<{
   }, [index]);
 
   const onKeyDown = (event: React.KeyboardEvent) => {
+    if (isImeComposing(event.nativeEvent, event.keyCode)) return;
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
     const pick = event.key === 'Enter' || (tabPicks && event.key === 'Tab');
     if (!step && !pick && event.key !== 'Escape') return;

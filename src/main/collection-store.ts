@@ -51,9 +51,9 @@ export function collection<T extends Item>(options: {
   };
   const items = () => (cache ??= load());
   /** Called before any change or export: an unreadable file must not be replaced, nor exported as empty. */
-  const readable = () => {
+  const readable = (what = 'changed') => {
     items();
-    if (unreadable) throw new Error(`${options.label} cannot be changed: its file could not be read.`);
+    if (unreadable) throw new Error(`${options.label} cannot be ${what}: the file could not be read.`);
   };
   /** Writes the next list, then adopts it; on failure nothing changes. */
   const persist = (next: T[]) => {
@@ -92,7 +92,7 @@ export function collection<T extends Item>(options: {
     },
     all: () => [...items()].sort(options.order || pinnedThenRecent),
     /** Like all(), but throws when the file could not be read (for exports). */
-    allReadable: () => (readable(), [...items()].sort(options.order || pinnedThenRecent)),
+    allReadable: () => (readable('exported'), [...items()].sort(options.order || pinnedThenRecent)),
     get: (id: string) => items()[indexOf(id)] || null,
     add(item: T): T {
       persist([...items(), item]);

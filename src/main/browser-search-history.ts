@@ -97,12 +97,20 @@ function sanitize(raw: any): BrowserSearchEntry | null {
   };
 }
 
+/** Set when the history file exists but could not be read: it is then never written over (changes stay in memory). */
+let unreadable = false;
+
 function load(): BrowserSearchEntry[] {
   if (cache) return cache;
   try {
     const parsed = JSON.parse(fs.readFileSync(historyPath(), 'utf-8'));
-    cache = Array.isArray(parsed) ? parsed.map(sanitize).filter(Boolean) as BrowserSearchEntry[] : [];
-  } catch {
+    if (!Array.isArray(parsed)) throw new Error('not a list');
+    cache = parsed.map(sanitize).filter(Boolean) as BrowserSearchEntry[];
+  } catch (error: any) {
+    if (error?.code !== 'ENOENT') {
+      console.error('Failed to read browser-search history; it will not be saved over:', error);
+      unreadable = true;
+    }
     cache = [];
   }
   return cache;
@@ -119,10 +127,14 @@ function commit(entries: BrowserSearchEntry[], changed: boolean, lazy = false): 
   cache = entries;
   const dirty = changed || entries.length !== before;
   if (dirty) revision++;
-  if (lazy && !dirty) return;
+  if ((lazy && !dirty) || unreadable) return;
+  const file = historyPath();
+  const temp = `${file}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(historyPath(), JSON.stringify(entries, null, 2));
+    fs.writeFileSync(temp, JSON.stringify(entries, null, 2));
+    fs.renameSync(temp, file);
   } catch (error) {
+    try { fs.unlinkSync(temp); } catch {}
     console.error('Failed to save browser-search history:', error);
   }
 }
@@ -131,7 +143,7 @@ function commit(entries: BrowserSearchEntry[], changed: boolean, lazy = false): 
 
 export const listEntries = () => load().slice();
 export const getBrowserSearchRevision = () => (load(), revision);
-export const pruneByRetentionNow = () => commit(load(), false);
+export const pruneByRetentionNow = () => commit(load(), false, true);
 
 export function resolveInput(rawInput: string): ResolvedInput | null {
   const resolved = resolveBrowserInput(rawInput);

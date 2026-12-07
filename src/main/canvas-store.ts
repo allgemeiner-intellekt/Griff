@@ -79,7 +79,10 @@ export function getScene(id: string): CanvasScene {
     throw error;
   }
   const parsed = JSON.parse(raw);
-  return { elements: Array.isArray(parsed.elements) ? parsed.elements : [], appState: parsed.appState || {}, files: parsed.files || {} };
+  // Anything without an element list is not a scene we understand: opening it blank would let it be saved over.
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.elements)) throw new Error(`Scene for canvas ${id} is not a drawing`);
+  const object = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {});
+  return { elements: parsed.elements, appState: object(parsed.appState), files: object(parsed.files) };
 }
 
 // One write at a time per canvas, in call order: a late autosave must not land after the final save.
@@ -91,7 +94,16 @@ export function saveScene(id: string, scene: CanvasScene): Promise<void> {
   const write = previous.catch(() => {}).then(async () => {
     // Index first: a scene is written only for a canvas the index records.
     if (!store.change(id, () => {})) throw new Error(`Canvas not found: ${id}`);
-    await fsp.writeFile(scenePath(id), JSON.stringify(scene), 'utf-8');
+    // Written whole beside the scene, then renamed over it: a failed write leaves the last good drawing.
+    const file = scenePath(id);
+    const temp = `${file}.${process.pid}.tmp`;
+    try {
+      await fsp.writeFile(temp, JSON.stringify(scene), 'utf-8');
+      await fsp.rename(temp, file);
+    } catch (error) {
+      await fsp.unlink(temp).catch(() => {});
+      throw error;
+    }
   }).catch((error) => {
     console.error(`Failed to save scene for canvas ${id}:`, error);
     throw error;
@@ -113,9 +125,9 @@ export function getThumbnail(id: string): string | null {
 export async function exportCanvas(id: string, _format: 'json', parent?: BrowserWindow): Promise<boolean> {
   const canvas = store.get(id);
   if (!canvas) return false;
+  const { elements, appState, files } = getScene(id);
   const file = await saveDialog(parent, { title: 'Export Canvas', defaultPath: `${fileSafe(canvas.title)}.json`, filters: [{ name: 'Excalidraw JSON', extensions: ['json'] }] });
   if (!file) return false;
-  const { elements, appState, files } = getScene(id);
   fs.writeFileSync(file, JSON.stringify({ type: 'excalidraw', version: 2, source: 'https://github.com/allgemeiner-intellekt/Griff', elements, appState, files }, null, 2), 'utf-8');
   return true;
 }

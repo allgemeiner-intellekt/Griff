@@ -1,6 +1,7 @@
 /** A centered, searchable list for jumping between notes, chats and the like. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatRelativeTime } from '../utils/notes';
+import { isImeComposing } from '../utils/keyboard';
 
 export type BrowseItem = {
   id: string;
@@ -35,6 +36,7 @@ export const BrowseOverlay: React.FC<{
   useEffect(() => { listRef.current?.querySelectorAll('[data-browse-item]')[index]?.scrollIntoView({ block: 'nearest' }); }, [index]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isImeComposing(e, e.keyCode)) return;
       const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
       else if (step) { e.preventDefault(); setIndex((i) => Math.min(Math.max(i + step, 0), filtered.length - 1)); }

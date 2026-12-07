@@ -33,7 +33,7 @@ import { applyLiquidGlass, syncNativeLiquidGlassClass } from './glass';
 import { refreshEmojiTriggerMonitor } from './emoji-picker';
 import { globalShortcutStatus, registerGlobalShortcut, syncFnCommandWatchers, syncHyperKeyMonitor, updateCommandHotkey } from './hotkeys';
 import { activateLastFrontmostApp, divertToPrompt, frontmost, getSelectedText, pasteText, recentSelection, refreshSnippetExpander, rememberSelection, replaceText, typeText } from './text-input';
-import { installCanvasLib, openCanvasWindow, openNotesWindow, pending } from './app-windows';
+import { canvasSaveFinished, installCanvasLib, openCanvasWindow, openNotesWindow, pending } from './app-windows';
 import { invalidateAndRefreshCommands, isHiddenByAISettings, launchCommandDeepLink, openQuickLink, openTarget, runCommandById } from './system-commands';
 import {
   broadcast, clipboardSessions, enterOverlayPolicy, getDialogParentWindow, hidePromptWindow, hideWindow, L,
@@ -54,6 +54,12 @@ function handleDialogs(handlers: Record<string, (parent: BrowserWindow | undefin
     ipcMain.handle(channel, (event, ...args) => withDialog(() => fn(getDialogParentWindow(event), ...args)));
   }
 }
+/** An export that fails says why in the status HUD (the panel that started it has closed) and reports nothing written. */
+const reported = (run: Promise<boolean>) => run.catch((error: any) => {
+  console.error('Export failed:', error);
+  void showStatus('error', String(error?.message || error));
+  return false;
+});
 /** Call `after` once `result` settles, then pass the result through. */
 const then = <T>(result: T, after: () => void): T => (after(), result);
 
@@ -653,11 +659,11 @@ return ((appBundle's infoDictionary()'s objectForKey:"CFBundleName") as text) & 
     'rayconfig-preview': (parent) => previewRaycastConfigImport(parent),
     'clipboard-save-as-file': (parent, id: string, version: string) => saveClipboardItemAsFile(parent, id, version),
     'snippet-import': (parent) => snippets.importSnippetsFromFile(parent).then(withSnippetRefresh),
-    'snippet-export': (parent) => snippets.exportSnippetsToFile(parent),
-    'note-export-to-file': (parent, id: string, format: any) => notes.exportNoteToFile(id, format, parent),
-    'note-export': (parent) => notes.exportNotesToFile(parent),
+    'snippet-export': (parent) => reported(snippets.exportSnippetsToFile(parent)),
+    'note-export-to-file': (parent, id: string, format: any) => reported(notes.exportNoteToFile(id, format, parent)),
+    'note-export': (parent) => reported(notes.exportNotesToFile(parent)),
     'note-import': (parent) => notes.importNotesFromFile(parent),
-    'canvas-export': (parent, id: string, format: any) => canvases.exportCanvas(id, format, parent),
+    'canvas-export': (parent, id: string, format: any) => reported(canvases.exportCanvas(id, format, parent)),
     'pick-files': async (parent, options: any = {}) => {
       const properties: Electron.OpenDialogOptions['properties'] = [];
       if (options.canChooseFiles !== false) properties.push('openFile');
@@ -698,7 +704,7 @@ return ((appBundle's infoDictionary()'s objectForKey:"CFBundleName") as text) & 
       messages: (messages || []).map((m) => ({ role: m.role, content: String(m.content || '') })), ...options, signal,
     })));
   ipcMain.handle('canvas-install', (event) => installCanvasLib(event.sender));
-  ipcMain.on('canvas-save-complete', () => { if (L.canvas && !L.canvas.isDestroyed()) L.canvas.destroy(); });
+  ipcMain.on('canvas-save-complete', (_event, saved?: boolean) => canvasSaveFinished(saved !== false));
   ipcMain.on('stat-sync', (event, filePath: string) => {
     try {
       const stat = fs.statSync(filePath);
