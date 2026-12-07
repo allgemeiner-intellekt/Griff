@@ -181,7 +181,8 @@ export function openCanvasWindow(mode?: 'create' | 'edit'): void {
   let requested = '';
   try { requested = String(JSON.parse(pending.canvasJson || '{}').id || ''); } catch {}
   if (L.canvas) {
-    if (!mode || (mode === 'edit' && requested && requested === canvasWindowId)) {
+    // The open canvas again (and no other one waiting for this window to close): just show it.
+    if (!mode || (!canvasNext && mode === 'edit' && requested && requested === canvasWindowId)) {
       pending.canvasJson = null;
       L.canvas.show();
       L.canvas.focus();
@@ -213,7 +214,13 @@ export function openCanvasWindow(mode?: 'create' | 'edit'): void {
     if (L.quitting) return;
     event.preventDefault();
     if (canvasClose.timer) return;
-    canvasClose.timer = setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, 3000);
+    canvasClose.timer = setTimeout(() => {
+      canvasClose.timer = null;
+      if (win.isDestroyed()) return;
+      // No answer: an ordinary close goes ahead, but a switch to another canvas keeps this one.
+      if (canvasNext) canvasNext = null;
+      else win.destroy();
+    }, 3000);
     win.webContents.send('canvas-save-before-close');
   });
   win.on('closed', () => {
@@ -223,7 +230,7 @@ export function openCanvasWindow(mode?: 'create' | 'edit'): void {
     canvasWindowId = null;
     const next = canvasNext;
     canvasNext = null;
-    if (next) {
+    if (next && !L.quitting) {
       pending.canvasJson = next.canvasJson;
       openCanvasWindow(next.mode);
     } else {
@@ -257,7 +264,8 @@ export function canvasSaveFinished(saved: boolean): void {
 export async function installCanvasLib(sender: Electron.WebContents): Promise<void> {
   const libDir = getCanvasLibDir();
   fs.mkdirSync(libDir, { recursive: true });
-  const status = (payload: object) => sender.send('canvas-install-status', payload);
+  // The window that asked may close meanwhile (say, for a new canvas): the install carries on.
+  const status = (payload: object) => { if (!sender.isDestroyed()) sender.send('canvas-install-status', payload); };
   status({ status: 'downloading', progress: 0 });
   try {
     const localDist = path.join(__dirname, '..', '..', 'canvas-app', 'dist');

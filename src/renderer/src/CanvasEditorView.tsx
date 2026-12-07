@@ -242,7 +242,15 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
     cancelAutosave();
     const scene = snapshot();
     if (!currentCanvasId || !scene) return;
-    await window.electron.canvasSaveScene(currentCanvasId, scene);
+    // Nothing drawn after this snapshot would be saved: no editing until the window goes, or the save fails.
+    const editable = (on: boolean) => excalidrawApiRef.current?.updateScene({ appState: { viewModeEnabled: !on } });
+    editable(false);
+    try {
+      await window.electron.canvasSaveScene(currentCanvasId, scene);
+    } catch (error) {
+      editable(true);
+      throw error;
+    }
     await saveThumbnail(scene);
   };
 

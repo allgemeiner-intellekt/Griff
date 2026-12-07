@@ -484,8 +484,10 @@ const EditorView: React.FC<{
       }
       saved = live;
     }
-    // Still typing after three saves: keep this editor rather than drop the newest text.
-    return sameText(editorRef.current?.content() ?? content, saved);
+    // Still typing after three saves: keep this editor (autosaving again) rather than drop the newest text.
+    if (sameText(editorRef.current?.content() ?? content, saved)) return true;
+    closing.current = false;
+    return false;
   };
 
   useEffect(() => {
