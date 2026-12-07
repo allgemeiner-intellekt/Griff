@@ -414,12 +414,6 @@ export interface ElectronAPI {
   onHyperKeyCombo: On<[key: string]>;
 
   // Window management
-  getActiveWindow: () => Promise<any>;
-  getWindowManagementTargetWindow: () => Promise<any>;
-  getWindowManagementContext: () => Promise<any>;
-  getWindowsOnActiveDesktop: () => Promise<any[]>;
-  getDesktops: () => Promise<any[]>;
-  setWindowLayout: (items: any[]) => Promise<boolean>;
 
   // Settings
   getSettings: () => Promise<AppSettings>;

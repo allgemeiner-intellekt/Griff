@@ -80,10 +80,6 @@ const INVOKE = {
   // Quick links
   quickLinkGetAll: 'quicklink-get-all', quickLinkGetDynamicFields: 'quicklink-get-dynamic-fields', quickLinkCreate: 'quicklink-create',
   quickLinkUpdate: 'quicklink-update', quickLinkDelete: 'quicklink-delete', quickLinkDuplicate: 'quicklink-duplicate', quickLinkOpen: 'quicklink-open',
-  // Window management
-  getActiveWindow: 'window-management-get-active-window', getWindowManagementTargetWindow: 'window-management-get-target-window',
-  getWindowManagementContext: 'window-management-get-context', getWindowsOnActiveDesktop: 'window-management-get-windows-on-active-desktop',
-  getDesktops: 'window-management-get-desktops', setWindowLayout: 'window-management-set-window-layout',
 } satisfies Partial<Record<ApiKey, string>>;
 
 const EVENTS = {

@@ -23,7 +23,7 @@ import { startElectronMemoryDiagnostics } from './memory-diagnostics-electron';
 import { getNativeHelpersAddon } from './native-binary';
 import { isCommandDeepLink, parseResourceDeepLink } from './app-deeplinks';
 import { osascript } from './proc';
-import { ensureWindowManagerWorker, registerWindowManagementIpc, setFrontmostHint, stopWindowManagerWorker } from './window-management';
+import { ensureWindowManagerWorker, setFrontmostHint, stopWindowManagerWorker } from './window-management';
 import {
   configureHotkeys, getCurrentShortcut, registerCommandHotkeys, registerDevToolsShortcut, registerGlobalShortcut,
   stopAllFnCommandWatchers, stopHyperKeyMonitor,
@@ -104,7 +104,6 @@ app.whenReady().then(() => {
 
   registerIpc();
   registerBrowserIpc();
-  registerWindowManagementIpc();
   setSettingsBroadcaster(broadcastSettings);
   // Settings synced from another Mac: re-register the OS-level shortcuts.
   setExternalSettingsChangeHandler((reloaded) => {

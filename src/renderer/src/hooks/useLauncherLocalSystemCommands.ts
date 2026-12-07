@@ -1,10 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import type React from 'react';
 import type { MemoryFeedback } from '../utils/command-helpers';
-import {
-  executeWindowManagementPresetCommandById,
-  isWindowManagementPresetCommandId,
-} from '../WindowManagerPanel';
+import { WINDOW_COMMAND_PREFIX } from '../../../shared/window-layouts';
 import {
   BROWSER_SEARCH_BOOKMARKS_COMMAND_ID,
   BROWSER_SEARCH_HISTORY_COMMAND_ID,
@@ -48,7 +45,6 @@ type UseLauncherLocalSystemCommandsOptions = {
   showOnboarding: boolean;
   showWindowManager: boolean;
 
-  windowPresetCommandQueueRef: React.MutableRefObject<Promise<void>>;
 
   openOnboarding: () => void;
 
@@ -97,7 +93,6 @@ export function useLauncherLocalSystemCommands(
     showOnboarding,
     showWindowManager,
 
-    windowPresetCommandQueueRef,
     openOnboarding,
 
     openClipboardManager,
@@ -229,24 +224,9 @@ export function useLauncherLocalSystemCommands(
       openCamera();
       return true;
     }
-    if (isWindowManagementPresetCommandId(commandId)) {
-
-      // For launcher-initiated execution, route through main first so it can
-      // capture the real frontmost target window before running the preset.
-      if (!options?.fromMainEvent) {
-        await window.electron.executeCommand(commandId);
-        return true;
-      }
-      const queued = windowPresetCommandQueueRef.current.then(async () => {
-        const result = await executeWindowManagementPresetCommandById(commandId);
-        if (result.success && document.hasFocus()) {
-          try {
-            await window.electron.hideWindow();
-          } catch {}
-        }
-      });
-      windowPresetCommandQueueRef.current = queued.then(() => undefined, () => undefined);
-      await queued;
+    if (commandId.startsWith(WINDOW_COMMAND_PREFIX)) {
+      // Presets always run in main, which knows the real target window.
+      await window.electron.executeCommand(commandId);
       return true;
     }
     if (commandId === 'system-window-management') {
@@ -308,7 +288,6 @@ export function useLauncherLocalSystemCommands(
     showOnboarding,
     showWindowManager,
 
-    windowPresetCommandQueueRef,
     openOnboarding,
 
     openClipboardManager,

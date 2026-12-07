@@ -1,39 +1,25 @@
 // Window management: the node-window-manager worker, the native window-adjust
-// helper, layout geometry, and the renderer-facing IPC.
-import { app, ipcMain, screen } from 'electron';
+// helper, and layout geometry.
+import { app, screen } from 'electron';
 import { fork, execFile, type ChildProcess } from 'child_process';
 import * as path from 'path';
 import { APP_BUNDLE_ID, APP_NAME } from '../shared/app-identity';
 import { nativeBinary, resolvePackagedUnpackedPath } from './native-binary';
 import { lastJsonLine, osascriptSync, parseRect } from './proc';
+import { FINE_TUNE, SPECIAL_LAYOUTS, WINDOW_COMMAND_PREFIX as WM_PREFIX, WINDOW_LAYOUTS as LAYOUTS } from '../shared/window-layouts';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 type NodeWindow = { id?: number; title?: string; path?: string; processId?: number; bounds?: Rect; workArea?: Rect };
 type Mutation = Rect & { id: string };
 export type TargetHint = { bundleId?: string; appPath?: string; windowId?: string; workArea?: Rect | null };
 
-export const WM_PREFIX = 'system-window-management-';
 const MIN_W = 120;
 const MIN_H = 60;
-
-// Layouts as [x0, x1, y0, y1] in 24ths of the work area.
-const LAYOUTS: Record<string, [number, number, number, number]> = {
-  left: [0, 12, 0, 24], right: [12, 24, 0, 24], top: [0, 24, 0, 12], bottom: [0, 24, 12, 24], fill: [0, 24, 0, 24],
-  'top-left': [0, 12, 0, 12], 'top-right': [12, 24, 0, 12], 'bottom-left': [0, 12, 12, 24], 'bottom-right': [12, 24, 12, 24],
-  'first-third': [0, 8, 0, 24], 'center-third': [8, 16, 0, 24], 'last-third': [16, 24, 0, 24],
-  'first-two-thirds': [0, 16, 0, 24], 'center-two-thirds': [4, 20, 0, 24], 'last-two-thirds': [8, 24, 0, 24],
-  'first-fourth': [0, 6, 0, 24], 'second-fourth': [6, 12, 0, 24], 'third-fourth': [12, 18, 0, 24], 'last-fourth': [18, 24, 0, 24],
-  'first-three-fourths': [0, 18, 0, 24], 'center-three-fourths': [3, 21, 0, 24], 'last-three-fourths': [6, 24, 0, 24],
-  'top-left-sixth': [0, 8, 0, 12], 'top-center-sixth': [8, 16, 0, 12], 'top-right-sixth': [16, 24, 0, 12],
-  'bottom-left-sixth': [0, 8, 12, 24], 'bottom-center-sixth': [8, 16, 12, 24], 'bottom-right-sixth': [16, 24, 12, 24],
-};
-const SPECIAL_LAYOUTS = ['center', 'center-80', 'maximize-width', 'maximize-height'];
-const FINE_TUNE = ['increase-size-10', 'decrease-size-10', ...['left', 'right', 'top', 'bottom'].flatMap((edge) => [`increase-${edge}-10`, `decrease-${edge}-10`]), ...['up', 'down', 'left', 'right'].map((dir) => `move-${dir}-10`)];
 
 const actionOf = (commandId: string) => String(commandId || '').trim().slice(WM_PREFIX.length);
 export const isLayoutCommand = (id: string) => String(id).startsWith(WM_PREFIX) && (actionOf(id) in LAYOUTS || SPECIAL_LAYOUTS.includes(actionOf(id)));
 export const isFineTuneCommand = (id: string) => String(id).startsWith(WM_PREFIX) && FINE_TUNE.includes(actionOf(id));
-export const isPresetCommand = (id: string) => isLayoutCommand(id) || isFineTuneCommand(id) || id === `${WM_PREFIX}auto-organize`;
+export const isPresetCommand = (id: string) => isLayoutCommand(id) || isFineTuneCommand(id);
 export const isWindowManagementCommand = (id: string) => id === 'system-window-management' || isPresetCommand(id);
 
 const clamp = (value: number, min: number, max: number) => (!Number.isFinite(value) || max <= min ? min : Math.max(min, Math.min(max, value)));
@@ -314,22 +300,6 @@ async function snapshot(): Promise<{ target: NodeWindow | null; windows: NodeWin
   return { target, windows };
 }
 
-function toRendererWindow(win: NodeWindow | null, active: boolean) {
-  if (!win?.id || !win.bounds) return null;
-  const appPath = String(win.path || '');
-  return {
-    id: String(win.id),
-    title: String(win.title || ''),
-    active,
-    bounds: { position: { x: win.bounds.x, y: win.bounds.y }, size: { width: win.bounds.width, height: win.bounds.height } },
-    desktopId: '1',
-    positionable: true,
-    resizable: true,
-    fullScreenSettable: true,
-    application: { name: appPath ? path.basename(appPath).replace(/\.app$/i, '') : '', path: appPath, bundleId: '' },
-  };
-}
-
 // ─── Mutations ───────────────────────────────────────────────────────
 
 let queued = new Map<string, Mutation>();
@@ -426,51 +396,4 @@ export async function runWindowCommand(commandId: string, options: { preferNativ
     console.error('Failed to execute window command:', error);
     return false;
   }
-}
-
-// ─── IPC ─────────────────────────────────────────────────────────────
-
-export function registerWindowManagementIpc(): void {
-  const quiet = <T>(label: string, fallback: T, run: () => Promise<T>) => async () => {
-    try {
-      return await run();
-    } catch (error: any) {
-      if (!/worker (unavailable|exited|request timed out)/i.test(String(error?.message))) console.error(`Failed to ${label}:`, error);
-      return fallback;
-    }
-  };
-  ipcMain.handle('window-management-get-active-window', quiet('get active window', null, async () => toRendererWindow(await activeWindow(), true)));
-  ipcMain.handle('window-management-get-target-window', quiet('get target window', null, async () => toRendererWindow((await snapshot()).target, true)));
-  ipcMain.handle('window-management-get-windows-on-active-desktop', quiet('get windows', [], async () =>
-    (await listWindows()).map((win) => toRendererWindow(win, false)).filter(Boolean)));
-  ipcMain.handle('window-management-get-context', quiet('get window management context', { target: null, workArea: null }, async () => {
-    const { target } = await snapshot();
-    const workArea = (target?.bounds && displayWorkArea(screen.getDisplayMatching(target.bounds)))
-      || normalizeRect(target?.workArea) || normalizeRect(wmTarget.workArea) || cursorDisplayArea();
-    if (target?.id) wmTarget.windowId = String(target.id);
-    wmTarget.workArea = normalizeRect(workArea);
-    return { target: toRendererWindow(target, true), workArea };
-  }));
-  ipcMain.handle('window-management-get-desktops', () => {
-    const active = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    return screen.getAllDisplays().map((display, index) => {
-      const bounds = normalizeRect(display.bounds) || { x: 0, y: 0, width: 0, height: 0 };
-      const workArea = displayWorkArea(display) || bounds;
-      return { id: String(index + 1), active: display.id === active?.id, screenId: String(display.id), bounds, workArea, size: { width: workArea.width, height: workArea.height }, type: 'user' };
-    });
-  });
-  ipcMain.handle('window-management-set-window-layout', async (_event, items: any[]) => {
-    const entries = (Array.isArray(items) ? items : []).map((item) => {
-      const id = String(item?.id || '').trim();
-      const bounds = normalizeRect({ x: item?.bounds?.position?.x, y: item?.bounds?.position?.y, width: item?.bounds?.size?.width, height: item?.bounds?.size?.height });
-      return id && bounds ? { id, ...bounds } : null;
-    }).filter(Boolean) as Mutation[];
-    try {
-      await ensureAccess();
-      return await queueMutations(entries);
-    } catch (error) {
-      console.error('Failed to set window layout:', error);
-      return false;
-    }
-  });
 }

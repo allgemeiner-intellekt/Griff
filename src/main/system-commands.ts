@@ -9,6 +9,7 @@ import { exportSnippetsToFile, importSnippetsFromFile } from './snippet-store';
 import { getQuickLinkByCommandId, getQuickLinkById, isQuickLinkCommandId, resolveQuickLinkUrlTemplate } from './quicklink-store';
 import { parseCommandDeepLink } from './app-deeplinks';
 import { execFileAsync, osascript } from './proc';
+import { showStatus } from './status-hud';
 import {
   applyLauncherBounds, dispatchRendererCustomEvent, hidePromptWindow, hideWindow, isPromptVisible, L,
   openLauncherAndRunSystemCommand, scheduleFocusRestore, showPromptWindow, showWindow,
@@ -171,7 +172,9 @@ async function runWindowPreset(commandId: string, source: CommandSource): Promis
     ? { bundleId: app?.bundleId || '', appPath: app?.path || '', windowId: windowId || '', workArea } : undefined;
   const ok = await runWindowCommand(commandId, { preferNative: isLayoutCommand(commandId) || !L.visible || !!hint, hint });
   if (!ok) {
-    return openLauncherAndRunSystemCommand(commandId, { showWindow: false, mode: L.mode, preserveFocusWhenHidden: source !== 'widget' });
+    // The panel shows its own status; elsewhere this is a no-view command.
+    if (source !== 'widget') void showStatus('error', 'Window action failed. Check Accessibility permission.');
+    return false;
   }
   if (source === 'launcher') setTimeout(hideWindow, 25);
   if (preserveFocus) scheduleFocusRestore();

@@ -309,7 +309,6 @@ const App: React.FC = () => {
   const actionsOverlayRef = useRef<HTMLDivElement>(null);
   const contextMenuRef = useRef<HTMLDivElement>(null);
   const quickLinkDynamicInputRef = useRef<HTMLInputElement>(null);
-  const windowPresetCommandQueueRef = useRef<Promise<void>>(Promise.resolve());
   const lastWindowHiddenAtRef = useRef<number>(0);
   const directLaunchExpansionGuardUntilRef = useRef<number>(0);
   const pinnedCommandsRef = useRef<string[]>([]);
@@ -1500,7 +1499,6 @@ const App: React.FC = () => {
     showOnboarding,
     showWindowManager,
 
-    windowPresetCommandQueueRef,
     openOnboarding,
 
     openClipboardManager,
