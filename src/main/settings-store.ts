@@ -444,6 +444,8 @@ let didMigrateAISecrets = false;
 // (iCloud-evicted, or a sync folder not yet delivered): writing it now would
 // overwrite the cloud copy with defaults.
 let loadDegraded = false;
+// settings.local.json exists but could not be read at the last load.
+let localUnreadable = false;
 let locationCache: string | null | undefined;
 let lastSelfWriteMtimeMs = 0;
 
@@ -452,8 +454,13 @@ const readJson = (file: string): any => JSON.parse(fs.readFileSync(file, 'utf-8'
 function readLocal(): Record<string, any> {
   try {
     const parsed = readJson(userDataFile('settings.local.json'));
-    return isObject(parsed) ? parsed : {};
-  } catch {
+    if (!isObject(parsed)) throw new Error('not an object');
+    localUnreadable = false;
+    return parsed;
+  } catch (error: any) {
+    // A missing file is empty; one that cannot be read must not be replaced by the next save.
+    localUnreadable = error?.code !== 'ENOENT';
+    if (localUnreadable) console.error('[Settings] settings.local.json could not be read; it will not be saved over:', error);
     return {};
   }
 }
@@ -622,7 +629,8 @@ function saveInternal(patch: Partial<AppSettings>, throwOnSyncedWriteFailure = f
       if (throwOnSyncedWriteFailure) throw error;
     }
   }
-  try { writeFileAtomic(userDataFile('settings.local.json'), JSON.stringify(local, null, 2)); } catch (error) { console.error('Failed to save local settings:', error); }
+  if (localUnreadable) console.warn('[Settings] Not saving settings.local.json: it could not be read.');
+  else try { writeFileAtomic(userDataFile('settings.local.json'), JSON.stringify(local, null, 2)); } catch (error) { console.error('Failed to save local settings:', error); }
   cache = updated;
   return { ...updated };
 }

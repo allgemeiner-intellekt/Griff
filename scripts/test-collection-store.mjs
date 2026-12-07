@@ -288,3 +288,26 @@ test('a missing default settings file is a fresh install that saves', (t) => {
   settings.saveSettings({ debugMode: true });
   assert.equal(JSON.parse(fs.readFileSync(path.join(h.userData, 'settings.json'), 'utf8')).debugMode, true);
 });
+
+test('local settings that cannot be read are not saved over', (t) => {
+  const h = fixture(t);
+  const file = path.join(h.userData, 'settings.local.json');
+  fs.writeFileSync(file, '{"pinnedFiles": [');
+  const settings = h.load('main/settings-store');
+  settings.loadSettings();
+  settings.saveSettings({ debugMode: true });
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"pinnedFiles": [');
+});
+
+test('a new canvas has no scene file until its first save, and opens empty', async (t) => {
+  const h = fixture(t);
+  const canvases = h.load('main/canvas-store');
+  canvases.initCanvasStore();
+  const canvas = canvases.createCanvas({ title: 'New' });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const data = path.join(h.userData, 'canvas', 'data');
+  assert.deepEqual(fs.existsSync(data) ? fs.readdirSync(data) : [], []);
+  assert.deepEqual(canvases.getScene(canvas.id).elements, []);
+  await canvases.saveScene(canvas.id, { elements: [{ id: 'x' }], appState: {}, files: {} });
+  assert.deepEqual(canvases.getScene(canvas.id).elements, [{ id: 'x' }]);
+});

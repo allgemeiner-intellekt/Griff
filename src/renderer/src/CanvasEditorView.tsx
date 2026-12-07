@@ -96,6 +96,8 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
   const savedLibraryRef = useRef<any[]>([]);
   const excalidrawApiRef = useRef<any>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Changed since the last save started. */
+  const dirtyRef = useRef(false);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -128,9 +130,12 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
       // Switching canvases in this window: the open drawing is saved first and stays
       // open if that fails. Then its editor goes, so nothing can pair the next
       // canvas's id with this drawing.
-      while (excalidrawApiRef.current && saveTimerRef.current) {
+      // Edits made during that save are saved too (a few rounds at most, then it moves on).
+      for (let round = 0; excalidrawApiRef.current && dirtyRef.current && round < 3; round++) {
         if (!(await saveNow()) || stale) return;
       }
+      cancelAutosave();
+      dirtyRef.current = false;
       excalidrawApiRef.current = null;
       setSceneReady(false);
       setOpenError(null);
@@ -241,13 +246,21 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
       return false;
     }
   }, [currentCanvasId, saveThumbnail]);
-  const saveNow = () => {
+  const cancelAutosave = () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    return save(snapshot(), 5_000);
+    saveTimerRef.current = null;
+  };
+  /** Saves the scene as it is now; false (and still unsaved) if that failed. */
+  const saveNow = async () => {
+    cancelAutosave();
+    dirtyRef.current = false;
+    const saved = await save(snapshot(), 5_000);
+    if (!saved) dirtyRef.current = true;
+    return saved;
   };
   /** Saves and waits for the thumbnail too, before the window goes away. */
   const saveForClose = async () => {
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    cancelAutosave();
     const scene = snapshot();
     if (!currentCanvasId || !scene) return;
     await window.electron.canvasSaveScene(currentCanvasId, scene);
@@ -257,10 +270,15 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
   // Autosave after a pause; longer for big scenes.
   const handleSceneChange = (elements: any[], appState: any, files: any) => {
     if (!currentCanvasId) return;
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    cancelAutosave();
+    dirtyRef.current = true;
     const delay = JSON.stringify({ elements, files }).length > 5_000_000 ? 30_000 : 10_000;
     const { collaborators, ...savable } = appState;
-    saveTimerRef.current = setTimeout(() => void save({ elements, appState: savable, files }, 1_500), delay);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      dirtyRef.current = false;
+      void save({ elements, appState: savable, files }, 1_500).then((saved) => { if (!saved) dirtyRef.current = true; });
+    }, delay);
   };
 
   const exportPng = async () => {

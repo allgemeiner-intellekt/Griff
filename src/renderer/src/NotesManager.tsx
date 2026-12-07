@@ -441,9 +441,11 @@ const INSERTS: Array<[React.FC<any>, string, string[], BlockType]> = [
 ];
 
 type NoteData = { title: string; icon: string; content: string; theme: NoteTheme };
+/** Equal but for trailing whitespace (the editor opens with an empty line at the end). */
+const sameText = (a: string, b: string) => a.trimEnd() === b.trimEnd();
 
 const EditorView: React.FC<{
-  note: Note | null; onSave: (data: NoteData) => Promise<boolean>; saveError: string; flushRef: React.MutableRefObject<(() => void) | null>; onBrowse: () => void; onNewNote: () => void; onShowActions: () => void;
+  note: Note | null; onSave: (data: NoteData) => Promise<boolean>; saveError: string; flushRef: React.MutableRefObject<(() => Promise<boolean>) | null>; onBrowse: () => void; onNewNote: () => void; onShowActions: () => void;
   showFind: boolean; setShowFind: (v: boolean) => void;
 }> = ({ note, onSave, saveError, flushRef, onBrowse, onNewNote, onShowActions, showFind, setShowFind }) => {
   const [content, setContent] = useState(note?.content || '');
@@ -462,16 +464,20 @@ const EditorView: React.FC<{
   // Autosave (the draft is only created once it has content; see the manager).
   useEffect(() => {
     // Only edits are saved: opening a note writes nothing (a stale copy must not overwrite a newer save).
-    if (content === (note?.content || '')) return;
+    if (sameText(content, note?.content || '')) return;
     const timer = setTimeout(() => { if (!closing.current) void onSave({ title, icon, content, theme }); }, 400);
     return () => clearTimeout(timer);
   }, [title, icon, content, theme, note]);
 
   // Before another note replaces this one: save the text on screen if it has not been saved.
-  flushRef.current = () => {
+  // Resolves false, with this editor kept, if that save failed.
+  flushRef.current = async () => {
     const live = editorRef.current?.content() ?? content;
-    if (closing.current || !live.trim() || live === (note?.content || '')) return;
-    void onSave({ title: noteTitle(live) || 'Untitled', icon, content: live, theme });
+    if (closing.current || !live.trim() || sameText(live, note?.content || '')) return true;
+    closing.current = true; // no older autosave after this one
+    const saved = await onSave({ title: noteTitle(live) || 'Untitled', icon, content: live, theme });
+    if (!saved) closing.current = false;
+    return saved;
   };
 
   useEffect(() => {
@@ -721,28 +727,29 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
   const draft = useRef<Promise<Note> | null>(null);
   // One editor per opened note or new draft: a draft that gets its id keeps its editor (and the text typed meanwhile).
   const [session, setSession] = useState(0);
-  const flush = useRef<(() => void) | null>(null);
+  const flush = useRef<(() => Promise<boolean>) | null>(null);
   // What each note was last saved as in this window, recorded as the save is sent:
   // a note reopened from an older list (or while its save is in flight) opens with it.
   const saved = useRef(new Map<string, NoteData>());
-  const begin = (note: Note | null) => {
-    flush.current?.();
+  /** Opens a note (or a new draft) in a fresh editor once the current one is saved; false keeps the current one. */
+  const begin = async (note: Note | null): Promise<boolean> => {
+    if (flush.current && !(await flush.current())) return false;
     flush.current = null;
     draft.current = null;
     const latest = note && saved.current.get(note.id);
     setSession((n) => n + 1);
     setCurrent(note && latest ? { ...note, ...latest } : note);
     setView('editor');
+    return true;
   };
-  const open = useCallback((note: Note) => { begin(note); setShowBrowse(false); remember(note.id); }, []);
+  const open = useCallback((note: Note) => void begin(note).then((opened) => { if (opened) { setShowBrowse(false); remember(note.id); } }), []);
   const go = (step: 1 | -1) => {
     const note = notes.find((n) => n.id === nav.ids[nav.index + step]);
     if (!note) return;
-    begin(note);
-    setNav((n) => ({ ...n, index: n.index + step }));
+    void begin(note).then((opened) => { if (opened) setNav((n) => ({ ...n, index: n.index + step })); });
   };
   // A new note is an in-memory draft until it has content, so an untouched one leaves nothing behind.
-  const newNote = useCallback(() => begin(null), []);
+  const newNote = useCallback(() => void begin(null), []);
 
   const [saveError, setSaveError] = useState('');
   /** False (with the reason shown in the editor) when the note could not be saved. */
@@ -753,7 +760,8 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
       const target = current ?? (draft.current && await draft.current);
       if (target) {
         saved.current.set(target.id, data);
-        await window.electron.noteUpdate(target.id, data);
+        // A note deleted elsewhere cannot take the text: that is a failed save, not a saved one.
+        if (!(await window.electron.noteUpdate(target.id, data))) throw new Error(`Note ${target.id} no longer exists`);
         setCurrent((prev) => (prev?.id === target.id ? { ...prev, ...data } : prev));
         // Keep the list current, so reopening this note from Browse shows what was saved.
         setNotes((prev) => prev.map((n) => (n.id === target.id ? { ...n, ...data, updatedAt: Date.now() } : n)));
@@ -761,7 +769,8 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
         const creating = window.electron.noteCreate({ ...data, title: data.title || 'Untitled' });
         draft.current = creating;
         const created = await creating.catch((error) => { if (draft.current === creating) draft.current = null; throw error; });
-        saved.current.set(created.id, data);
+        // A save that waited on this creation may already have recorded newer text.
+        if (!saved.current.has(created.id)) saved.current.set(created.id, data);
         // Adopt it unless another note was opened meanwhile.
         if (draft.current === creating) { setCurrent(created); remember(created.id); }
       }
@@ -816,7 +825,7 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
 
   // The window may be reused: main sends the mode (and a note to open).
   const openPayload = useCallback((noteJson: string | null | undefined) => {
-    try { const note = noteJson ? JSON.parse(noteJson) : null; if (note?.id) { begin(note); return true; } } catch {}
+    try { const note = noteJson ? JSON.parse(noteJson) : null; if (note?.id) { void begin(note); return true; } } catch {}
     return false;
   }, []);
   useEffect(() => window.electron.onNotesMode((payload: any) => {

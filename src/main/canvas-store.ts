@@ -36,9 +36,8 @@ export const togglePinCanvas = store.togglePin;
 
 export function createCanvas(data: { title?: string; icon?: string }): Canvas {
   const now = Date.now();
-  const canvas = store.add({ id: newId(), title: data.title || 'Untitled Canvas', icon: data.icon || '🎨', pinned: false, createdAt: now, updatedAt: now });
-  fsp.writeFile(scenePath(canvas.id), EMPTY_SCENE, 'utf-8').catch((error) => console.error('Failed to create empty scene file:', error));
-  return canvas;
+  // No scene file until the first save: a missing scene opens empty, and a half-written one would not open.
+  return store.add({ id: newId(), title: data.title || 'Untitled Canvas', icon: data.icon || '🎨', pinned: false, createdAt: now, updatedAt: now });
 }
 
 export function updateCanvas(id: string, data: Partial<Pick<Canvas, 'title' | 'icon' | 'pinned'>>): Canvas | null {
@@ -60,9 +59,11 @@ export function duplicateCanvas(id: string): Canvas | null {
   const original = store.get(id);
   if (!original) return null;
   const copy = store.add(copyOf(original, 'title'));
-  fsp.copyFile(scenePath(id), scenePath(copy.id)).catch((error) => {
-    console.error('Failed to duplicate scene file:', error);
-    fsp.writeFile(scenePath(copy.id), EMPTY_SCENE, 'utf-8').catch(() => {});
+  // Copied beside the target and renamed into place, so the copy never opens half-written.
+  const temp = `${scenePath(copy.id)}.${process.pid}.tmp`;
+  fsp.copyFile(scenePath(id), temp).then(() => fsp.rename(temp, scenePath(copy.id))).catch((error) => {
+    if (error?.code !== 'ENOENT') console.error('Failed to duplicate scene file:', error);
+    void fsp.unlink(temp).catch(() => {});
   });
   fsp.copyFile(thumbPath(id), thumbPath(copy.id)).catch(() => {});
   return copy;
