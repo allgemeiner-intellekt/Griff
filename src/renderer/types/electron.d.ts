@@ -542,7 +542,7 @@ export interface ElectronAPI {
   snippetCopyToClipboardResolved: (id: string, dynamicValues?: Record<string, string>) => Promise<boolean>;
   snippetPaste: (id: string) => Promise<boolean>;
   snippetPasteResolved: (id: string, dynamicValues?: Record<string, string>) => Promise<boolean>;
-  snippetImport: () => Promise<{ imported: number; skipped: number }>;
+  snippetImport: () => Promise<{ imported: number; skipped: number; error?: string }>;
   snippetExport: () => Promise<boolean>;
 
   // Notes

@@ -76,6 +76,8 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
   const [currentCanvasId, setCurrentCanvasId] = useState<string | null>(canvasId);
   const [isExcalidrawLoaded, setIsExcalidrawLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** The canvas itself could not be opened or created: nothing to edit, nor to retry into. */
+  const [openError, setOpenError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [isInstalled, setIsInstalled] = useState<boolean | null>(null);
   const [installStatus, setInstallStatus] = useState<{ status: string; progress?: number; error?: string } | null>(null);
@@ -117,6 +119,7 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
   useEffect(() => {
     void (async () => {
       let id = canvasId;
+      try {
       if (mode === 'edit' && id) {
         const canvas = (await window.electron.canvasGetAll()).find((c: any) => c.id === id);
         if (canvas) setTitle(canvas.title);
@@ -136,6 +139,12 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
       }
       setExcalidrawKey((k) => k + 1);
       setSceneReady(true);
+      } catch (error: any) {
+        // The canvas index could not be read: say so instead of loading forever.
+        console.error('[Canvas] Failed to open canvas:', error);
+        setOpenError(error?.message || 'Failed to open canvas');
+        setSceneReady(true);
+      }
     })();
   }, [mode, canvasId]);
 
@@ -298,7 +307,8 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
         void saveNow();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        void saveForClose().finally(() => window.close());
+        // A failed save keeps the window (and the drawing) open, showing the error.
+        void saveForClose().then(() => window.close(), () => setSaveStatus('error'));
       }
     };
     window.addEventListener('keydown', onKey, true);
@@ -366,16 +376,18 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
     );
   }
 
-  if (loadError) {
+  if (openError || loadError) {
     return (
       <div className="flex-1 flex items-center justify-center">
         <div className="text-center max-w-sm">
           <div className="text-4xl mb-3">⚠️</div>
-          <p className="text-[14px] font-medium text-white/70 mb-1">Failed to load canvas</p>
-          <p className="text-[12px] text-white/40 mb-4">{loadError}</p>
-          <button onClick={() => { setLoadError(null); setIsExcalidrawLoaded(false); }} className="px-4 py-2 rounded-lg text-[13px] font-medium text-white bg-indigo-500/20">
-            Retry
-          </button>
+          <p className="text-[14px] font-medium text-white/70 mb-1">{openError ? 'Failed to open canvas' : 'Failed to load canvas'}</p>
+          <p className="text-[12px] text-white/40 mb-4">{openError || loadError}</p>
+          {!openError && (
+            <button onClick={() => { setLoadError(null); setIsExcalidrawLoaded(false); }} className="px-4 py-2 rounded-lg text-[13px] font-medium text-white bg-indigo-500/20">
+              Retry
+            </button>
+          )}
         </div>
       </div>
     );

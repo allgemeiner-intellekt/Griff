@@ -50,7 +50,7 @@ const PLACEHOLDERS: MenuOption[] = [
 
 type SnippetData = { name: string; content: string; keyword?: string };
 
-const SnippetForm: React.FC<{ snippet?: Snippet; onSave: (data: SnippetData) => void; onCancel: () => void }> = ({ snippet, onSave, onCancel }) => {
+const SnippetForm: React.FC<{ snippet?: Snippet; onSave: (data: SnippetData) => Promise<void>; onCancel: () => void }> = ({ snippet, onSave, onCancel }) => {
   const [name, setName] = useState(snippet?.name || '');
   const [content, setContent] = useState(snippet?.content || '');
   const [keyword, setKeyword] = useState(snippet?.keyword || '');
@@ -77,7 +77,8 @@ const SnippetForm: React.FC<{ snippet?: Snippet; onSave: (data: SnippetData) => 
     if (!content.trim()) next.content = 'Snippet content is required';
     if (INVALID_KEYWORD_CHARS.test(keyword.trim())) next.keyword = 'Keyword cannot include ", \', or `';
     if (Object.keys(next).length) return setErrors(next);
-    onSave({ name: name.trim(), content, keyword: keyword.trim() || undefined });
+    onSave({ name: name.trim(), content, keyword: keyword.trim() || undefined })
+      .catch((error: any) => setErrors({ form: String(error?.message || '').trim() || 'Failed to save snippet.' }));
   };
   const edit = (setter: (value: string) => void, key: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setter(e.target.value);
@@ -85,7 +86,7 @@ const SnippetForm: React.FC<{ snippet?: Snippet; onSave: (data: SnippetData) => 
   };
 
   return (
-    <FormView title={snippet ? 'Edit Snippet' : 'Create Snippet'} saveLabel="Save Snippet" onSave={save} onCancel={onCancel}>
+    <FormView title={snippet ? 'Edit Snippet' : 'Create Snippet'} status={errors.form} saveLabel="Save Snippet" onSave={save} onCancel={onCancel}>
       <FormRow label="Name" error={errors.name}>
         <input autoFocus type="text" value={name} onChange={edit(setName, 'name')} placeholder="Snippet name" className={FIELD} />
       </FormRow>
@@ -123,7 +124,7 @@ const SnippetManager: React.FC<{ onClose: () => void; initialView: 'search' | 'c
   const [argValues, setArgValues] = useState<Record<string, Record<string, string>>>({});
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [importResult, setImportResult] = useState<{ imported: number; skipped: number } | null>(null);
+  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; error?: string } | null>(null);
   const [editing, setEditing] = useState<Snippet | undefined>();
   const [frontmostAppName, setFrontmostAppName] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
@@ -208,7 +209,7 @@ const SnippetManager: React.FC<{ onClose: () => void; initialView: 'search' | 'c
       execute: async () => {
         const result = await window.electron.snippetImport();
         await load();
-        if (result.imported > 0 || result.skipped > 0) {
+        if (result.imported > 0 || result.skipped > 0 || result.error) {
           setImportResult(result);
           setTimeout(() => setImportResult(null), 4000);
         }
@@ -246,12 +247,9 @@ const SnippetManager: React.FC<{ onClose: () => void; initialView: 'search' | 'c
     return (
       <SnippetForm snippet={view === 'edit' ? editing : undefined} onCancel={backToSearch}
         onSave={async (data) => {
-          try {
-            await (view === 'edit' && editing ? window.electron.snippetUpdate(editing.id, data) : window.electron.snippetCreate(data));
-            backToSearch();
-          } catch (e) {
-            console.error('Failed to save snippet:', e);
-          }
+          // A failure stays in the form, with the reason, so nothing typed is lost.
+          await (view === 'edit' && editing ? window.electron.snippetUpdate(editing.id, data) : window.electron.snippetCreate(data));
+          backToSearch();
         }} />
     );
   }
@@ -266,9 +264,9 @@ const SnippetManager: React.FC<{ onClose: () => void; initialView: 'search' | 'c
         } : undefined} />
 
       {importResult && (
-        <div className={`px-5 py-2 text-xs flex items-center gap-2 border-b ${importResult.imported > 0
+        <div className={`px-5 py-2 text-xs flex items-center gap-2 border-b ${importResult.error ? 'text-rose-300 bg-rose-500/10 border-rose-500/20' : importResult.imported > 0
           ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/20' : 'text-amber-300 bg-amber-500/10 border-amber-500/20'}`}>
-          {importResult.imported > 0
+          {importResult.error ? `Import failed: ${importResult.error}` : importResult.imported > 0
             ? `✓ Imported ${plural(importResult.imported, 'snippet')}${importResult.skipped > 0 ? ` · ${plural(importResult.skipped, 'duplicate')} skipped` : ''}`
             : `All ${plural(importResult.skipped, 'snippet')} already exist — nothing to import`}
         </div>

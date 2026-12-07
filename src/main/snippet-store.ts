@@ -168,7 +168,7 @@ export async function exportSnippetsToFile(parent?: BrowserWindow): Promise<bool
 }
 
 /** Our export ({ type: 'snippets' }) or a plain array (ours or Raycast's, which says "text"). Skips names or keywords already present. */
-export async function importSnippetsFromFile(parent?: BrowserWindow): Promise<{ imported: number; skipped: number }> {
+export async function importSnippetsFromFile(parent?: BrowserWindow): Promise<{ imported: number; skipped: number; error?: string }> {
   const [file] = await openDialog(parent, { title: 'Import Snippets', filters: FILTERS, properties: ['openFile'] });
   if (!file) return { imported: 0, skipped: 0 };
   try {
@@ -188,8 +188,8 @@ export async function importSnippetsFromFile(parent?: BrowserWindow): Promise<{ 
     }
     store.addMany(added);
     return { imported: added.length, skipped };
-  } catch (error) {
+  } catch (error: any) {
     console.error('Failed to import snippets:', error);
-    return { imported: 0, skipped: 0 };
+    return { imported: 0, skipped: 0, error: String(error?.message || error) };
   }
 }

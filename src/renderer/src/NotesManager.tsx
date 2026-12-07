@@ -436,9 +436,9 @@ const INSERTS: Array<[React.FC<any>, string, string[], BlockType]> = [
 type NoteData = { title: string; icon: string; content: string; theme: NoteTheme };
 
 const EditorView: React.FC<{
-  note: Note | null; onSave: (data: NoteData) => void; onBrowse: () => void; onNewNote: () => void; onShowActions: () => void;
+  note: Note | null; onSave: (data: NoteData) => Promise<boolean>; saveError: string; onBrowse: () => void; onNewNote: () => void; onShowActions: () => void;
   showFind: boolean; setShowFind: (v: boolean) => void;
-}> = ({ note, onSave, onBrowse, onNewNote, onShowActions, showFind, setShowFind }) => {
+}> = ({ note, onSave, saveError, onBrowse, onNewNote, onShowActions, showFind, setShowFind }) => {
   const [content, setContent] = useState(note?.content || '');
   const [showToolbar, setShowToolbar] = useState(false);
   const [showHeadings, setShowHeadings] = useState(false);
@@ -464,9 +464,9 @@ const EditorView: React.FC<{
         e.preventDefault();
         if (showFind) return setShowFind(false);
         if (showToolbar) return setShowToolbar(false);
-        // Close the window, saving unless the note is empty.
-        if (content.trim()) onSave({ title: title || 'Untitled', icon, content, theme });
-        return window.close();
+        // Close the window once saved (an empty note needs no save); a failed save keeps it open.
+        void (content.trim() ? onSave({ title: title || 'Untitled', icon, content, theme }) : Promise.resolve(true)).then((saved) => { if (saved) window.close(); });
+        return;
       }
       if (meta && !e.altKey && e.key === 'f' && !e.shiftKey) { e.preventDefault(); setShowFind(true); setTimeout(() => findRef.current?.focus(), 50); return; }
       // Format toolbar: ⌥⌘, or ⇧⌘, (⇧, is < on macOS).
@@ -493,6 +493,8 @@ const EditorView: React.FC<{
           <ToolButton icon={Plus} label="New Note" keys={['⌘', 'N']} onClick={onNewNote} size={14} below className={TITLE_BUTTON} />
         </div>
       </div>
+
+      {saveError && <div className="px-4 py-1.5 text-[12px] text-[var(--status-danger-text)] border-b border-[var(--ui-divider)]">{saveError}</div>}
 
       {showFind && (
         <div className="flex items-center gap-2 px-4 py-2 border-b border-[var(--ui-divider)]">
@@ -701,15 +703,25 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
   // A new note is an in-memory draft until it has content, so an untouched one leaves nothing behind.
   const newNote = useCallback(() => { setCurrent(null); setView('editor'); }, []);
 
-  const save = useCallback(async (data: NoteData) => {
-    if (!data.content.trim()) return;
-    if (current) {
-      await window.electron.noteUpdate(current.id, data);
-      setCurrent((prev) => (prev ? { ...prev, ...data } : null));
-    } else {
-      const created = await window.electron.noteCreate({ ...data, title: data.title || 'Untitled' });
-      setCurrent(created);
-      remember(created.id);
+  const [saveError, setSaveError] = useState('');
+  /** False (with the reason shown in the editor) when the note could not be saved. */
+  const save = useCallback(async (data: NoteData): Promise<boolean> => {
+    if (!data.content.trim()) return true;
+    try {
+      if (current) {
+        await window.electron.noteUpdate(current.id, data);
+        setCurrent((prev) => (prev ? { ...prev, ...data } : null));
+      } else {
+        const created = await window.electron.noteCreate({ ...data, title: data.title || 'Untitled' });
+        setCurrent(created);
+        remember(created.id);
+      }
+      setSaveError('');
+      return true;
+    } catch (error) {
+      console.error('Failed to save note:', error);
+      setSaveError('This note could not be saved because the notes file could not be read. Copy your text to keep it.');
+      return false;
     }
   }, [current]);
 
@@ -735,6 +747,12 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
         // ⌘1–⌘9 open pinned notes (⌘0 the first).
         if (/^[0-9]$/.test(e.key)) { const note = pinned[e.key === '0' ? 0 : Number(e.key) - 1]; if (note) { e.preventDefault(); open(note); } return; }
         if (e.key === '[' || e.key === ']') { e.preventDefault(); return go(e.key === '[' ? -1 : 1); }
+        // Control works like Command for actions, a new note and browsing.
+        const key = e.key.toLowerCase();
+        if (e.ctrlKey && !e.metaKey && (key === 'k' || key === 'n' || (key === 'p' && view === 'editor'))) {
+          e.preventDefault();
+          return key === 'k' ? panel.setOpen(true) : key === 'n' ? newNote() : setShowBrowse(true);
+        }
       }
       if (panel.handleKey(e)) return;
       if (view !== 'search') return;
@@ -762,7 +780,7 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
   return (
     <div className="flex flex-col h-full">
       {view === 'editor'
-        ? <EditorView note={current} onSave={save} onBrowse={() => setShowBrowse(true)} onNewNote={newNote} onShowActions={() => panel.setOpen(true)} showFind={showFind} setShowFind={setShowFind} />
+        ? <EditorView note={current} onSave={save} saveError={saveError} onBrowse={() => setShowBrowse(true)} onNewNote={newNote} onShowActions={() => panel.setOpen(true)} showFind={showFind} setShowFind={setShowFind} />
         : <SearchView query={query} setQuery={setQuery} notes={ordered} selectedIndex={selectedIndex} setSelectedIndex={setSelectedIndex} onOpen={open} onShowActions={() => panel.setOpen(true)}
             onToggleCheckbox={async (note, line) => {
               const content = toggleCheckboxLine(note.content, line);

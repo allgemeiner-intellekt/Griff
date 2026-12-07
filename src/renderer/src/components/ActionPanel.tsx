@@ -5,6 +5,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getLauncherFloatingPanelStyle } from './launcher-overlay-style';
+import { isImeComposing } from '../utils/keyboard';
 
 export type PanelAction = {
   id?: string;
@@ -150,6 +151,9 @@ export function useActionPanel(allActions: PanelAction[], options: { wide?: bool
   }, []);
 
   const handleKey = (event: React.KeyboardEvent | KeyboardEvent): boolean => {
+    // Keys that pick or confirm an IME candidate belong to the input method.
+    const native = ('nativeEvent' in event ? event.nativeEvent : event) as KeyboardEvent;
+    if (isImeComposing(native, native.keyCode)) return false;
     const consume = () => { event.preventDefault(); event.stopPropagation(); return true; };
     if (event.key.toLowerCase() === 'k' && event.metaKey && !event.ctrlKey && !event.altKey) {
       if (!event.repeat) setOpen(!open);
@@ -162,7 +166,7 @@ export function useActionPanel(allActions: PanelAction[], options: { wide?: bool
       if (event.key === 'Escape') { setOpen(false); return consume(); }
       if (event.key === 'Enter') { const action = actions[index]; if (action) run(action); else setOpen(false); return consume(); }
     }
-    if ((event as KeyboardEvent).isComposing || (!open && options.shortcutsWhenClosed === false)) return false;
+    if (!open && options.shortcutsWhenClosed === false) return false;
     const action = allActions.find((a) => a.shortcut?.some((key) => MODIFIERS[key]) && matchesShortcut(event, a.shortcut));
     if (action) { run(action); return consume(); }
     return false;

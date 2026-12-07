@@ -98,6 +98,8 @@ export default function AppUninstallView({ appPath, onClose }: { appPath: string
       e.stopPropagation();
       if (step) setSelectedIndex((i) => Math.min(Math.max(i + step, 0), Math.max(remnants.length - 1, 0)));
       else if (e.key === 'Escape') onClose();
+      // ⌘ with Enter (whatever else is held) toggles the row; Enter alone uninstalls.
+      else if (e.metaKey) { if (current) toggle(current.path); }
       else void uninstall();
     };
     window.addEventListener('keydown', onKey, true);
