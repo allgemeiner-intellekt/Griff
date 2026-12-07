@@ -54,12 +54,16 @@ function handleDialogs(handlers: Record<string, (parent: BrowserWindow | undefin
     ipcMain.handle(channel, (event, ...args) => withDialog(() => fn(getDialogParentWindow(event), ...args)));
   }
 }
-/** An export that fails says why in the status HUD (the panel that started it has closed) and reports nothing written. */
-const reported = (run: Promise<boolean>) => run.catch((error: any) => {
-  console.error('Export failed:', error);
-  void showStatus('error', String(error?.message || error));
-  return false;
-});
+/** An action that fails says why in the status HUD (the panel that started it has closed) and reports nothing done. */
+function reported(run: Promise<boolean>): Promise<boolean>;
+function reported<T>(run: Promise<T>, failed: T): Promise<T>;
+function reported(run: Promise<unknown>, failed: unknown = false) {
+  return run.catch((error: any) => {
+    console.error('Action failed:', error);
+    void showStatus('error', String(error?.message || error));
+    return failed;
+  });
+}
 /** Call `after` once `result` settles, then pass the result through. */
 const then = <T>(result: T, after: () => void): T => (after(), result);
 
@@ -625,7 +629,7 @@ return ((appBundle's infoDictionary()'s objectForKey:"CFBundleName") as text) & 
     'canvas-create': (data: any) => canvases.createCanvas(data),
     'canvas-update': (id: string, data: any) => canvases.updateCanvas(id, data),
     'canvas-delete': (id: string) => canvases.deleteCanvas(id),
-    'canvas-duplicate': (id: string) => canvases.duplicateCanvas(id),
+    'canvas-duplicate': (id: string) => reported(canvases.duplicateCanvas(id), null),
     'canvas-toggle-pin': (id: string) => canvases.togglePinCanvas(id),
     'canvas-get-scene': (id: string) => canvases.readScene(id),
     'canvas-save-scene': async (id: string, scene: any) => {

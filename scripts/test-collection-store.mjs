@@ -315,7 +315,9 @@ test('a new canvas has no scene file until its first save, and opens empty', asy
 test('a duplicate is listed only once its scene is copied, with nothing left staged', async (t) => {
   const scene = JSON.stringify({ elements: [{ id: 'kept' }], appState: {}, files: {} });
   const { canvases, data } = canvasFixture(t, scene);
-  const copy = await canvases.duplicateCanvas('a');
+  const pending = canvases.duplicateCanvas('a');
+  assert.equal(canvases.getAllCanvases().length, 1, 'not listed while its scene is being copied');
+  const copy = await pending;
   assert.ok(canvases.getAllCanvases().some((c) => c.id === copy.id));
   assert.deepEqual(canvases.getScene(copy.id).elements, [{ id: 'kept' }]);
   // A save of the copy right away does not collide with the copy's staging file.
@@ -331,7 +333,7 @@ test('reading a scene waits for a save already asked for', async (t) => {
   await saving;
 });
 
-test('with unreadable local settings, per-machine keys stay in settings.json until it is repaired', (t) => {
+test('with unreadable local settings, per-machine keys stay in settings.json until it is repaired and reloaded', (t) => {
   const h = fixture(t);
   const synced = path.join(h.userData, 'settings.json');
   const local = path.join(h.userData, 'settings.local.json');
@@ -342,8 +344,12 @@ test('with unreadable local settings, per-machine keys stay in settings.json unt
   settings.saveSettings({ debugMode: true });
   assert.deepEqual(JSON.parse(fs.readFileSync(synced, 'utf8')).pinnedFiles, ['/kept']);
   assert.equal(fs.readFileSync(local, 'utf8'), '{"pinnedFiles": [');
-  // Repaired: the next save writes the local file again.
-  fs.writeFileSync(local, JSON.stringify({ pinnedFiles: ['/kept'] }));
-  settings.saveSettings({ pinnedFiles: ['/kept', '/added'] });
-  assert.deepEqual(JSON.parse(fs.readFileSync(local, 'utf8')).pinnedFiles, ['/kept', '/added']);
+  // Repaired, then restarted: saves write the local file again.
+  fs.writeFileSync(local, JSON.stringify({ pinnedFiles: ['/repaired'] }));
+  h.restart();
+  const restarted = h.load('main/settings-store');
+  assert.deepEqual(restarted.loadSettings().pinnedFiles, ['/repaired']);
+  restarted.saveSettings({ debugMode: false });
+  assert.deepEqual(JSON.parse(fs.readFileSync(local, 'utf8')).pinnedFiles, ['/repaired']);
+  assert.equal(JSON.parse(fs.readFileSync(synced, 'utf8')).pinnedFiles, undefined);
 });

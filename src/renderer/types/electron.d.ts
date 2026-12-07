@@ -580,7 +580,6 @@ export interface ElectronAPI {
   loadCanvasLibrary: () => Promise<any[]>;
   /** Answers 'canvas-save-before-close'; false keeps the window open (once) after a failed save. */
   canvasSaveComplete: (saved?: boolean) => void;
-  onCanvasMode: On<[payload: any]>;
   onCanvasInstallStatus: On<[payload: any]>;
   onCanvasAddLibrary: On<[payload: { libraryItems: any[] }]>;
   onCanvasSaveBeforeClose: On;

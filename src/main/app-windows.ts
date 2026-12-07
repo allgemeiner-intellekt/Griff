@@ -171,19 +171,31 @@ function openLibraryBrowser(url: string): void {
   });
 }
 
+/**
+ * One canvas per window. Asking for another closes the open one first, through
+ * the save-before-close handshake (a failed save keeps it open and drops the
+ * request), then opens the next in a new window: a window never swaps drawings.
+ */
 export function openCanvasWindow(mode?: 'create' | 'edit'): void {
   enterRegularPolicy();
+  let requested = '';
+  try { requested = String(JSON.parse(pending.canvasJson || '{}').id || ''); } catch {}
   if (L.canvas) {
-    // A failed close of the previous drawing says nothing about the next one.
-    canvasClose.failedOnce = false;
-    L.canvas.webContents.send('canvas-mode-changed', { mode: mode || 'create', canvasJson: pending.canvasJson });
+    if (!mode || (mode === 'edit' && requested && requested === canvasWindowId)) {
+      pending.canvasJson = null;
+      L.canvas.show();
+      L.canvas.focus();
+      return;
+    }
+    canvasNext = { mode, canvasJson: pending.canvasJson };
     pending.canvasJson = null;
-    L.canvas.show();
-    L.canvas.focus();
+    // A failed close of the previous attempt says nothing about this one.
+    canvasClose.failedOnce = false;
+    L.canvas.close();
     return;
   }
-  let idParam = '';
-  try { const id = JSON.parse(pending.canvasJson || '{}').id; if (id) idParam = `&id=${id}`; } catch {}
+  const idParam = requested ? `&id=${encodeURIComponent(requested)}` : '';
+  canvasWindowId = mode === 'edit' && requested ? requested : null;
   pending.canvasJson = null;
   const area = currentWorkArea();
   const win = createAppWindow({
@@ -208,11 +220,22 @@ export function openCanvasWindow(mode?: 'create' | 'edit'): void {
     if (canvasClose.timer) clearTimeout(canvasClose.timer);
     canvasClose = { timer: null, failedOnce: false };
     L.canvas = null;
-    restoreOverlayPolicyIfPossible();
+    canvasWindowId = null;
+    const next = canvasNext;
+    canvasNext = null;
+    if (next) {
+      pending.canvasJson = next.canvasJson;
+      openCanvasWindow(next.mode);
+    } else {
+      restoreOverlayPolicyIfPossible();
+    }
   });
 }
 
 let canvasClose: { timer: ReturnType<typeof setTimeout> | null; failedOnce: boolean } = { timer: null, failedOnce: false };
+/** The canvas an edit window was opened for, and the request waiting for the open window to close. */
+let canvasWindowId: string | null = null;
+let canvasNext: { mode: 'create' | 'edit'; canvasJson: string | null } | null = null;
 
 /**
  * The canvas window's answer to 'canvas-save-before-close'. A failed save keeps
@@ -224,8 +247,10 @@ export function canvasSaveFinished(saved: boolean): void {
   if (canvasClose.timer) clearTimeout(canvasClose.timer);
   canvasClose.timer = null;
   if (!win || win.isDestroyed()) return;
-  if (saved || canvasClose.failedOnce) win.destroy();
-  else canvasClose.failedOnce = true;
+  if (saved || canvasClose.failedOnce) return void win.destroy();
+  // Kept open, showing the error: a canvas asked for meanwhile is not opened.
+  canvasClose.failedOnce = true;
+  canvasNext = null;
 }
 
 /** Install the Excalidraw bundle: canvas-app/dist in development, else the published tarball. */

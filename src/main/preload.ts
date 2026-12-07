@@ -89,7 +89,7 @@ const EVENTS = {
   onRaycastImportProgress: 'rayconfig-import-progress', onClipboardSessionChanged: 'clipboard-session-changed',
   onClipboardSessionEnded: 'clipboard-session-ended', onBrowserSearchHistoryChanged: 'browser-search-history-changed',
   onBrowserTabsChanged: 'browser-tabs-changed', onModifierStateChanged: 'modifier-state-changed', onNotesMode: 'notes-mode-changed',
-  onCanvasMode: 'canvas-mode-changed', onCanvasInstallStatus: 'canvas-install-status', onCanvasAddLibrary: 'canvas-add-library',
+  onCanvasInstallStatus: 'canvas-install-status', onCanvasAddLibrary: 'canvas-add-library',
   onCanvasSaveBeforeClose: 'canvas-save-before-close', onCanvasThumbnailUpdated: 'canvas-thumbnail-updated',
   onCanvasListUpdated: 'canvas-list-updated', onAIStreamChunk: 'ai-stream-chunk', onAIStreamDone: 'ai-stream-done',
   onAIStreamError: 'ai-stream-error', onPromptInsertText: 'prompt-insert-text', onHyperKeyCombo: 'hyper-key-combo',
