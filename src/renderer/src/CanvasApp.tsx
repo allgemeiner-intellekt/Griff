@@ -8,66 +8,18 @@
 
 import React, { useEffect, useState } from 'react';
 import CanvasEditorView from './CanvasEditorView';
-import { applyAppFontSize, getDefaultAppFontSize } from './utils/font-size';
-import { applyBaseColor } from './utils/base-color';
-import { applyUiStyle } from './utils/ui-style';
+import { useAppearance } from './utils/appearance';
 
-function getInitialMode(): 'create' | 'edit' {
-  try {
-    const hash = window.location.hash || '';
-    const idx = hash.indexOf('?');
-    if (idx === -1) return 'create';
-    const params = new URLSearchParams(hash.slice(idx + 1));
-    const mode = params.get('mode');
-    if (mode === 'edit') return 'edit';
-  } catch {}
-  return 'create';
-}
-
-function getInitialCanvasId(): string | null {
-  try {
-    const hash = window.location.hash || '';
-    const idx = hash.indexOf('?');
-    if (idx === -1) return null;
-    const params = new URLSearchParams(hash.slice(idx + 1));
-    return params.get('id');
-  } catch {}
-  return null;
-}
+const hashParams = () => new URLSearchParams(window.location.hash.split('?')[1] || '');
+const getInitialMode = (): 'create' | 'edit' => (hashParams().get('mode') === 'edit' ? 'edit' : 'create');
+const getInitialCanvasId = () => hashParams().get('id');
 
 const CanvasApp: React.FC = () => {
+  useAppearance();
   const [mode, setMode] = useState(getInitialMode);
   const [canvasId, setCanvasId] = useState<string | null>(getInitialCanvasId);
 
-  // Load settings on mount
-  useEffect(() => {
-    let disposed = false;
-    window.electron.getSettings()
-      .then((settings) => {
-        if (!disposed) {
-          applyAppFontSize(settings.fontSize);
-          applyUiStyle(settings.uiStyle || 'default');
-          applyBaseColor(settings.baseColor || '#101113');
-        }
-      })
-      .catch(() => {
-        if (!disposed) {
-          applyAppFontSize(getDefaultAppFontSize());
-          applyUiStyle('default');
-        }
-      });
-    return () => { disposed = true; };
-  }, []);
 
-  // Listen for settings updates
-  useEffect(() => {
-    const cleanup = window.electron.onSettingsUpdated?.((settings) => {
-      applyAppFontSize(settings.fontSize);
-      applyUiStyle(settings.uiStyle || 'default');
-      applyBaseColor(settings.baseColor || '#101113');
-    });
-    return cleanup;
-  }, []);
 
   // Listen for mode changes from main process
   useEffect(() => {

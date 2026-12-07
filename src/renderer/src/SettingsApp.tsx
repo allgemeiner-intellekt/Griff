@@ -6,10 +6,7 @@ import GeneralTab from './settings/GeneralTab';
 import AITab from './settings/AITab';
 import ExtensionsTab from './settings/ExtensionsTab';
 import AdvancedTab from './settings/AdvancedTab';
-import type { AppSettings } from '../types/electron';
-import { applyAppFontSize, getDefaultAppFontSize } from './utils/font-size';
-import { applyBaseColor } from './utils/base-color';
-import { applyUiStyle } from './utils/ui-style';
+import { useAppearance } from './utils/appearance';
 import { useI18n } from './i18n';
 
 const TABS = [
@@ -21,14 +18,9 @@ const TABS = [
 type Tab = typeof TABS[number]['id'];
 const toTab = (value: unknown): Tab | undefined => TABS.find((tab) => tab.id === value)?.id;
 
-const applyAppearance = (settings: Partial<AppSettings>) => {
-  applyAppFontSize(settings.fontSize || getDefaultAppFontSize());
-  applyUiStyle(settings.uiStyle || 'default');
-  if (settings.baseColor !== undefined) applyBaseColor(settings.baseColor || '#101113');
-};
-
 const SettingsApp: React.FC = () => {
   const { t } = useI18n();
+  useAppearance();
   // Opened as #/settings?tab=<id>; later navigation arrives as { tab }.
   const [activeTab, setActiveTab] = useState<Tab>(() => toTab(new URLSearchParams(window.location.hash.split('?')[1] || '').get('tab')) || 'general');
   useEffect(() => {
@@ -36,9 +28,7 @@ const SettingsApp: React.FC = () => {
       const tab = toTab(typeof payload === 'string' ? payload : payload?.tab);
       if (tab) setActiveTab(tab);
     });
-    window.electron.getSettings().then(applyAppearance, () => applyAppearance({}));
-    const offSettings = window.electron.onSettingsUpdated(applyAppearance);
-    return () => { offTab(); offSettings(); };
+    return offTab;
   }, []);
   const Body = TABS.find((tab) => tab.id === activeTab)!.Body;
 

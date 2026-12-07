@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Loader2, X } from 'lucide-react';
-import { applyAppFontSize, getDefaultAppFontSize } from './utils/font-size';
-import { applyBaseColor } from './utils/base-color';
-import { applyUiStyle } from './utils/ui-style';
+import { useAppearance } from './utils/appearance';
 
 const NO_AI_MODEL_ERROR = 'No AI model available. Configure one in Settings -> AI.';
 
@@ -17,6 +15,7 @@ const PRESETS: { label: string; prompt: string }[] = [
 ];
 
 const PromptApp: React.FC = () => {
+  useAppearance();
   const [promptText, setPromptText] = useState('');
   const [status, setStatus] = useState<'idle' | 'processing' | 'error'>('idle');
   const [errorText, setErrorText] = useState('');
@@ -104,33 +103,6 @@ const PromptApp: React.FC = () => {
     await window.electron.aiAsk(requestId, compositePrompt);
   }, [promptText, status]);
 
-  useEffect(() => {
-    let disposed = false;
-    window.electron.getSettings()
-      .then((settings) => {
-        if (!disposed) {
-          applyAppFontSize(settings.fontSize);
-          applyUiStyle(settings.uiStyle || 'default');
-          applyBaseColor(settings.baseColor || '#101113');
-        }
-      })
-      .catch(() => {
-        if (!disposed) {
-          applyAppFontSize(getDefaultAppFontSize());
-          applyUiStyle('default');
-        }
-      });
-    return () => { disposed = true; };
-  }, []);
-
-  useEffect(() => {
-    const cleanup = window.electron.onSettingsUpdated?.((settings) => {
-      applyAppFontSize(settings.fontSize);
-      applyUiStyle(settings.uiStyle || 'default');
-      applyBaseColor(settings.baseColor || '#101113');
-    });
-    return cleanup;
-  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => textareaRef.current?.focus(), 50);
