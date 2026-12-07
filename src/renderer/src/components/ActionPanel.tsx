@@ -58,7 +58,6 @@ type ActionPanelProps = {
 };
 
 export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex, onHover, onRun, onClose, panelRef, onKeyDown, wide, search }) => {
-  if (!actions.length && !search) return null;
   return (
     <div className="fixed inset-0 z-50" onClick={onClose} style={{ background: 'var(--bg-scrim)' }}>
       <div ref={panelRef} tabIndex={0} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()}
@@ -71,7 +70,7 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex
           </div>
         )}
         <div className="flex-1 overflow-y-auto py-1">
-          {search && !actions.length && <div className="px-3 py-4 text-center text-[11px] text-[var(--text-disabled)]">No actions found</div>}
+          {!actions.length && <div className="px-3 py-4 text-center text-[11px] text-[var(--text-disabled)]">{search ? 'No actions found' : 'No actions'}</div>}
           {actions.map((action, index) => {
             const danger = action.style === 'destructive';
             const selected = index === selectedIndex;
@@ -112,15 +111,24 @@ export function useActionPanel(allActions: PanelAction[], options: { wide?: bool
   useEffect(() => {
     panelRef.current?.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' });
   }, [index]);
+  // Focus moves to the panel (or its filter) and returns where it was on close.
   useEffect(() => {
     if (!open) return;
     setIndex(0);
     setQuery('');
-    if (options.searchable) return;
-    const active = document.activeElement as HTMLElement | null;
-    if (active?.matches('input, textarea, select')) active.blur();
-    const timer = window.setTimeout(() => panelRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
+    const previous = document.activeElement as HTMLElement | null;
+    const timer = options.searchable ? 0 : window.setTimeout(() => {
+      if (previous?.matches('input, textarea, select')) previous.blur();
+      panelRef.current?.focus();
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      // Unless whatever the action opened has taken focus.
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (previous?.isConnected && (!active || active === document.body)) previous.focus({ preventScroll: true });
+      });
+    };
   }, [open]);
 
   const run = useCallback((action: PanelAction) => {
