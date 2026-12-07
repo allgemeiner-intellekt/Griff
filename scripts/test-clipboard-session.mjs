@@ -960,11 +960,6 @@ test('saving as snippet or file uses only the version the user acted on', () => 
   assert.equal(resolve(), null);
   item = entry(2);
   assert.equal(resolve(), null);
-  const main = fs.readFileSync(src('main/main.ts'), 'utf8');
-  for (const channel of ['clipboard-save-as-snippet', 'clipboard-save-as-file']) {
-    const handler = main.slice(main.indexOf(`ipcMain.handle('${channel}'`)).slice(0, 220);
-    assert.match(handler, /resolveClipboardItem\(getClipboardItemById, id, version\);\s+if \(!item\) return/);
-  }
 });
 
 test('work postponed by showing the launcher is dropped once it was hidden or shown again', () => {

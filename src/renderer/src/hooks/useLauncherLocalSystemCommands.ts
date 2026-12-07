@@ -289,15 +289,6 @@ export function useLauncherLocalSystemCommands(
       await window.electron.snippetExport();
       return true;
     }
-    if (commandId === 'system-check-for-updates') {
-      await window.electron.appUpdaterCheckAndInstall();
-      return true;
-    }
-    if (commandId === 'system-update-and-reopen') {
-      await window.electron.appUpdaterQuitAndInstall();
-      try { await window.electron.hideWindow(); } catch {}
-      return true;
-    }
     if (commandId === 'system-empty-trash') {
       const ok = window.confirm('Are you sure you want to permanently delete the items in the Trash?');
       if (!ok) return true;

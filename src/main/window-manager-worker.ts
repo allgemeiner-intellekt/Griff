@@ -1,250 +1,101 @@
-type NodeWindowBounds = { x: number; y: number; width: number; height: number };
-type NodeWindowInfo = {
-  id?: number;
-  title?: string;
-  path?: string;
-  processId?: number;
-  bounds?: NodeWindowBounds;
-  workArea?: NodeWindowBounds;
-};
+// Child process that owns node-window-manager so a native crash cannot take
+// down the main process. Speaks {id, method, payload} → {id, ok, result|error}.
+type Rect = { x: number; y: number; width: number; height: number };
 
-type WorkerRequest =
-  | { id: number; method: 'request-accessibility' }
-  | { id: number; method: 'list-windows' }
-  | { id: number; method: 'get-active-window' }
-  | { id: number; method: 'get-window-by-id'; payload?: { id?: string } }
-  | { id: number; method: 'set-window-bounds'; payload?: { id?: string; bounds?: NodeWindowBounds } };
-
-type WorkerResponse =
-  | { id: number; ok: true; result: any }
-  | { id: number; ok: false; error: string };
-
-let cachedWindowManagerApi: any | null = null;
-
-function getWindowManagerApi(): any | null {
-  if (cachedWindowManagerApi) return cachedWindowManagerApi;
+let api: any | null = null;
+function windowManager(): any | null {
+  if (api) return api;
   try {
     const mod = require('node-window-manager');
-    cachedWindowManagerApi = mod?.windowManager || mod;
-    return cachedWindowManagerApi;
+    api = mod?.windowManager || mod;
   } catch (error) {
     console.error('[WindowManagerWorker] Failed to load node-window-manager:', error);
-    return null;
   }
+  return api;
 }
 
-function normalizeRect(raw: any): NodeWindowBounds | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const x = Number(raw.x);
-  const y = Number(raw.y);
-  const width = Number(raw.width);
-  const height = Number(raw.height);
-  if (![x, y, width, height].every((value) => Number.isFinite(value))) {
-    return undefined;
-  }
-  return {
-    x: Math.round(x),
-    y: Math.round(y),
-    width: Math.max(1, Math.round(width)),
-    height: Math.max(1, Math.round(height)),
-  };
+function rect(raw: any): Rect | undefined {
+  const [x, y, width, height] = [raw?.x, raw?.y, raw?.width, raw?.height].map(Number);
+  if (![x, y, width, height].every(Number.isFinite)) return undefined;
+  return { x: Math.round(x), y: Math.round(y), width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) };
 }
 
-function normalizeWindowInfo(win: any): NodeWindowInfo | null {
+function describe(win: any) {
   if (!win) return null;
-  const info = typeof win.getInfo === 'function' ? win.getInfo() : {};
-  const bounds = typeof win.getBounds === 'function' ? win.getBounds() : info?.bounds;
-  let monitorWorkArea = info?.workArea;
-  if (!monitorWorkArea && typeof win.getMonitor === 'function') {
-    try {
-      const monitor = win.getMonitor();
-      if (monitor && typeof monitor.getWorkArea === 'function') {
-        monitorWorkArea = monitor.getWorkArea();
-      }
-    } catch {}
-  }
-  const idRaw = info?.id ?? win?.id;
-  const id = typeof idRaw === 'number' ? idRaw : Number(idRaw);
+  const info = win.getInfo?.() || {};
+  let workArea = info.workArea;
+  if (!workArea) try { workArea = win.getMonitor?.()?.getWorkArea?.(); } catch {}
+  const id = Number(info.id ?? win.id);
   if (!Number.isFinite(id)) return null;
-  const titleRaw = info?.title || (typeof win?.getTitle === 'function' ? win.getTitle() : '');
-  const pathRaw = info?.path ?? win?.path;
-  const processIdRaw = info?.processId ?? win?.processId;
-  const processId = typeof processIdRaw === 'number' ? processIdRaw : Number(processIdRaw);
-  const normalizedBounds = normalizeRect(bounds);
-  const normalizedWorkArea = normalizeRect(monitorWorkArea);
-
+  const processId = Number(info.processId ?? win.processId);
   return {
     id,
-    title: String(titleRaw || ''),
-    path: String(pathRaw || ''),
+    title: String(info.title || win.getTitle?.() || ''),
+    path: String(info.path ?? win.path ?? ''),
     processId: Number.isFinite(processId) ? processId : undefined,
-    bounds: normalizedBounds,
-    workArea: normalizedWorkArea,
+    bounds: rect(win.getBounds?.() ?? info.bounds),
+    workArea: rect(workArea),
   };
 }
 
-function isSelfManagedWindow(info: NodeWindowInfo | null): boolean {
+// Runs unpacked outside app.asar, so it cannot import src/shared; keep in sync
+// with APP_NAME in src/shared/app-identity.ts.
+function isOwnWindow(info: ReturnType<typeof describe>): boolean {
   if (!info) return false;
-  const pid = Number(info.processId);
-  if (Number.isFinite(pid) && pid > 0) {
-    // Worker runs as a child process of Electron main.
-    if (pid === process.ppid) return true;
-  }
-  // Runs unpacked outside app.asar, so it cannot import src/shared; keep
-  // these in sync with APP_NAME in src/shared/app-identity.ts.
-  const appPath = String(info.path || '');
-  if (appPath) return appPath.includes('/Griff.app/');
-  const title = String(info.title || '');
-  return title === 'Griff' || title.startsWith('Griff ');
+  if (info.processId && info.processId === process.ppid) return true;
+  if (info.path) return info.path.includes('/Griff.app/');
+  return info.title === 'Griff' || info.title.startsWith('Griff ');
 }
 
-function getWindowsRaw(): any[] {
-  const api = getWindowManagerApi();
-  if (!api || typeof api.getWindows !== 'function') return [];
-  const windows = api.getWindows();
-  return Array.isArray(windows) ? windows : [];
-}
+const allWindows = (): any[] => (Array.isArray(windowManager()?.getWindows?.()) ? api.getWindows() : []);
+const foreign = (win: any) => { const info = describe(win); return isOwnWindow(info) ? null : info; };
 
-function getWindowByIdRaw(windowId: string): any | null {
-  const numericId = Number(windowId);
-  if (!Number.isFinite(numericId)) return null;
-  const api = getWindowManagerApi();
-  if (api && typeof api.getWindow === 'function') {
+function findWindow(rawId: string): any | null {
+  const id = Number(rawId);
+  if (!Number.isFinite(id)) return null;
+  for (const key of [id, String(Math.trunc(id))]) {
     try {
-      const direct = api.getWindow(numericId);
-      if (direct) {
-        const info = normalizeWindowInfo(direct);
-        if (info?.id === numericId) return direct;
-      }
-    } catch {}
-    try {
-      const direct = api.getWindow(String(Math.trunc(numericId)));
-      if (direct) {
-        const info = normalizeWindowInfo(direct);
-        if (info?.id === numericId) return direct;
-      }
+      const direct = windowManager()?.getWindow?.(key);
+      if (direct && describe(direct)?.id === id) return direct;
     } catch {}
   }
-  const windows = getWindowsRaw();
-  for (const win of windows) {
-    const info = normalizeWindowInfo(win);
-    if (!info?.id) continue;
-    if (info.id === numericId) return win;
+  return allWindows().find((win) => describe(win)?.id === id) || null;
+}
+
+function handle(method: string, payload: any): any {
+  const wm = windowManager();
+  if (!wm) throw new Error('window manager unavailable');
+  switch (method) {
+    case 'request-accessibility':
+      if (process.platform === 'darwin') wm.requestAccessibility?.();
+      return true;
+    case 'list-windows':
+      return allWindows().map(foreign).filter(Boolean);
+    case 'get-active-window':
+      return foreign(wm.getActiveWindow?.());
+    case 'get-window-by-id':
+      return payload?.id ? foreign(findWindow(String(payload.id))) : null;
+    case 'set-window-bounds': {
+      const bounds = rect(payload?.bounds);
+      if (!payload?.id || !bounds) throw new Error('invalid payload');
+      const win = findWindow(String(payload.id));
+      if (typeof win?.setBounds !== 'function' || !foreign(win)) return false;
+      win.setBounds(bounds);
+      return true;
+    }
   }
-  return null;
+  throw new Error('unknown method');
 }
 
-function send(response: WorkerResponse): void {
+process.on('message', (message: any) => {
+  if (typeof message?.id !== 'number' || !message.method) return;
+  let response;
   try {
-    if (typeof process.send === 'function') {
-      process.send(response);
-    }
-  } catch {}
-}
-
-async function handleRequest(request: WorkerRequest): Promise<WorkerResponse> {
-  const requestId = Number((request as any)?.id || 0);
-  try {
-    const api = getWindowManagerApi();
-    if (!api) {
-      return { id: request.id, ok: false, error: 'window manager unavailable' };
-    }
-
-    switch (request.method) {
-      case 'request-accessibility': {
-        if (process.platform === 'darwin' && typeof api.requestAccessibility === 'function') {
-          api.requestAccessibility();
-        }
-        return { id: request.id, ok: true, result: true };
-      }
-      case 'list-windows': {
-        const windows = getWindowsRaw()
-          .map((win) => normalizeWindowInfo(win))
-          .filter((info) => Boolean(info) && !isSelfManagedWindow(info as NodeWindowInfo));
-        return { id: request.id, ok: true, result: windows };
-      }
-      case 'get-active-window': {
-        if (typeof api.getActiveWindow !== 'function') {
-          return { id: request.id, ok: true, result: null };
-        }
-        const active = api.getActiveWindow();
-        const info = normalizeWindowInfo(active);
-        if (isSelfManagedWindow(info)) {
-          return { id: request.id, ok: true, result: null };
-        }
-        return { id: request.id, ok: true, result: info };
-      }
-      case 'get-window-by-id': {
-        const id = String(request.payload?.id || '').trim();
-        if (!id) return { id: request.id, ok: true, result: null };
-        const win = getWindowByIdRaw(id);
-        const info = normalizeWindowInfo(win);
-        if (isSelfManagedWindow(info)) {
-          return { id: request.id, ok: true, result: null };
-        }
-        return { id: request.id, ok: true, result: info };
-      }
-      case 'set-window-bounds': {
-        const id = String(request.payload?.id || '').trim();
-        const bounds = request.payload?.bounds;
-        if (!id || !bounds) {
-          return { id: request.id, ok: false, error: 'invalid payload' };
-        }
-        const win = getWindowByIdRaw(id);
-        if (!win || typeof win.setBounds !== 'function') {
-          return { id: request.id, ok: true, result: false };
-        }
-        const info = normalizeWindowInfo(win);
-        if (isSelfManagedWindow(info)) {
-          return { id: request.id, ok: true, result: false };
-        }
-        const x = Number(bounds.x);
-        const y = Number(bounds.y);
-        const width = Number(bounds.width);
-        const height = Number(bounds.height);
-        if (![x, y, width, height].every((value) => Number.isFinite(value))) {
-          return { id: request.id, ok: false, error: 'invalid bounds' };
-        }
-        try {
-          win.setBounds({
-            x: Math.round(x),
-            y: Math.round(y),
-            width: Math.max(1, Math.round(width)),
-            height: Math.max(1, Math.round(height)),
-          });
-        } catch (error) {
-          return {
-            id: request.id,
-            ok: false,
-            error: String((error as any)?.message || error || 'setBounds failed'),
-          };
-        }
-        return { id: request.id, ok: true, result: true };
-      }
-    }
-    return { id: requestId, ok: false, error: 'unknown method' };
+    response = { id: message.id, ok: true, result: handle(message.method, message.payload) };
   } catch (error: any) {
-    return {
-      id: request.id,
-      ok: false,
-      error: String(error?.message || error || 'window manager worker error'),
-    };
+    response = { id: message.id, ok: false, error: String(error?.message || error || 'window manager worker error') };
   }
-}
-
-process.on('message', (message: WorkerRequest) => {
-  void (async () => {
-    if (!message || typeof message !== 'object') return;
-    if (typeof message.id !== 'number' || !message.method) return;
-    const response = await handleRequest(message);
-    send(response);
-  })();
+  try { process.send?.(response); } catch {}
 });
-
-process.on('uncaughtException', (error) => {
-  console.error('[WindowManagerWorker] Uncaught exception:', error);
-});
-
-process.on('unhandledRejection', (reason) => {
-  console.error('[WindowManagerWorker] Unhandled rejection:', reason);
-});
+process.on('uncaughtException', (error) => console.error('[WindowManagerWorker] Uncaught exception:', error));
+process.on('unhandledRejection', (reason) => console.error('[WindowManagerWorker] Unhandled rejection:', reason));

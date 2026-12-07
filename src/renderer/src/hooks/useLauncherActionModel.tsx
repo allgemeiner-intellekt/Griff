@@ -146,27 +146,6 @@ export function useLauncherActionModel(options: UseLauncherActionModelOptions): 
     (command: CommandInfo | null): LauncherAction[] => {
       if (!command) return [];
 
-      if (command.id === 'system-update-and-reopen') {
-        return [
-          {
-            id: 'update-and-reopen',
-            title: 'Update and Restart',
-            shortcut: 'Enter',
-            icon: <Download className="w-4 h-4" />,
-            execute: () => handleCommandExecute(command),
-          },
-          {
-            id: 'dismiss-update-banner',
-            title: 'Dismiss for 3 Days',
-            icon: <BellOff className="w-4 h-4" />,
-            execute: async () => {
-              await window.electron.dismissUpdateBanner();
-              await fetchCommands({ showLoading: false });
-            },
-          },
-        ] as LauncherAction[];
-      }
-
       if (isBrowserSearchCommand(command)) {
         if (command.id === BROWSER_SEARCH_SHOW_ALL_RESULTS_ID) {
           return [

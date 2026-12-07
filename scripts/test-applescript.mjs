@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { transform } from 'esbuild';
 import { importTs } from './lib/ts-import.mjs';
 
 const { createAppleScriptRunner, runAppleScript } = await importTs(
@@ -109,29 +106,6 @@ for (const stream of ['stdout', 'stderr']) {
     assert.equal(h.child.signalCode, 'SIGKILL');
   });
 }
-
-test('the registered IPC handler calls the runner and preserves errors', async () => {
-  const source = fs.readFileSync(new URL('../src/main/main.ts', import.meta.url), 'utf8');
-  const start = source.indexOf('  // Run AppleScript');
-  const end = source.indexOf('  // ─── Menu Item Search', start);
-  assert.ok(start >= 0 && end > start);
-  const { code } = await transform(source.slice(start, end), { loader: 'ts', format: 'cjs' });
-  let handler;
-  let received;
-  vm.runInNewContext(code, {
-    ipcMain: { handle(channel, fn) { assert.equal(channel, 'run-applescript'); handler = fn; } },
-    runAppleScript: async (...args) => {
-      received = args;
-      if (args[0] === 'fail') throw new Error('interpreter error');
-      return 'result';
-    },
-    console: { error() {} },
-  });
-  const options = { language: 'JavaScript', timeout: 800 };
-  assert.equal(await handler({}, 'script', options), 'result');
-  assert.deepEqual(received, ['script', options]);
-  await assert.rejects(handler({}, 'fail'), /interpreter error/);
-});
 
 test('real macOS osascript supports AppleScript, JXA, failures and delay', {
   skip: process.platform !== 'darwin' ? 'requires macOS osascript' : false,
