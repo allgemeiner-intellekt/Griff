@@ -48,7 +48,7 @@ type ImportResult = { imported: number; skipped: number; total: number; reason?:
 
 const SOURCES = new Set(['user', 'helium', 'chrome', 'arc', 'brave', 'edge', 'vivaldi', 'safari', 'firefox']);
 /** Browsers whose profiles can be targeted with `open -a … --profile-directory`. */
-const PROFILE_APPS: Partial<Record<BrowserSearchSource, string>> = { helium: 'Helium', chrome: 'Google Chrome', brave: 'Brave Browser', edge: 'Microsoft Edge', vivaldi: 'Vivaldi' };
+export const PROFILE_APPS: Partial<Record<BrowserSearchSource, string>> = { helium: 'Helium', chrome: 'Google Chrome', brave: 'Brave Browser', edge: 'Microsoft Edge', vivaldi: 'Vivaldi' };
 const DAY = 24 * 60 * 60 * 1000;
 const CHROME_EPOCH_OFFSET_MS = 11_644_473_600_000;
 
