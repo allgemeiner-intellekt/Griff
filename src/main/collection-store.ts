@@ -29,8 +29,7 @@ export function collection<T extends Item>(options: {
   order?: (a: T, b: T) => number;
 }) {
   let cache: T[] | null = null;
-  /** missing: no file yet; repaired: read, but some entries were dropped or given new ids. */
-  let state: 'missing' | 'intact' | 'repaired' | 'unreadable' = 'missing';
+  let unreadable = false;
   const dir = () => {
     const folder = path.join(app.getPath('userData'), options.dir);
     fs.mkdirSync(folder, { recursive: true });
@@ -41,12 +40,11 @@ export function collection<T extends Item>(options: {
     try {
       const parsed = JSON.parse(fs.readFileSync(filePath(), 'utf-8'));
       if (!Array.isArray(parsed)) throw new Error('not a list');
-      const loaded = parsed.map(options.normalize);
-      state = loaded.every((item, i) => item && typeof parsed[i]?.id === 'string' && item.id === parsed[i].id) ? 'intact' : 'repaired';
-      return loaded.filter(Boolean) as T[];
+      return parsed.map(options.normalize).filter(Boolean) as T[];
     } catch (error: any) {
-      state = error?.code === 'ENOENT' ? 'missing' : 'unreadable';
-      if (state === 'unreadable') console.error(`Failed to load ${options.label} from disk; it will not be changed:`, error);
+      if (error?.code === 'ENOENT') return [];
+      console.error(`Failed to load ${options.label} from disk; it will not be changed:`, error);
+      unreadable = true;
       return [];
     }
   };
@@ -54,7 +52,7 @@ export function collection<T extends Item>(options: {
   /** Called before any change: an unreadable file must not be replaced by memory. */
   const writable = () => {
     items();
-    if (state === 'unreadable') throw new Error(`${options.label} cannot be changed: its file could not be read.`);
+    if (unreadable) throw new Error(`${options.label} cannot be changed: its file could not be read.`);
   };
   const save = () => {
     try {
@@ -77,8 +75,6 @@ export function collection<T extends Item>(options: {
 
   return {
     dir,
-    /** True only when the file was read and every entry kept its own id. */
-    intact: () => (items(), state === 'intact'),
     init() {
       cache = load();
       console.log(`[${options.label}] Loaded ${cache.length}`);

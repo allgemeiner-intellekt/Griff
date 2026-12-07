@@ -59,7 +59,7 @@ function fixture(t, { readFault = null } = {}) {
 // Failed reads and saves log on purpose.
 test.before(() => { console.error = () => {}; console.log = () => {}; });
 
-test('an unreadable canvas index keeps every scene and is not written over', (t) => {
+test('an unreadable canvas index refuses edits and is not written over', (t) => {
   const h = fixture(t, { readFault: 'canvas.json' });
   const dir = path.join(h.userData, 'canvas');
   fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
@@ -78,26 +78,31 @@ test('an unreadable canvas index keeps every scene and is not written over', (t)
   assert.equal(fs.readFileSync(path.join(dir, 'canvas.json'), 'utf8'), index);
 });
 
-for (const [name, index] of [['missing', null], ['repaired', '[{"title":"lost its id"}]']]) {
-  test(`a ${name} canvas index deletes no scenes`, (t) => {
+for (const [name, index] of [['readable', '[{"id":"a","title":"Kept","createdAt":1,"updatedAt":1}]'], ['missing', null], ['repaired', '[{"title":"lost its id"}]']]) {
+  test(`startup with a ${name} canvas index deletes no scene files`, (t) => {
     const h = fixture(t);
     const dir = path.join(h.userData, 'canvas');
     fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
     if (index) fs.writeFileSync(path.join(dir, 'canvas.json'), index);
-    fs.writeFileSync(path.join(dir, 'data', 'real.excalidraw'), '{}');
+    for (const file of ['a.excalidraw', 'unlisted.excalidraw', 'unlisted.thumb.svg']) fs.writeFileSync(path.join(dir, 'data', file), '{}');
     h.load('main/canvas-store').initCanvasStore();
     assert.deepEqual(h.state.unlinked, []);
   });
 }
 
-test('orphaned canvas files go once the index has been read', (t) => {
-  const h = fixture(t);
+test('a scene is written only for a canvas the index records', async (t) => {
+  const h = fixture(t, { readFault: 'canvas.json' });
   const dir = path.join(h.userData, 'canvas');
   fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'canvas.json'), JSON.stringify([{ id: 'a', title: 'Kept', createdAt: 1, updatedAt: 1 }]));
-  for (const file of ['a.excalidraw', 'gone.excalidraw', 'gone.thumb.svg']) fs.writeFileSync(path.join(dir, 'data', file), '{}');
-  h.load('main/canvas-store').initCanvasStore();
-  assert.deepEqual(fs.readdirSync(path.join(dir, 'data')), ['a.excalidraw']);
+  fs.writeFileSync(path.join(dir, 'canvas.json'), '[]');
+  const canvases = h.load('main/canvas-store');
+  canvases.initCanvasStore();
+  await assert.rejects(canvases.saveScene('a', { elements: [], appState: {}, files: {} }));
+  h.state.readFault = null;
+  const fresh = fixture(t).load('main/canvas-store');
+  fresh.initCanvasStore();
+  await assert.rejects(fresh.saveScene('unknown', { elements: [], appState: {}, files: {} }), /not found/);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'data')), []);
 });
 
 for (const contents of ['{not json', '{"not":"a list"}']) {

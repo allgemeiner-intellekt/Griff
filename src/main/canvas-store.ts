@@ -23,22 +23,12 @@ const dataDir = () => { const dir = path.join(store.dir(), 'data'); fs.mkdirSync
 const scenePath = (id: string) => path.join(dataDir(), `${id}.excalidraw`);
 const thumbPath = (id: string) => path.join(dataDir(), `${id}.thumb.svg`);
 
-/** Load the index and remove scene and thumbnail files no canvas owns. */
+/**
+ * Load the index. Scene files no canvas lists are left alone: an index that was
+ * lost, repaired or rewritten would make real drawings look orphaned.
+ */
 export function initCanvasStore(): void {
-  const ids = new Set(store.init().map((c) => c.id));
-  // Only an index read whole says which scenes are orphans; a missing, unreadable
-  // or repaired one would make real drawings look orphaned.
-  if (!store.intact()) return;
-  try {
-    let cleaned = 0;
-    for (const file of fs.readdirSync(dataDir())) {
-      const id = file.match(/^(.+?)\.(?:excalidraw|thumb\.svg)$/)?.[1];
-      if (id && !ids.has(id)) { fs.unlinkSync(path.join(dataDir(), file)); cleaned++; }
-    }
-    if (cleaned) console.log(`[Canvas] Cleaned up ${cleaned} orphaned file(s)`);
-  } catch (error) {
-    console.error('Failed to cleanup orphaned canvas files:', error);
-  }
+  store.init();
 }
 
 export const getAllCanvases = store.all;
@@ -91,8 +81,9 @@ export function getScene(id: string): CanvasScene {
 /** Saving a scene also marks the canvas as updated. */
 export async function saveScene(id: string, scene: CanvasScene): Promise<void> {
   try {
+    // Index first: a scene is written only for a canvas the index records.
+    if (!store.change(id, () => {})) throw new Error(`Canvas not found: ${id}`);
     await fsp.writeFile(scenePath(id), JSON.stringify(scene), 'utf-8');
-    store.change(id, () => {});
   } catch (error) {
     console.error(`Failed to save scene for canvas ${id}:`, error);
     throw error;
