@@ -470,14 +470,21 @@ const EditorView: React.FC<{
   }, [title, icon, content, theme, note]);
 
   // Before another note replaces this one: save the text on screen if it has not been saved.
-  // Resolves false, with this editor kept, if that save failed.
+  // Saves until what is on screen is saved (typing can continue during a save);
+  // resolves false, with this editor kept, if a save failed.
   flushRef.current = async () => {
-    const live = editorRef.current?.content() ?? content;
-    if (closing.current || !live.trim() || sameText(live, note?.content || '')) return true;
-    closing.current = true; // no older autosave after this one
-    const saved = await onSave({ title: noteTitle(live) || 'Untitled', icon, content: live, theme });
-    if (!saved) closing.current = false;
-    return saved;
+    let saved = note?.content || '';
+    for (let round = 0; round < 3; round++) {
+      const live = editorRef.current?.content() ?? content;
+      if (!live.trim() || sameText(live, saved)) return true;
+      closing.current = true; // no older autosave after this
+      if (!(await onSave({ title: noteTitle(live) || 'Untitled', icon, content: live, theme }))) {
+        closing.current = false;
+        return false;
+      }
+      saved = live;
+    }
+    return true;
   };
 
   useEffect(() => {
@@ -732,7 +739,14 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
   // a note reopened from an older list (or while its save is in flight) opens with it.
   const saved = useRef(new Map<string, NoteData>());
   /** Opens a note (or a new draft) in a fresh editor once the current one is saved; false keeps the current one. */
-  const begin = async (note: Note | null): Promise<boolean> => {
+  const switching = useRef<Promise<unknown>>(Promise.resolve());
+  const begin = (note: Note | null): Promise<boolean> => {
+    // One switch at a time, in order: a later one must not skip the save of an earlier one.
+    const run = switching.current.then(() => beginNow(note));
+    switching.current = run.catch(() => {});
+    return run;
+  };
+  const beginNow = async (note: Note | null): Promise<boolean> => {
     if (flush.current && !(await flush.current())) return false;
     flush.current = null;
     draft.current = null;

@@ -602,6 +602,11 @@ function migrateAISecrets(): void {
 }
 
 function saveInternal(patch: Partial<AppSettings>, throwOnSyncedWriteFailure = false): AppSettings {
+  // A local file that could not be read may have been repaired since: then start from what it holds.
+  if (localUnreadable) {
+    readLocal();
+    if (!localUnreadable) cache = null;
+  }
   const current = loadSettings();
   // Saved keys are taken as given (an emptied key must stay empty), not re-read from the vault.
   const updated = normalize({ ...current, ...patch }, patch.ai ? normalizeAIModelSettings({ ...current.ai, ...patch.ai }) : current.ai);
@@ -615,7 +620,8 @@ function saveInternal(patch: Partial<AppSettings>, throwOnSyncedWriteFailure = f
   const local: Record<string, unknown> = {};
   for (const key of NEVER_SYNC) {
     if (synced[key] !== undefined) local[key] = synced[key];
-    delete synced[key];
+    // While the local file cannot be written, these stay in the synced file rather than nowhere.
+    if (!localUnreadable) delete synced[key];
   }
   if (loadDegraded) {
     const message = '[Settings] Refusing to write synced settings.json — last load was degraded (sync source unreadable). Local overrides will still be saved.';

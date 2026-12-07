@@ -627,7 +627,7 @@ return ((appBundle's infoDictionary()'s objectForKey:"CFBundleName") as text) & 
     'canvas-delete': (id: string) => canvases.deleteCanvas(id),
     'canvas-duplicate': (id: string) => canvases.duplicateCanvas(id),
     'canvas-toggle-pin': (id: string) => canvases.togglePinCanvas(id),
-    'canvas-get-scene': (id: string) => canvases.getScene(id),
+    'canvas-get-scene': (id: string) => canvases.readScene(id),
     'canvas-save-scene': async (id: string, scene: any) => {
       await canvases.saveScene(id, scene);
       L.main?.webContents.send('canvas-list-updated');

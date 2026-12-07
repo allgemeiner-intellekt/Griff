@@ -98,6 +98,12 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** Changed since the last save started. */
   const dirtyRef = useRef(false);
+  /** The canvas being edited, for code that runs after a re-render (mirrors currentCanvasId). */
+  const canvasIdRef = useRef<string | null>(canvasId);
+  const setCanvasId = (id: string | null) => { canvasIdRef.current = id; setCurrentCanvasId(id); };
+  /** A drawing left behind by a switch whose save failed; the next switch saves it first. */
+  const unsavedRef = useRef<{ id: string; scene: Scene } | null>(null);
+  const switching = useRef<Promise<void>>(Promise.resolve());
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -124,21 +130,37 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
   }, []);
 
   // Open the canvas (or create one), loading its scene before Excalidraw mounts.
+  // Requests run one at a time, and only the latest one opens its canvas.
   useEffect(() => {
     let stale = false;
-    void (async () => {
-      // Switching canvases in this window: the open drawing is saved first and stays
-      // open if that fails. Then its editor goes, so nothing can pair the next
-      // canvas's id with this drawing.
-      // Edits made during that save are saved too (a few rounds at most, then it moves on).
-      for (let round = 0; excalidrawApiRef.current && dirtyRef.current && round < 3; round++) {
-        if (!(await saveNow()) || stale) return;
-      }
+    const openCanvas = async () => {
+      if (stale) return;
+      // Leaving a drawing: take it, last edits included, and take its editor down at once,
+      // so no edit is left out and nothing can pair the next canvas's id with it.
+      // A drawing that cannot be saved comes back instead.
+      const api = excalidrawApiRef.current;
+      const leaving = unsavedRef.current
+        ?? (api && dirtyRef.current && canvasIdRef.current ? { id: canvasIdRef.current, scene: snapshot()! } : null);
       cancelAutosave();
       dirtyRef.current = false;
       excalidrawApiRef.current = null;
       setSceneReady(false);
       setOpenError(null);
+      if (leaving) {
+        try {
+          await window.electron.canvasSaveScene(leaving.id, leaving.scene);
+          unsavedRef.current = null;
+        } catch {
+          unsavedRef.current = leaving;
+          initialSceneRef.current = leaving.scene;
+          dirtyRef.current = true;
+          setSaveStatus('error');
+          setExcalidrawKey((k) => k + 1);
+          setSceneReady(true);
+          return;
+        }
+        if (stale) return;
+      }
       let id = canvasId;
       try {
       if (mode === 'edit' && id) {
@@ -155,7 +177,7 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
         if (stale) return;
         setTitle(canvas.title);
       }
-      setCurrentCanvasId(id);
+      setCanvasId(id);
       initialSceneRef.current = null;
       const scene = id ? await window.electron.canvasGetScene(id) : null;
       if (stale) return;
@@ -174,7 +196,8 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
         setOpenError(error?.code === NOT_LISTED ? NOT_LISTED : String(error?.message || ''));
         setSceneReady(true);
       }
-    })();
+    };
+    switching.current = switching.current.then(openCanvas, openCanvas);
     return () => { stale = true; };
   }, [mode, canvasId, openRequest]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -238,6 +261,7 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
     setSaveStatus('saving');
     try {
       await window.electron.canvasSaveScene(currentCanvasId, scene);
+      unsavedRef.current = null;
       void saveThumbnail(scene);
       flashStatus('saved', statusMs);
       return true;
@@ -314,8 +338,16 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId, ope
   const newCanvas = async () => {
     // A drawing that could not be saved stays on screen.
     if (!(await saveNow())) return;
+    const previous = canvasIdRef.current;
     const canvas = await window.electron.canvasCreate({ title: await generateCanvasTitle() });
-    setCurrentCanvasId(canvas.id);
+    // Strokes drawn while it was being created belong to the previous canvas.
+    if (dirtyRef.current && previous) {
+      const scene = snapshot();
+      cancelAutosave();
+      try { if (scene) await window.electron.canvasSaveScene(previous, scene); } catch { setSaveStatus('error'); return; }
+      dirtyRef.current = false;
+    }
+    setCanvasId(canvas.id);
     setTitle(canvas.title);
     initialSceneRef.current = null;
     excalidrawApiRef.current?.resetScene();

@@ -311,3 +311,39 @@ test('a new canvas has no scene file until its first save, and opens empty', asy
   await canvases.saveScene(canvas.id, { elements: [{ id: 'x' }], appState: {}, files: {} });
   assert.deepEqual(canvases.getScene(canvas.id).elements, [{ id: 'x' }]);
 });
+
+test('a duplicate is listed only once its scene is copied, with nothing left staged', async (t) => {
+  const scene = JSON.stringify({ elements: [{ id: 'kept' }], appState: {}, files: {} });
+  const { canvases, data } = canvasFixture(t, scene);
+  const copy = await canvases.duplicateCanvas('a');
+  assert.ok(canvases.getAllCanvases().some((c) => c.id === copy.id));
+  assert.deepEqual(canvases.getScene(copy.id).elements, [{ id: 'kept' }]);
+  // A save of the copy right away does not collide with the copy's staging file.
+  await Promise.all([canvases.saveScene(copy.id, { elements: [{ id: 'new' }], appState: {}, files: {} }), canvases.duplicateCanvas('a')]);
+  assert.deepEqual(canvases.getScene(copy.id).elements, [{ id: 'new' }]);
+  assert.deepEqual(fs.readdirSync(data).filter((f) => f.endsWith('.tmp')), []);
+});
+
+test('reading a scene waits for a save already asked for', async (t) => {
+  const { canvases } = canvasFixture(t, JSON.stringify({ elements: [{ id: 'old' }], appState: {}, files: {} }));
+  const saving = canvases.saveScene('a', { elements: [{ id: 'newer' }], appState: {}, files: {} });
+  assert.deepEqual((await canvases.readScene('a')).elements, [{ id: 'newer' }]);
+  await saving;
+});
+
+test('with unreadable local settings, per-machine keys stay in settings.json until it is repaired', (t) => {
+  const h = fixture(t);
+  const synced = path.join(h.userData, 'settings.json');
+  const local = path.join(h.userData, 'settings.local.json');
+  fs.writeFileSync(synced, JSON.stringify({ pinnedFiles: ['/kept'] }));
+  fs.writeFileSync(local, '{"pinnedFiles": [');
+  const settings = h.load('main/settings-store');
+  assert.deepEqual(settings.loadSettings().pinnedFiles, ['/kept']);
+  settings.saveSettings({ debugMode: true });
+  assert.deepEqual(JSON.parse(fs.readFileSync(synced, 'utf8')).pinnedFiles, ['/kept']);
+  assert.equal(fs.readFileSync(local, 'utf8'), '{"pinnedFiles": [');
+  // Repaired: the next save writes the local file again.
+  fs.writeFileSync(local, JSON.stringify({ pinnedFiles: ['/kept'] }));
+  settings.saveSettings({ pinnedFiles: ['/kept', '/added'] });
+  assert.deepEqual(JSON.parse(fs.readFileSync(local, 'utf8')).pinnedFiles, ['/kept', '/added']);
+});

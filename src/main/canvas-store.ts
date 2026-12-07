@@ -22,6 +22,8 @@ const store = collection<Canvas>({
 const dataDir = () => { const dir = path.join(store.dir(), 'data'); fs.mkdirSync(dir, { recursive: true }); return dir; };
 const scenePath = (id: string) => path.join(dataDir(), `${id}.excalidraw`);
 const thumbPath = (id: string) => path.join(dataDir(), `${id}.thumb.svg`);
+/** A staging file next to `file`, unique to one write. */
+const tempBeside = (file: string) => `${file}.${newId()}.tmp`;
 
 /**
  * Load the index. Scene files no canvas lists are left alone: an index that was
@@ -55,18 +57,28 @@ export function deleteCanvas(id: string): boolean {
   return true;
 }
 
-export function duplicateCanvas(id: string): Canvas | null {
+/** Copies the scene (and thumbnail) first, then lists the copy: it never opens blank or half-written. */
+export async function duplicateCanvas(id: string): Promise<Canvas | null> {
   const original = store.get(id);
   if (!original) return null;
-  const copy = store.add(copyOf(original, 'title'));
-  // Copied beside the target and renamed into place, so the copy never opens half-written.
-  const temp = `${scenePath(copy.id)}.${process.pid}.tmp`;
-  fsp.copyFile(scenePath(id), temp).then(() => fsp.rename(temp, scenePath(copy.id))).catch((error) => {
-    if (error?.code !== 'ENOENT') console.error('Failed to duplicate scene file:', error);
-    void fsp.unlink(temp).catch(() => {});
-  });
-  fsp.copyFile(thumbPath(id), thumbPath(copy.id)).catch(() => {});
-  return copy;
+  const copy = copyOf(original, 'title');
+  const temp = tempBeside(scenePath(copy.id));
+  try {
+    await fsp.copyFile(scenePath(id), temp);
+    await fsp.rename(temp, scenePath(copy.id));
+  } catch (error: any) {
+    await fsp.unlink(temp).catch(() => {});
+    // No scene yet is an empty drawing; any other failure must not become a blank copy.
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  await fsp.copyFile(thumbPath(id), thumbPath(copy.id)).catch(() => {});
+  try {
+    return store.add(copy);
+  } catch (error) {
+    // Not listed (the index refused the change): its files would only look orphaned.
+    await Promise.all([fsp.unlink(scenePath(copy.id)), fsp.unlink(thumbPath(copy.id))].map((p) => p.catch(() => {})));
+    throw error;
+  }
 }
 
 /** A canvas's scene; empty only when it has none yet. A scene that cannot be read throws rather than open as blank and be saved over. */
@@ -89,6 +101,12 @@ export function getScene(id: string): CanvasScene {
 // One write at a time per canvas, in call order: a late autosave must not land after the final save.
 const sceneWrites = new Map<string, Promise<unknown>>();
 
+/** The scene once writes already asked for have landed: reopening right after a save shows that save. */
+export async function readScene(id: string): Promise<CanvasScene> {
+  await sceneWrites.get(id)?.catch(() => {});
+  return getScene(id);
+}
+
 /** Saving a scene also marks the canvas as updated. */
 export function saveScene(id: string, scene: CanvasScene): Promise<void> {
   const previous = sceneWrites.get(id) || Promise.resolve();
@@ -97,7 +115,7 @@ export function saveScene(id: string, scene: CanvasScene): Promise<void> {
     if (!store.change(id, () => {})) throw new Error(`Canvas not found: ${id}`);
     // Written whole beside the scene, then renamed over it: a failed write leaves the last good drawing.
     const file = scenePath(id);
-    const temp = `${file}.${process.pid}.tmp`;
+    const temp = tempBeside(file);
     try {
       await fsp.writeFile(temp, JSON.stringify(scene), 'utf-8');
       await fsp.rename(temp, file);
@@ -126,7 +144,7 @@ export function getThumbnail(id: string): string | null {
 export async function exportCanvas(id: string, _format: 'json', parent?: BrowserWindow): Promise<boolean> {
   const canvas = store.get(id);
   if (!canvas) return false;
-  const { elements, appState, files } = getScene(id);
+  const { elements, appState, files } = await readScene(id);
   const file = await saveDialog(parent, { title: 'Export Canvas', defaultPath: `${fileSafe(canvas.title)}.json`, filters: [{ name: 'Excalidraw JSON', extensions: ['json'] }] });
   if (!file) return false;
   fs.writeFileSync(file, JSON.stringify({ type: 'excalidraw', version: 2, source: 'https://github.com/allgemeiner-intellekt/Griff', elements, appState, files }, null, 2), 'utf-8');
