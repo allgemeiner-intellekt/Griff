@@ -8,7 +8,7 @@ import { getCanvasLibDir } from './canvas-store';
 import { applyLiquidGlass, disableWindowAnimation, shouldUseNativeLiquidGlass } from './glass';
 import { enterRegularPolicy, L, loadWindowUrl, preloadPath, restoreOverlayPolicyIfPossible } from './launcher';
 
-export type SettingsNavigation = { tab: 'general' | 'ai' | 'extensions' | 'advanced'; target?: { extensionName?: string; commandName?: string } };
+export type SettingsNavigation = { tab: 'general' | 'ai' | 'extensions' | 'advanced' };
 export const pending = { noteJson: null as string | null, canvasJson: null as string | null };
 
 /** Work area of the display the launcher (or the cursor) is on. */
@@ -57,13 +57,10 @@ export function openSettingsWindow(payload?: SettingsNavigation): void {
     return;
   }
   const area = currentWorkArea();
-  const params = new URLSearchParams(payload ? { tab: payload.tab } : {});
-  if (payload?.target?.extensionName) params.set('extension', payload.target.extensionName);
-  if (payload?.target?.commandName) params.set('command', payload.target.commandName);
   const win = createAppWindow({
     ...centered(Math.max(900, Math.min(1200, area.width - 96)), Math.max(600, Math.min(760, area.height - 96))),
     minWidth: 800, minHeight: 520, hasShadow: true,
-  }, payload ? `/settings?${params}` : '/settings', true);
+  }, payload ? `/settings?tab=${payload.tab}` : '/settings', true);
   L.settings = win;
   win.once('ready-to-show', () => { if (payload) win.webContents.send('settings-tab-changed', payload); });
   win.on('closed', () => {

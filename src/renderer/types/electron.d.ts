@@ -425,7 +425,7 @@ export interface ElectronAPI {
   getSettings: () => Promise<AppSettings>;
   saveSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   onSettingsUpdated: On<[settings: AppSettings]>;
-  onSettingsTabChanged: On<[payload: SettingsTab | { tab: SettingsTab; target?: { extensionName?: string; commandName?: string } }]>;
+  onSettingsTabChanged: On<[payload: SettingsTab | { tab: SettingsTab }]>;
   recordRootSearchLaunch: (stableKey: string, query: string) => Promise<Record<string, RootSearchRankingSetting>>;
   getGlobalShortcutStatus: () => Promise<{ requestedShortcut: string; activeShortcut: string; ok: boolean }>;
   updateGlobalShortcut: (shortcut: string) => Promise<boolean>;
