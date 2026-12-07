@@ -468,9 +468,6 @@
       "noMatchingResults": "No matching results",
       "results": "{count} results"
     },
-    "aiMode": {
-      "placeholder": "Ask AI anything..."
-    },
     "categories": {
       "recent": "Recent",
       "files": "Dateien",
@@ -504,7 +501,6 @@
       "disableApplication": "Anwendung deaktivieren"
     },
     "sections": {
-      "selectedText": "Selected Text",
       "pinned": "Pinned",
       "results": "Results"
     },

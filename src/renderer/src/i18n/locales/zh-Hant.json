@@ -468,9 +468,6 @@
       "noMatchingResults": "沒有符合的結果",
       "results": "{count} 個結果"
     },
-    "aiMode": {
-      "placeholder": "向 AI 提問..."
-    },
     "categories": {
       "recent": "最近使用",
       "files": "檔案",
@@ -504,7 +501,6 @@
       "disableApplication": "停用應用程式"
     },
     "sections": {
-      "selectedText": "已選文字",
       "pinned": "已固定",
       "results": "結果"
     },

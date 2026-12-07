@@ -468,9 +468,6 @@
       "noMatchingResults": "Ничего не найдено",
       "results": "{count} результатов"
     },
-    "aiMode": {
-      "placeholder": "Спросите AI о чём угодно..."
-    },
     "categories": {
       "recent": "Недавние",
       "files": "Файлы",
@@ -504,7 +501,6 @@
       "disableApplication": "Отключить приложение"
     },
     "sections": {
-      "selectedText": "Выделенный текст",
       "pinned": "Закреплённое",
       "results": "Результаты"
     },

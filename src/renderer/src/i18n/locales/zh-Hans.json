@@ -468,9 +468,6 @@
       "noMatchingResults": "没有匹配的结果",
       "results": "{count} 个结果"
     },
-    "aiMode": {
-      "placeholder": "向 AI 提问..."
-    },
     "categories": {
       "recent": "最近使用",
       "files": "文件",
@@ -504,7 +501,6 @@
       "disableApplication": "禁用应用程序"
     },
     "sections": {
-      "selectedText": "选中文本",
       "pinned": "已固定",
       "results": "结果"
     },

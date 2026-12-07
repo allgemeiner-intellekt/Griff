@@ -468,9 +468,6 @@
       "noMatchingResults": "一致する結果がありません",
       "results": "{count} 件の結果"
     },
-    "aiMode": {
-      "placeholder": "AI に何でも聞いてください..."
-    },
     "categories": {
       "recent": "最近",
       "files": "ファイル",
@@ -504,7 +501,6 @@
       "disableApplication": "アプリケーションを無効にする"
     },
     "sections": {
-      "selectedText": "選択されたテキスト",
       "pinned": "ピン留め済み",
       "results": "結果"
     },

@@ -9,6 +9,7 @@ import { useInlineArgumentAnchor } from '../hooks/useInlineArgumentAnchor';
 import InlineArgumentField, { InlineArgumentLeadingIcon, InlineArgumentOverflowBadge } from './InlineArgumentField';
 import { getQuickLinkPromptPanelStyle } from './launcher-overlay-style';
 import { isGlassyTheme, isNativeLiquidGlass, Kbd } from './ActionPanel';
+import { useI18n } from '../i18n';
 
 export type ArgField = { key: string; name: string; defaultValue?: string };
 /** Arguments beyond this many are asked for in a dialog instead of inline. */
@@ -211,6 +212,7 @@ export const FillValuesDialog: React.FC<{
   submitLabel: string;
   children?: React.ReactNode;
 }> = ({ title, subtitle, fields, values, onChange, onCancel, onSubmit, submitLabel, children }) => {
+  const { t } = useI18n();
   const firstRef = useRef<HTMLInputElement>(null);
   useEffect(() => { const timer = setTimeout(() => firstRef.current?.focus(), 0); return () => clearTimeout(timer); }, []);
   const button = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs transition-colors';
@@ -237,7 +239,7 @@ export const FillValuesDialog: React.FC<{
         </div>
         <div className="px-4 py-3 border-t border-[var(--snippet-divider)] flex items-center justify-end gap-2">
           <button onClick={onCancel} className={`${button} border-[var(--snippet-divider)] bg-[var(--ui-segment-bg)] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--ui-segment-hover-bg)]`}>
-            <span>Cancel</span><Kbd keys={['Esc']} />
+            <span>{t('common.cancel')}</span><Kbd keys={['Esc']} />
           </button>
           <button onClick={onSubmit} className={`${button} border-[var(--snippet-divider-strong)] bg-[var(--ui-segment-active-bg)] text-[var(--text-primary)] hover:bg-[var(--ui-segment-hover-bg)]`}>
             <span>{submitLabel}</span><Kbd keys={['↩']} />
