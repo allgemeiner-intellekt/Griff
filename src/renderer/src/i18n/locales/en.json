@@ -14,7 +14,10 @@
     "disabled": "Disabled",
     "open": "Open",
     "custom": "Custom",
-    "system": "System"
+    "system": "System",
+    "searchActions": "Search for actions...",
+    "noActionsFound": "No actions found",
+    "noActions": "No actions"
   },
   "settings": {
     "title": "Griff Settings",

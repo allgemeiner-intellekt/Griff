@@ -14,7 +14,10 @@
     "disabled": "已禁用",
     "open": "打开",
     "custom": "自定义",
-    "system": "系统"
+    "system": "系统",
+    "searchActions": "搜索操作...",
+    "noActionsFound": "未找到操作",
+    "noActions": "没有操作"
   },
   "settings": {
     "title": "Griff 设置",

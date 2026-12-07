@@ -14,7 +14,10 @@
     "disabled": "Disabilitato",
     "open": "Apri",
     "custom": "Personalizzato",
-    "system": "Sistema"
+    "system": "Sistema",
+    "searchActions": "Cerca azioni...",
+    "noActionsFound": "Nessuna azione trovata",
+    "noActions": "Nessuna azione"
   },
   "settings": {
     "title": "Impostazioni Griff",

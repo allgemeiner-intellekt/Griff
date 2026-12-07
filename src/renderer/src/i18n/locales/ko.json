@@ -14,7 +14,10 @@
     "disabled": "비활성화됨",
     "open": "열기",
     "custom": "사용자 지정",
-    "system": "시스템"
+    "system": "시스템",
+    "searchActions": "작업 검색...",
+    "noActionsFound": "작업을 찾을 수 없습니다",
+    "noActions": "작업 없음"
   },
   "settings": {
     "title": "Griff 설정",

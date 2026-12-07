@@ -14,7 +14,10 @@
     "disabled": "Deaktiviert",
     "open": "Öffnen",
     "custom": "Benutzerdefiniert",
-    "system": "System"
+    "system": "System",
+    "searchActions": "Aktionen suchen...",
+    "noActionsFound": "Keine Aktionen gefunden",
+    "noActions": "Keine Aktionen"
   },
   "settings": {
     "title": "Einstellungen",

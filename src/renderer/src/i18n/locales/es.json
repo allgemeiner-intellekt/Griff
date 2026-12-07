@@ -14,7 +14,10 @@
     "disabled": "Deshabilitado",
     "open": "Abrir",
     "custom": "Personalizado",
-    "system": "Sistema"
+    "system": "Sistema",
+    "searchActions": "Buscar acciones...",
+    "noActionsFound": "No se encontraron acciones",
+    "noActions": "No hay acciones"
   },
   "settings": {
     "title": "Configuración",

@@ -14,7 +14,10 @@
     "disabled": "已停用",
     "open": "開啟",
     "custom": "自訂",
-    "system": "系統"
+    "system": "系統",
+    "searchActions": "搜尋動作...",
+    "noActionsFound": "找不到動作",
+    "noActions": "沒有動作"
   },
   "settings": {
     "title": "Griff 設定",

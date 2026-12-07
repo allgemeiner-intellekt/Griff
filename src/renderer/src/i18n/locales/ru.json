@@ -14,7 +14,10 @@
     "disabled": "Отключено",
     "open": "Открыть",
     "custom": "Пользовательский",
-    "system": "Системная"
+    "system": "Системная",
+    "searchActions": "Поиск действий...",
+    "noActionsFound": "Действия не найдены",
+    "noActions": "Нет действий"
   },
   "settings": {
     "title": "Настройки Griff",

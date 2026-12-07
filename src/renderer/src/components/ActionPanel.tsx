@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getLauncherFloatingPanelStyle } from './launcher-overlay-style';
 import { isImeComposing } from '../utils/keyboard';
+import { useI18n } from '../i18n';
 
 export type PanelAction = {
   id?: string;
@@ -61,6 +62,7 @@ type ActionPanelProps = {
 };
 
 export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex, onHover, onRun, onClose, panelRef, onKeyDown, wide, search, at }) => {
+  const { t } = useI18n();
   const noContextMenu = (e: React.MouseEvent) => e.preventDefault();
   return (
     <div className="fixed inset-0 z-50" onClick={onClose} style={at ? undefined : { background: 'var(--bg-scrim)' }}
@@ -70,12 +72,12 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex
         style={{ ...(at && { left: Math.min(at.x, window.innerWidth - 340), top: Math.min(at.y, window.innerHeight - 320) }), ...getLauncherFloatingPanelStyle(isNativeLiquidGlass(), isGlassyTheme()) }}>
         {search && (
           <div className="px-3 py-2.5 border-b border-[var(--ui-divider)]">
-            <input autoFocus value={search.query} onChange={(e) => search.setQuery(e.target.value)} placeholder="Search for actions..."
+            <input autoFocus value={search.query} onChange={(e) => search.setQuery(e.target.value)} placeholder={t('common.searchActions')}
               className="w-full bg-transparent text-[var(--text-primary)] text-[13px] placeholder:text-[var(--text-subtle)] outline-none" />
           </div>
         )}
         <div className="flex-1 overflow-y-auto py-1">
-          {!actions.length && <div className="px-3 py-4 text-center text-[11px] text-[var(--text-disabled)]">{search ? 'No actions found' : 'No actions'}</div>}
+          {!actions.length && <div className="px-3 py-4 text-center text-[11px] text-[var(--text-disabled)]">{search ? t('common.noActionsFound') : t('common.noActions')}</div>}
           {actions.map((action, index) => {
             const danger = action.style === 'destructive';
             const selected = index === selectedIndex;
