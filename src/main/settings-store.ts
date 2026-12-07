@@ -1,11 +1,12 @@
-import { removeRetiredCommandHotkeys } from '../shared/retired-commands';
 /**
- * Settings Store
+ * Settings persistence.
  *
- * Simple JSON-file persistence for app settings.
- * Stored at ~/Library/Application Support/Griff/settings.json
+ * settings.json (synced, relocatable to a cloud folder) holds everything except
+ * NEVER_SYNC keys, which live in settings.local.json in userData. Keys this
+ * version does not know (left by removed features) round-trip untouched.
+ * AI keys live in the safe-storage vault, never in plain text on disk.
  */
-
+import { removeRetiredCommandHotkeys } from '../shared/retired-commands';
 import { DEFAULT_OPENAI_MODEL, normalizeAIModelSettings } from '../shared/ai-models';
 import { app } from 'electron';
 import { spawnSync } from 'child_process';
@@ -14,34 +15,15 @@ import * as path from 'path';
 import { getNativeBinaryPath } from './native-binary';
 import { getSecret, setSecret } from './safe-storage';
 
-// AI settings fields whose values should never live in plain text on disk.
-// Read/written through the safe-storage vault. Legacy plain-text values still
-// present in settings.json are migrated into the vault on first load.
 const SENSITIVE_AI_KEYS = [
-  'openaiApiKey',
-  'anthropicApiKey',
-  'geminiApiKey',
-  'elevenlabsApiKey',
-  'mistralApiKey',
-  'supermemoryApiKey',
-  'lmStudioApiKey',
-  'openaiCompatibleApiKey',
+  'openaiApiKey', 'anthropicApiKey', 'geminiApiKey', 'elevenlabsApiKey', 'mistralApiKey', 'supermemoryApiKey', 'lmStudioApiKey', 'openaiCompatibleApiKey',
 ] as const;
-
 type SensitiveAIKey = (typeof SENSITIVE_AI_KEYS)[number];
+const vaultKey = (field: SensitiveAIKey) => `ai.${field}`;
 
-function aiVaultKey(field: SensitiveAIKey): string {
-  return `ai.${field}`;
-}
-
-export interface AISettings {
+/** Includes retired providers' fields so their stored values stay intact. */
+export interface AISettings extends Record<SensitiveAIKey, string> {
   provider: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'openai-compatible' | 'lm-studio';
-  openaiApiKey: string;
-  anthropicApiKey: string;
-  geminiApiKey: string;
-  elevenlabsApiKey: string;
-  mistralApiKey: string;
-  supermemoryApiKey: string;
   supermemoryClient: string;
   supermemoryBaseUrl: string;
   supermemoryLocalMode: boolean;
@@ -51,154 +33,52 @@ export interface AISettings {
   llmEnabled: boolean;
   openaiCompatibleAppendV1: boolean;
   openaiCompatibleBaseUrl: string;
-  openaiCompatibleApiKey: string;
   openaiCompatibleModel: string;
   lmStudioBaseUrl: string;
   lmStudioModel: string;
-  lmStudioApiKey: string;
 }
 
-export type HyperKeySourceKey =
-  | 'caps-lock'
-  | 'left-control'
-  | 'left-shift'
-  | 'left-option'
-  | 'left-command'
-  | 'right-control'
-  | 'right-shift'
-  | 'right-option'
-  | 'right-command';
-
+export type HyperKeySourceKey = 'caps-lock' | 'left-control' | 'left-shift' | 'left-option' | 'left-command' | 'right-control' | 'right-shift' | 'right-option' | 'right-command';
 export type HyperKeyCapsLockTapBehavior = 'escape' | 'nothing' | 'toggle';
+export interface HyperKeySettings { enabled: boolean; sourceKey: HyperKeySourceKey; capsLockTapBehavior: HyperKeyCapsLockTapBehavior }
 
-export interface HyperKeySettings {
-  enabled: boolean;
-  sourceKey: HyperKeySourceKey;
-  capsLockTapBehavior: HyperKeyCapsLockTapBehavior;
-}
+export type BrowserSearchSource = 'user' | 'helium' | 'chrome' | 'arc' | 'brave' | 'edge' | 'vivaldi' | 'safari' | 'firefox';
+export type BrowserSearchResultKind = 'open-tab' | 'bookmark' | 'history';
+export type BrowserProfileFilterKind = BrowserSearchResultKind;
+export type BrowserProfileFilters = Partial<Record<BrowserProfileFilterKind, string[]>>;
+export interface BrowserProfileSetting { id: string; browserId: BrowserSearchSource; browserName: string; profileId: string; detectedName: string; displayName: string; order: number }
+export interface RootSearchRankingInputHistorySetting { useCount: number; lastUsedAt: number; score: number }
+export interface RootSearchRankingSetting { useCount: number; lastUsedAt: number; frecencyScore: number; inputHistory: Record<string, RootSearchRankingInputHistorySetting> }
+interface BrowserSearchNicknameSetting { source: string; sourceProfileId?: string; url: string; nickname: string }
+interface WebSearchBangUsageSetting { useCount: number; lastUsedAt: number; frecencyScore: number }
+interface WebSearchBangCustomProviderSetting { key: string; aliases: string[]; name: string; host: string; template: string }
 
 export interface BrowserSearchSettings {
-  /** When false, Cmd+Enter does not trigger browser search and inline ghost-text autocomplete is suppressed. */
+  /** Off: ⌘Enter does not search the browser and ghost-text completion is suppressed. */
   enabled: boolean;
-  /** Enables the alpha Chromium profile/root-result integration without replacing the legacy browser-search path by default. */
+  /** The alpha Chromium profile/root-result integration. */
   alphaChromiumRootSearchEnabled: boolean;
-  /** Auto-prune browser-search history older than N days. `null` = never prune. */
+  /** Prune history older than N days; null keeps everything. */
   historyRetentionDays: number | null;
-  /** Browser/profile sources enabled for Griff browser history. */
   profileSourceIds: string[];
-  /** Ordered Chromium profiles used for browser search and profile-aware opens. */
+  /** Ordered Chromium profiles for search and profile-aware opens. */
   profiles: BrowserProfileSetting[];
-  /** Persisted per-category source profile filters. Undefined means all profiles are enabled. */
+  /** Per-category profile filters; a missing category means all profiles. */
   profileFilters: BrowserProfileFilters;
-  /** Legacy fallback for the number of rows to show per browser result group in root search. */
   resultLimitPerGroup: number;
-  /** Ordered browser result providers and row counts for the root Browser section. */
-  resultGroups: BrowserSearchResultGroupSetting[];
-  /** User-assigned bookmark nicknames keyed by browser/profile URL. */
+  resultGroups: Array<{ kind: BrowserSearchResultKind; limit: number }>;
   nicknames: BrowserSearchNicknameSetting[];
-  /** Default web-search provider key, used for favicons and direct search rows. */
   webSearchDefaultBangKey: string;
-  /** User overrides for bang aliases. Defaults come from the fetched catalog. */
-  webSearchBangOverrides: WebSearchBangOverrideSetting[];
-  /** Personal bang usage/frecency keyed by canonical bang key. */
+  webSearchBangOverrides: Array<{ key: string; aliases: string[] }>;
   webSearchBangUsage: Record<string, WebSearchBangUsageSetting>;
-  /** Bang keys hidden from normal root/search-web surfaces. */
   webSearchDisabledBangKeys: string[];
-  /** User-defined bang providers that do not exist in the catalog. */
   webSearchBangCustomProviders: WebSearchBangCustomProviderSetting[];
-  /** Whether the bang manager is currently showing hidden bangs. */
   webSearchShowHiddenBangs?: boolean;
-  /** Show web suggestions and bang/provider rows in root query-mode. */
   webSearchSuggestionsEnabled: boolean;
 }
 
-export type BrowserProfileFilterKind = 'open-tab' | 'bookmark' | 'history';
-
-export type BrowserProfileFilters = Partial<Record<BrowserProfileFilterKind, string[]>>;
-
-export interface BrowserProfileSetting {
-  id: string;
-  browserId: BrowserSearchSource;
-  browserName: string;
-  profileId: string;
-  detectedName: string;
-  displayName: string;
-  order: number;
-}
-
-export interface RootSearchRankingInputHistorySetting {
-  useCount: number;
-  lastUsedAt: number;
-  score: number;
-}
-
-export interface RootSearchRankingSetting {
-  useCount: number;
-  lastUsedAt: number;
-  frecencyScore: number;
-  inputHistory: Record<string, RootSearchRankingInputHistorySetting>;
-}
-
-export type BrowserSearchResultKind = 'open-tab' | 'bookmark' | 'history';
-
-export type BrowserSearchSource =
-  | 'user'
-  | 'helium'
-  | 'chrome'
-  | 'arc'
-  | 'brave'
-  | 'edge'
-  | 'vivaldi'
-  | 'safari'
-  | 'firefox';
-
-export interface BrowserSearchResultGroupSetting {
-  kind: BrowserSearchResultKind;
-  limit: number;
-}
-
-export interface BrowserSearchNicknameSetting {
-  source: string;
-  sourceProfileId?: string;
-  url: string;
-  nickname: string;
-}
-
-export interface WebSearchBangOverrideSetting {
-  key: string;
-  aliases: string[];
-}
-
-export interface WebSearchBangUsageSetting {
-  useCount: number;
-  lastUsedAt: number;
-  frecencyScore: number;
-}
-
-export interface WebSearchBangCustomProviderSetting {
-  key: string;
-  aliases: string[];
-  name: string;
-  host: string;
-  template: string;
-}
-
-export type AppFontSize = 'extra-small' | 'small' | 'medium' | 'large' | 'extra-large';
-export type AppUiStyle = 'default' | 'glassy';
-export type LauncherViewMode = 'expanded' | 'compact';
-export type AppNavigationStyle = 'vim' | 'macos';
-export type AppLanguage =
-  | 'system'
-  | 'en'
-  | 'zh-Hans'
-  | 'zh-Hant'
-  | 'ja'
-  | 'ko'
-  | 'fr'
-  | 'de'
-  | 'es'
-  | 'ru'
-  | 'it';
+const LANGUAGES = ['system', 'en', 'zh-Hans', 'zh-Hant', 'ja', 'ko', 'fr', 'de', 'es', 'ru', 'it'] as const;
+const FONT_SIZES = ['extra-small', 'small', 'medium', 'large', 'extra-large'] as const;
 
 export interface AppSettings {
   globalShortcut: string;
@@ -206,7 +86,6 @@ export interface AppSettings {
   disabledCommands: string[];
   enabledCommands: string[];
   searchApplicationsScope: string[];
-  customExtensionFolders: string[];
   scriptCommandFolders: string[];
   commandHotkeys: Record<string, string>;
   commandAliases: Record<string, string>;
@@ -220,128 +99,63 @@ export interface AppSettings {
   showMenuBarIcon: boolean;
   ai: AISettings;
   commandMetadata?: Record<string, { subtitle?: string }>;
-  debugMode: boolean;
-  appLanguage: AppLanguage;
-  fontSize: AppFontSize;
-  uiStyle: AppUiStyle;
+  appLanguage: (typeof LANGUAGES)[number];
+  fontSize: (typeof FONT_SIZES)[number];
+  uiStyle: 'default' | 'glassy';
   baseColor: string;
   launcherBackgroundImagePath: string;
   launcherBackgroundImageEverywhere: boolean;
   launcherBackgroundImageBlurPercent: number;
   launcherBackgroundImageOpacityPercent: number;
-  appUpdaterLastCheckedAt: number;
-  updateBannerDismissedAt?: number;
-  updateBannerDismissedVersion?: string;
   hyperKey: HyperKeySettings;
-  launcherViewMode: LauncherViewMode;
-  navigationStyle: AppNavigationStyle;
-  // Auto-prune clipboard items older than N days. `null` = never prune.
+  launcherViewMode: 'expanded' | 'compact';
+  navigationStyle: 'vim' | 'macos';
+  /** Prune clipboard items older than N days; null keeps everything. */
   clipboardHistoryRetentionDays: number | null;
-  // Bundle IDs of applications whose clipboard copies should NOT be saved to
-  // Griff's clipboard history. Clipboard content copied while one of these
-  // apps is frontmost is simply ignored. The system pasteboard is untouched.
+  /** Copies made while one of these apps is frontmost are not recorded. */
   clipboardAppBlacklist: string[];
   emojiPickerEnabled: boolean;
   emojiPickerTriggerPrefix: string;
-  // Bundle IDs of applications where the inline emoji picker should NOT appear.
-  // Useful for apps with their own emoji pickers (Slack, Telegram, …).
+  /** Apps with their own emoji pickers (Slack, Telegram, …). */
   emojiPickerExcludedAppBundleIds: string[];
   browserSearch: BrowserSearchSettings;
   rootSearchRanking: Record<string, RootSearchRankingSetting>;
-  /** Show inline ghost-text autocomplete in the launcher search bar (commands, files, browser). */
   rootSearchAutocompleteEnabled: boolean;
-  // Number of seconds the launcher waits after closing before resetting the
-  // active view (extension or internal view like Clipboard) back to root
-  // search. `0` resets immediately on every reopen.
+  /** Seconds after closing before reopening returns to root search; 0 always resets. */
   popToRootSearchTimeoutSeconds: number;
-  // Names (extension directory names, matching getInstalledExtensionNames())
-  // that the user has installed. Synced across Macs; the filesystem stays
-  // authoritative for "is X installed right now". On launch, missing entries
-  // are auto-installed in the background.
-  installedExtensions: string[];
-  // Synced uninstall intent by extension name. Prevents another Mac that still
-  // has a stale managed extension folder from re-adding it to installedExtensions.
-  extensionUninstallTombstones: Record<string, number>;
-  // Per-extension preference values (from `getPreferenceValues()`).
-  // Key: extension name. Value: { prefName: value, ... }.
-  extensionPreferences: Record<string, Record<string, unknown>>;
-  // Per-command preference values, for prefs declared at command scope.
-  // Key: "extName/cmdName". Value: { prefName: value, ... }.
-  extensionCommandPreferences: Record<string, Record<string, unknown>>;
-  // Per-command argument values (from launch arguments).
-  // Key: "extName/cmdName". Value: { argName: value, ... }.
-  extensionCommandArguments: Record<string, Record<string, unknown>>;
-  // Auto Quit: list of apps that should be auto-quit after inactivity
   autoQuitApps: { bundleId: string; appName: string; appPath: string; timeoutSeconds: number }[];
-  // Auto Quit: default timeout in seconds (used when adding new apps)
   autoQuitDefaultTimeoutSeconds: number;
 }
 
-const DEFAULT_HYPER_KEY_SETTINGS: HyperKeySettings = {
-  enabled: false,
-  sourceKey: 'caps-lock',
-  capsLockTapBehavior: 'nothing',
+const DEFAULT_AI: AISettings = {
+  provider: 'openai', openaiApiKey: '', anthropicApiKey: '', geminiApiKey: '', elevenlabsApiKey: '', mistralApiKey: '', supermemoryApiKey: '',
+  supermemoryClient: '', supermemoryBaseUrl: 'https://api.supermemory.ai', supermemoryLocalMode: false, ollamaBaseUrl: 'http://localhost:11434',
+  defaultModel: DEFAULT_OPENAI_MODEL, enabled: true, llmEnabled: true, openaiCompatibleAppendV1: true, openaiCompatibleBaseUrl: '', openaiCompatibleApiKey: '',
+  openaiCompatibleModel: '', lmStudioBaseUrl: 'http://127.0.0.1:1234/v1', lmStudioModel: '', lmStudioApiKey: '',
 };
 
-const DEFAULT_AI_SETTINGS: AISettings = {
-  provider: 'openai',
-  openaiApiKey: '',
-  anthropicApiKey: '',
-  geminiApiKey: '',
-  elevenlabsApiKey: '',
-  mistralApiKey: '',
-  supermemoryApiKey: '',
-  supermemoryClient: '',
-  supermemoryBaseUrl: 'https://api.supermemory.ai',
-  supermemoryLocalMode: false,
-  ollamaBaseUrl: 'http://localhost:11434',
-  defaultModel: DEFAULT_OPENAI_MODEL,
-  enabled: true,
-  llmEnabled: true,
-  openaiCompatibleAppendV1: true,
-  openaiCompatibleBaseUrl: '',
-  openaiCompatibleApiKey: '',
-  openaiCompatibleModel: '',
-  lmStudioBaseUrl: 'http://127.0.0.1:1234/v1',
-  lmStudioModel: '',
-  lmStudioApiKey: '',
+const DEFAULT_BROWSER_SEARCH: BrowserSearchSettings = {
+  enabled: true, alphaChromiumRootSearchEnabled: false, historyRetentionDays: 90, profileSourceIds: [], profiles: [], profileFilters: {}, resultLimitPerGroup: 2,
+  resultGroups: [{ kind: 'bookmark', limit: 2 }, { kind: 'open-tab', limit: 2 }, { kind: 'history', limit: 2 }], nicknames: [], webSearchDefaultBangKey: 'g',
+  webSearchBangOverrides: [], webSearchBangUsage: {}, webSearchDisabledBangKeys: [], webSearchBangCustomProviders: [], webSearchShowHiddenBangs: false,
+  webSearchSuggestionsEnabled: true,
 };
+
+const wm = (keys: string) => Object.fromEntries(keys.trim().split(/\s+/).map((pair) => {
+  const [id, key] = pair.split('=');
+  return [`system-window-management-${id}`, `Control+Alt+${key}`];
+}));
 
 const DEFAULT_SETTINGS: AppSettings = {
   globalShortcut: 'Alt+Space',
   openAtLogin: false,
   disabledCommands: [],
   enabledCommands: [],
-  searchApplicationsScope: [
-    '/Applications',
-    '/Applications/Utilities',
-    '/System/Applications',
-    '/System/Applications/Utilities',
-    '/System/Library/CoreServices/Applications',
-    path.join(process.env.HOME || '', 'Applications')
-  ],
-  customExtensionFolders: [],
+  searchApplicationsScope: ['/Applications', '/Applications/Utilities', '/System/Applications', '/System/Applications/Utilities',
+    '/System/Library/CoreServices/Applications', path.join(process.env.HOME || '', 'Applications')],
   scriptCommandFolders: [],
-  commandHotkeys: {
-    'system-window-management-left': 'Control+Alt+Left',
-    'system-window-management-right': 'Control+Alt+Right',
-    'system-window-management-top': 'Control+Alt+Up',
-    'system-window-management-bottom': 'Control+Alt+Down',
-    'system-window-management-top-left': 'Control+Alt+U',
-    'system-window-management-top-right': 'Control+Alt+I',
-    'system-window-management-bottom-left': 'Control+Alt+J',
-    'system-window-management-bottom-right': 'Control+Alt+K',
-    'system-window-management-first-third': 'Control+Alt+D',
-    'system-window-management-center-third': 'Control+Alt+F',
-    'system-window-management-last-third': 'Control+Alt+G',
-    'system-window-management-first-two-thirds': 'Control+Alt+E',
-    'system-window-management-center-two-thirds': 'Control+Alt+R',
-    'system-window-management-last-two-thirds': 'Control+Alt+T',
-    'system-window-management-center': 'Control+Alt+C',
-    'system-window-management-fill': 'Control+Alt+Return',
-    'system-window-management-increase-size-10': 'Control+Alt+=',
-    'system-window-management-decrease-size-10': 'Control+Alt+-',
-  },
+  commandHotkeys: wm(`left=Left right=Right top=Up bottom=Down top-left=U top-right=I bottom-left=J bottom-right=K first-third=D center-third=F
+    last-third=G first-two-thirds=E center-two-thirds=R last-two-thirds=T center=C fill=Return increase-size-10== decrease-size-10=-`),
   commandAliases: {},
   pinnedCommands: ['system-open-settings'],
   pinnedFiles: [],
@@ -351,8 +165,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   fileSearchProtectedRootsEnabled: false,
   disableFileSearchResults: false,
   showMenuBarIcon: true,
-  ai: { ...DEFAULT_AI_SETTINGS },
-  debugMode: false,
+  ai: DEFAULT_AI,
   appLanguage: 'system',
   fontSize: 'medium',
   uiStyle: 'glassy',
@@ -361,8 +174,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   launcherBackgroundImageEverywhere: false,
   launcherBackgroundImageBlurPercent: 25,
   launcherBackgroundImageOpacityPercent: 45,
-  appUpdaterLastCheckedAt: 0,
-  hyperKey: { ...DEFAULT_HYPER_KEY_SETTINGS },
+  hyperKey: { enabled: false, sourceKey: 'caps-lock', capsLockTapBehavior: 'nothing' },
   launcherViewMode: 'expanded',
   navigationStyle: 'vim',
   clipboardHistoryRetentionDays: null,
@@ -370,1264 +182,280 @@ const DEFAULT_SETTINGS: AppSettings = {
   emojiPickerEnabled: true,
   emojiPickerTriggerPrefix: ':',
   emojiPickerExcludedAppBundleIds: [],
-  browserSearch: {
-    enabled: true,
-    alphaChromiumRootSearchEnabled: false,
-    historyRetentionDays: 90,
-    profileSourceIds: [],
-    profiles: [],
-    profileFilters: {},
-    resultLimitPerGroup: 2,
-    resultGroups: [
-      { kind: 'bookmark', limit: 2 },
-      { kind: 'open-tab', limit: 2 },
-      { kind: 'history', limit: 2 },
-    ],
-    nicknames: [],
-    webSearchDefaultBangKey: 'g',
-    webSearchBangOverrides: [],
-    webSearchBangUsage: {},
-    webSearchDisabledBangKeys: [],
-    webSearchBangCustomProviders: [],
-    webSearchShowHiddenBangs: false,
-    webSearchSuggestionsEnabled: true,
-  },
+  browserSearch: DEFAULT_BROWSER_SEARCH,
   rootSearchRanking: {},
   rootSearchAutocompleteEnabled: true,
   popToRootSearchTimeoutSeconds: 90,
-  installedExtensions: [],
-  extensionUninstallTombstones: {},
-  extensionPreferences: {},
-  extensionCommandPreferences: {},
-  extensionCommandArguments: {},
   autoQuitApps: [],
   autoQuitDefaultTimeoutSeconds: 180,
 };
 
-let settingsCache: AppSettings | null = null;
-let didMigrateAISecrets = false;
-// True when the most recent loadSettings could not read the synced file
-// AND the file appears to be iCloud-evicted. Blocks writes to the synced
-// file so we don't overwrite the cloud copy with defaults.
-let settingsLoadDegraded = false;
+// ─── Normalization ───────────────────────────────────────────────────
 
-/**
- * Merge the AI settings parsed from settings.json with the encrypted vault.
- *
- * Resolution rules per field:
- *  - both empty                       → empty
- *  - vault only                       → use vault (steady state)
- *  - disk only                        → use disk (pending migration)
- *  - both set, equal                  → use either
- *  - both set, differ                 → prefer disk plaintext, since a non-empty
- *    plaintext value is evidence that an older app version (post-redaction
- *    downgrade) wrote it after the vault entry was created. Migration will
- *    forward this newer value into the vault.
- *
- * The returned object always reflects the *effective* values the app should
- * use at runtime — never empty just because something migrated.
- */
-function hydrateAISettings(raw: any): AISettings {
-  const merged: AISettings = { ...DEFAULT_AI_SETTINGS, ...(raw || {}) };
-  if (merged.provider === 'openai-compatible' && !raw?.defaultModel) merged.defaultModel = '';
-  for (const field of SENSITIVE_AI_KEYS) {
-    const fromVault = getSecret(aiVaultKey(field));
-    const fromDisk = typeof merged[field] === 'string' ? (merged[field] as string) : '';
-    if (fromDisk && fromDisk !== fromVault) {
-      merged[field] = fromDisk;
-    } else {
-      merged[field] = fromVault || fromDisk || '';
-    }
-  }
-  return normalizeAIModelSettings(merged);
+const isObject = (value: any): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value);
+const bool = (value: any, fallback: boolean) => (typeof value === 'boolean' ? value : value === 'true' ? true : value === 'false' ? false : fallback);
+const trimmedList = (value: any, fallback: string[]) => (Array.isArray(value) ? value.map((v) => String(v || '').trim()).filter(Boolean) : fallback);
+const uniqueList = (value: any) => [...new Set(trimmedList(value, []))];
+const allowedInt = (value: any, allowed: number[], fallback: number) => (allowed.includes(Math.trunc(Number(value))) ? Math.trunc(Number(value)) : fallback);
+const daysOrNever = (value: any, allowed: number[], fallback: number | null) => (value === null ? null : value === undefined ? fallback : allowedInt(value, allowed, fallback as number));
+const percent = (value: any, fallback: number) => (Number.isFinite(Number(value)) ? Math.max(0, Math.min(100, Math.round(Number(value)))) : fallback);
+const count = (value: any) => Math.max(0, Math.floor(Number(value) || 0));
+const bangKey = (value: any) => String(value || '').trim().toLowerCase().replace(/^!+/, '').replace(/[^a-z0-9.+_-]/g, '').slice(0, 64);
+const bangAliases = (value: any) => (Array.isArray(value) ? value.map((a: unknown) => String(a || '')) : String(value || '').split(',')).map(bangKey).filter(Boolean);
+const sortedByKey = <T extends { key: string }>(map: Map<string, T>) => [...map.values()].sort((a, b) => a.key.localeCompare(b.key));
+const profileId = (id: unknown) => /^[a-z]+:.+$/.test(String(id || '').trim());
+
+function normalizeLanguage(value: any): AppSettings['appLanguage'] {
+  const v = String(value || '').trim().toLowerCase().replace(/_/g, '-');
+  if (!v || v === 'system' || v === 'auto') return 'system';
+  if (['zh', 'zh-cn', 'zh-sg', 'zh-hans'].includes(v) || v.startsWith('zh-hans-')) return 'zh-Hans';
+  if (['zh-tw', 'zh-hk', 'zh-mo', 'zh-hant'].includes(v) || v.startsWith('zh-hant-')) return 'zh-Hant';
+  if (v === 'jp') return 'ja';
+  if (v === 'kr') return 'ko';
+  return LANGUAGES.find((lang) => lang !== 'system' && !lang.includes('-') && (v === lang || v.startsWith(`${lang}-`))) || 'system';
 }
 
-function normalizeFontSize(value: any): AppFontSize {
-  const normalized = String(value || '').trim().toLowerCase().replace(/[_\s]+/g, '-');
-  if (normalized === 'x-small') return 'extra-small';
-  if (normalized === 'x-large') return 'extra-large';
-  if (
-    normalized === 'extra-small' ||
-    normalized === 'small' ||
-    normalized === 'medium' ||
-    normalized === 'large' ||
-    normalized === 'extra-large'
-  ) {
-    return normalized;
-  }
-  return 'medium';
+function normalizeFontSize(value: any): AppSettings['fontSize'] {
+  const v = String(value || '').trim().toLowerCase().replace(/[_\s]+/g, '-').replace(/^x-/, 'extra-');
+  return (FONT_SIZES as readonly string[]).includes(v) ? (v as AppSettings['fontSize']) : 'medium';
 }
 
-function normalizeUiStyle(value: any): AppUiStyle {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (normalized === 'glassy') return 'glassy';
-  return 'default';
+function normalizeBaseColor(value: any): string {
+  const raw = String(value || '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(raw)) return raw.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(raw)) return `#${raw.slice(1).split('').map((c) => c + c).join('')}`.toLowerCase();
+  return DEFAULT_SETTINGS.baseColor;
 }
 
-function normalizeNavigationStyle(value: any): AppNavigationStyle {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (normalized === 'macos') return 'macos';
-  return 'vim';
-}
-
-function normalizeBundleIdList(value: any): string[] {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const entry of value) {
-    const normalized = String(entry || '').trim();
-    if (!normalized) continue;
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
-    out.push(normalized);
-  }
-  return out;
-}
-
-const ALLOWED_CLIPBOARD_RETENTION_DAYS = new Set([1, 7, 30, 90, 180, 365]);
-
-const ALLOWED_POP_TO_ROOT_TIMEOUTS = new Set([0, 5, 15, 30, 60, 90, 120]);
-
-function normalizePopToRootSearchTimeoutSeconds(value: any): number {
-  if (value === undefined || value === null) {
-    return DEFAULT_SETTINGS.popToRootSearchTimeoutSeconds;
-  }
-  const num = Number(value);
-  if (!Number.isFinite(num)) return DEFAULT_SETTINGS.popToRootSearchTimeoutSeconds;
-  const int = Math.trunc(num);
-  if (ALLOWED_POP_TO_ROOT_TIMEOUTS.has(int)) return int;
-  return DEFAULT_SETTINGS.popToRootSearchTimeoutSeconds;
-}
-
-function normalizeClipboardHistoryRetentionDays(value: any): number | null {
-  if (value === null) return null;
-  if (value === undefined) return DEFAULT_SETTINGS.clipboardHistoryRetentionDays;
-  const num = Number(value);
-  if (!Number.isFinite(num)) return DEFAULT_SETTINGS.clipboardHistoryRetentionDays;
-  const int = Math.trunc(num);
-  if (ALLOWED_CLIPBOARD_RETENTION_DAYS.has(int)) return int;
-  return DEFAULT_SETTINGS.clipboardHistoryRetentionDays;
-}
-
-const ALLOWED_BROWSER_SEARCH_RETENTION_DAYS = new Set([7, 30, 90, 180, 365]);
-
-function normalizeBrowserSearchRetentionDays(value: any): number | null {
-  if (value === null) return null;
-  if (value === undefined) return DEFAULT_SETTINGS.browserSearch.historyRetentionDays;
-  const num = Number(value);
-  if (!Number.isFinite(num)) return DEFAULT_SETTINGS.browserSearch.historyRetentionDays;
-  const int = Math.trunc(num);
-  if (ALLOWED_BROWSER_SEARCH_RETENTION_DAYS.has(int)) return int;
-  return DEFAULT_SETTINGS.browserSearch.historyRetentionDays;
-}
-
-function normalizeBrowserSearchProfileSourceIds(value: any): string[] {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of value) {
-    const id = String(item || '').trim();
-    if (!/^[a-z]+:.+$/.test(id)) continue;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    out.push(id);
-  }
-  return out;
-}
-
-const BROWSER_SEARCH_SOURCE_NAMES: Record<BrowserSearchSource, string> = {
-  user: 'Browser',
-  helium: 'Helium',
-  chrome: 'Google Chrome',
-  arc: 'Arc',
-  brave: 'Brave Browser',
-  edge: 'Microsoft Edge',
-  vivaldi: 'Vivaldi',
-  safari: 'Safari',
-  firefox: 'Firefox',
+const BROWSER_NAMES: Record<BrowserSearchSource, string> = {
+  user: 'Browser', helium: 'Helium', chrome: 'Google Chrome', arc: 'Arc', brave: 'Brave Browser', edge: 'Microsoft Edge', vivaldi: 'Vivaldi', safari: 'Safari', firefox: 'Firefox',
 };
 
-function normalizeBrowserSearchSource(value: any): BrowserSearchSource | null {
-  const id = String(value || '').trim().toLowerCase() as BrowserSearchSource;
-  return id in BROWSER_SEARCH_SOURCE_NAMES ? id : null;
-}
-
-function profileLabelFromId(profileId: string): string {
-  if (profileId === 'Default') return 'Default';
-  const match = /^Profile\s+(\d+)$/i.exec(profileId);
-  return match ? `Profile ${match[1]}` : profileId;
-}
-
-function normalizeBrowserSearchProfiles(value: any, legacyProfileSourceIds: string[]): BrowserProfileSetting[] {
+function normalizeProfiles(value: any, legacyIds: string[]): BrowserProfileSetting[] {
   const byId = new Map<string, BrowserProfileSetting>();
-  const addProfile = (raw: any, fallbackOrder: number) => {
-    if (!raw || typeof raw !== 'object') return;
-    const rawId = String(raw.id || '').trim();
-    const browserId = normalizeBrowserSearchSource(raw.browserId || rawId.split(':')[0]);
-    const profileId = String(raw.profileId || rawId.split(':').slice(1).join(':') || '').trim();
-    if (!browserId || !profileId || browserId === 'user') return;
-    const id = `${browserId}:${profileId}`;
-    if (!/^[a-z]+:.+$/.test(id) || byId.has(id)) return;
-    const browserName = String(raw.browserName || BROWSER_SEARCH_SOURCE_NAMES[browserId]).trim() || BROWSER_SEARCH_SOURCE_NAMES[browserId];
-    const detectedName = String(raw.detectedName || raw.profileName || profileLabelFromId(profileId)).trim() || profileLabelFromId(profileId);
-    const displayName = String(raw.displayName || detectedName).replace(/\s+/g, ' ').trim().slice(0, 120) || detectedName;
-    const order = Number.isFinite(Number(raw.order)) ? Math.max(0, Math.floor(Number(raw.order))) : fallbackOrder;
+  // Older settings only listed "browser:profile" ids.
+  const raw: any[] = Array.isArray(value) ? value : legacyIds.map((id) => ({ id }));
+  raw.forEach((item, index) => {
+    if (!isObject(item)) return;
+    const rawId = String(item.id || '').trim();
+    const [idBrowser, idProfile] = splitProfileId(rawId);
+    const browserId = String(item.browserId || idBrowser || '').trim().toLowerCase() as BrowserSearchSource;
+    const profile = String(item.profileId || idProfile || '').trim();
+    const id = `${browserId}:${profile}`;
+    if (!(browserId in BROWSER_NAMES) || browserId === 'user' || !profile || !profileId(id) || byId.has(id)) return;
+    const fallbackName = profile.replace(/^Profile\s+(\d+)$/i, 'Profile $1');
+    const detectedName = String(item.detectedName || item.profileName || fallbackName).trim() || fallbackName;
     byId.set(id, {
-      id,
-      browserId,
-      browserName,
-      profileId,
-      detectedName,
-      displayName,
-      order,
+      id, browserId, profileId: profile, detectedName,
+      browserName: String(item.browserName || BROWSER_NAMES[browserId]).trim() || BROWSER_NAMES[browserId],
+      displayName: String(item.displayName || detectedName).replace(/\s+/g, ' ').trim().slice(0, 120) || detectedName,
+      order: Number.isFinite(Number(item.order)) ? Math.max(0, Math.floor(Number(item.order))) : index,
     });
-  };
-
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => addProfile(item, index));
-  }
-
-  if (byId.size === 0) {
-    legacyProfileSourceIds.forEach((id, index) => {
-      const [browserId, ...profileParts] = String(id || '').split(':');
-      const source = normalizeBrowserSearchSource(browserId);
-      const profileId = profileParts.join(':').trim();
-      if (!source || !profileId || source === 'user') return;
-      const detectedName = profileLabelFromId(profileId);
-      addProfile({
-        id: `${source}:${profileId}`,
-        browserId: source,
-        browserName: BROWSER_SEARCH_SOURCE_NAMES[source],
-        profileId,
-        detectedName,
-        displayName: detectedName,
-        order: index,
-      }, index);
-    });
-  }
-
-  return Array.from(byId.values()).sort((a, b) => a.order - b.order || a.browserName.localeCompare(b.browserName) || a.displayName.localeCompare(b.displayName))
-    .map((profile, index) => ({ ...profile, order: index }));
+  });
+  return [...byId.values()].sort((a, b) => a.order - b.order || a.browserName.localeCompare(b.browserName) || a.displayName.localeCompare(b.displayName))
+    .map((profile, order) => ({ ...profile, order }));
+}
+function splitProfileId(id: string): [string, string] {
+  const [browser, ...rest] = id.split(':');
+  return [browser, rest.join(':')];
 }
 
-function normalizeBrowserProfileFilterIds(value: any): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const ids = normalizeBrowserSearchProfileSourceIds(value);
-  return ids;
-}
-
-function normalizeBrowserProfileFilters(value: any): BrowserProfileFilters {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  const out: BrowserProfileFilters = {};
-  for (const kind of ['open-tab', 'bookmark', 'history'] as BrowserProfileFilterKind[]) {
-    const ids = normalizeBrowserProfileFilterIds(value[kind]);
-    if (ids !== undefined) out[kind] = ids;
-  }
-  return out;
-}
-
-const BROWSER_SEARCH_RESULT_KINDS: BrowserSearchResultKind[] = ['bookmark', 'open-tab', 'history'];
-
-function normalizeBrowserSearchResultLimit(value: any, fallback: number): number {
-  const limit = Math.floor(Number(value));
-  return Number.isFinite(limit) ? Math.max(0, Math.min(8, limit)) : fallback;
-}
-
-function normalizeBrowserSearchResultGroups(value: any, legacyLimit: number): BrowserSearchResultGroupSetting[] {
-  const fallback = DEFAULT_SETTINGS.browserSearch.resultGroups;
-  const seen = new Set<BrowserSearchResultKind>();
-  const groups: BrowserSearchResultGroupSetting[] = [];
-
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const kind = String(item?.kind || '') as BrowserSearchResultKind;
-      if (!BROWSER_SEARCH_RESULT_KINDS.includes(kind)) continue;
-      if (seen.has(kind)) continue;
-      seen.add(kind);
-      const fallbackLimit = fallback.find((group) => group.kind === kind)?.limit ?? legacyLimit;
-      groups.push({ kind, limit: normalizeBrowserSearchResultLimit(item?.limit, fallbackLimit) });
-    }
-  }
-
-  const shouldUseLegacyLimit = groups.length === 0;
-  for (const kind of BROWSER_SEARCH_RESULT_KINDS) {
-    if (seen.has(kind)) continue;
-    const fallbackLimit = shouldUseLegacyLimit
-      ? legacyLimit
-      : fallback.find((group) => group.kind === kind)?.limit ?? legacyLimit;
-    groups.push({ kind, limit: fallbackLimit });
-  }
-
-  return groups;
-}
-
-function normalizeBrowserSearchNicknames(value: any): BrowserSearchNicknameSetting[] {
-  if (!Array.isArray(value)) return [];
-  const byKey = new Map<string, BrowserSearchNicknameSetting>();
-  for (const item of value) {
-    if (!item || typeof item !== 'object') continue;
-    const source = String(item.source || '').trim();
-    const sourceProfileId = String(item.sourceProfileId || '').trim();
-    const url = String(item.url || '').trim();
-    const nickname = normalizeBrowserSearchNickname(item.nickname);
-    if (!source || !url || !nickname) continue;
-    const key = [source, sourceProfileId, normalizeBrowserSearchNicknameUrl(url)].join(':');
-    byKey.set(key, {
-      source,
-      sourceProfileId: sourceProfileId || undefined,
-      url,
-      nickname,
-    });
-  }
-  return Array.from(byKey.values()).sort((a, b) => a.nickname.localeCompare(b.nickname));
-}
-
-function normalizeWebSearchDefaultBangKey(value: any): string {
-  const normalized = String(value || '').trim().toLowerCase().replace(/^!+/, '');
-  if (/^[a-z0-9][a-z0-9-]{0,31}$/.test(normalized)) return normalized;
-  return DEFAULT_SETTINGS.browserSearch.webSearchDefaultBangKey;
-}
-
-function normalizeWebSearchBangKey(value: any): string {
-  return String(value || '').trim().toLowerCase().replace(/^!+/, '').replace(/[^a-z0-9.+_-]/g, '').slice(0, 64);
-}
-
-function normalizeWebSearchBangOverrides(value: any): WebSearchBangOverrideSetting[] {
-  if (!Array.isArray(value)) return [];
-  const byKey = new Map<string, WebSearchBangOverrideSetting>();
-  for (const item of value) {
-    if (!item || typeof item !== 'object') continue;
-    const key = normalizeWebSearchBangKey(item.key);
-    if (!key) continue;
-    const aliases: string[] = Array.isArray(item.aliases)
-      ? item.aliases.map((alias: unknown) => String(alias || ''))
-      : String(item.aliases || '').split(',');
-    const cleanAliases: string[] = Array.from(new Set<string>(
-      aliases
-        .map((alias) => normalizeWebSearchBangKey(alias))
-        .filter(Boolean)
-    ));
-    if (cleanAliases.length === 0) continue;
-    byKey.set(key, { key, aliases: cleanAliases });
-  }
-  return Array.from(byKey.values()).sort((a, b) => a.key.localeCompare(b.key));
-}
-
-function normalizeWebSearchBangUsage(value: any): Record<string, WebSearchBangUsageSetting> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  const result: Record<string, WebSearchBangUsageSetting> = {};
-  for (const [rawKey, rawUsage] of Object.entries(value)) {
-    const key = normalizeWebSearchBangKey(rawKey);
-    if (!key || !rawUsage || typeof rawUsage !== 'object' || Array.isArray(rawUsage)) continue;
-    const usage = rawUsage as Record<string, unknown>;
-    const useCount = Math.max(0, Math.floor(Number(usage.useCount) || 0));
-    const lastUsedAt = Math.max(0, Math.floor(Number(usage.lastUsedAt) || 0));
-    const frecencyScore = Math.max(0, Number(usage.frecencyScore) || 0);
-    if (useCount <= 0 && frecencyScore <= 0) continue;
-    result[key] = { useCount, lastUsedAt, frecencyScore };
-  }
-  return result;
-}
-
-function normalizeWebSearchDisabledBangKeys(value: any): string[] {
-  if (!Array.isArray(value)) return [];
-  return Array.from(new Set(value.map((item) => normalizeWebSearchBangKey(item)).filter(Boolean))).sort();
-}
-
-function normalizeWebSearchBangTemplate(value: any): string {
-  const raw = String(value || '').trim();
-  if (!raw) return '';
-  return raw.includes('{query}') ? raw : raw.replace(/\{\{\{s\}\}\}/g, '{query}');
-}
-
-function normalizeWebSearchBangCustomProviders(value: any): WebSearchBangCustomProviderSetting[] {
-  if (!Array.isArray(value)) return [];
-  const byKey = new Map<string, WebSearchBangCustomProviderSetting>();
-  for (const item of value) {
-    if (!item || typeof item !== 'object') continue;
-    const key = normalizeWebSearchBangKey(item.key);
-    if (!key) continue;
-    const aliases: string[] = Array.isArray(item.aliases)
-      ? item.aliases.map((alias: unknown) => String(alias || ''))
-      : String(item.aliases || '').split(',');
-    const cleanAliases = Array.from(new Set(aliases.map((alias) => normalizeWebSearchBangKey(alias)).filter((alias) => alias && alias !== key)));
-    const name = String(item.name || key).trim().slice(0, 120);
-    const host = String(item.host || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').slice(0, 200);
-    const template = normalizeWebSearchBangTemplate(item.template || item.urlTemplate);
-    if (!name || !host || !template) continue;
-    byKey.set(key, { key, aliases: cleanAliases, name, host, template });
-  }
-  return Array.from(byKey.values()).sort((a, b) => a.key.localeCompare(b.key));
-}
-
-function normalizeBrowserSearchNickname(value: any): string {
-  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 64);
-}
-
-function normalizeBrowserSearchNicknameUrl(value: string): string {
+function nicknameUrlKey(value: string): string {
   try {
-    const parsed = new URL(value);
-    parsed.hash = '';
-    parsed.hostname = parsed.hostname.toLowerCase();
-    return parsed.toString().replace(/\/+$/, '');
+    const url = new URL(value);
+    url.hash = '';
+    url.hostname = url.hostname.toLowerCase();
+    return url.toString().replace(/\/+$/, '');
   } catch {
     return String(value || '').trim().toLowerCase().replace(/\/+$/, '');
   }
 }
 
-function normalizeBrowserSearchSettings(value: any): BrowserSearchSettings {
-  const fallback = DEFAULT_SETTINGS.browserSearch;
-  const resultLimit = normalizeBrowserSearchResultLimit(value?.resultLimitPerGroup, fallback.resultLimitPerGroup);
-  if (!value || typeof value !== 'object') return { ...fallback };
-  const profileSourceIds = normalizeBrowserSearchProfileSourceIds(value.profileSourceIds);
-  const hasProfilesField = Array.isArray(value.profiles);
-  const profiles = normalizeBrowserSearchProfiles(value.profiles, hasProfilesField ? [] : profileSourceIds);
-  const effectiveProfileSourceIds = profiles.map((profile) => profile.id);
+function normalizeBrowserSearch(value: any): BrowserSearchSettings {
+  const d = DEFAULT_BROWSER_SEARCH;
+  if (!isObject(value)) return { ...d };
+  const limit = (raw: any, fallback: number) => (Number.isFinite(Math.floor(Number(raw))) ? Math.max(0, Math.min(8, Math.floor(Number(raw)))) : fallback);
+  const resultLimitPerGroup = limit(value.resultLimitPerGroup, d.resultLimitPerGroup);
+  const kinds: BrowserSearchResultKind[] = ['bookmark', 'open-tab', 'history'];
+  const groups = new Map<BrowserSearchResultKind, number>();
+  for (const item of Array.isArray(value.resultGroups) ? value.resultGroups : []) {
+    if (kinds.includes(item?.kind) && !groups.has(item.kind)) groups.set(item.kind, limit(item.limit, d.resultGroups.find((g) => g.kind === item.kind)!.limit));
+  }
+  // Without any configured groups, the legacy per-group limit applies to all.
+  const fallbackLimit = (kind: BrowserSearchResultKind) => (groups.size ? d.resultGroups.find((g) => g.kind === kind)!.limit : resultLimitPerGroup || d.resultLimitPerGroup);
+  const resultGroups = [...groups].map(([kind, groupLimit]) => ({ kind, limit: groupLimit }))
+    .concat(kinds.filter((kind) => !groups.has(kind)).map((kind) => ({ kind, limit: fallbackLimit(kind) })));
+
+  const profiles = normalizeProfiles(value.profiles, Array.isArray(value.profiles) ? [] : uniqueList(value.profileSourceIds).filter(profileId));
+  const profileFilters: BrowserProfileFilters = {};
+  if (isObject(value.profileFilters)) {
+    for (const kind of kinds) if (Array.isArray(value.profileFilters[kind])) profileFilters[kind] = uniqueList(value.profileFilters[kind]).filter(profileId);
+  }
+  const nicknames = new Map<string, BrowserSearchNicknameSetting>();
+  for (const item of Array.isArray(value.nicknames) ? value.nicknames : []) {
+    const source = String(item?.source || '').trim();
+    const url = String(item?.url || '').trim();
+    const nickname = String(item?.nickname || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 64);
+    const sourceProfileId = String(item?.sourceProfileId || '').trim();
+    if (source && url && nickname) nicknames.set([source, sourceProfileId, nicknameUrlKey(url)].join(':'), { source, sourceProfileId: sourceProfileId || undefined, url, nickname });
+  }
+  const overrides = new Map<string, { key: string; aliases: string[] }>();
+  for (const item of Array.isArray(value.webSearchBangOverrides) ? value.webSearchBangOverrides : []) {
+    const key = bangKey(item?.key);
+    const aliases = [...new Set(bangAliases(item?.aliases))];
+    if (key && aliases.length) overrides.set(key, { key, aliases });
+  }
+  const usage: Record<string, WebSearchBangUsageSetting> = {};
+  for (const [rawKey, raw] of Object.entries(isObject(value.webSearchBangUsage) ? value.webSearchBangUsage : {})) {
+    const key = bangKey(rawKey);
+    if (!key || !isObject(raw)) continue;
+    const entry = { useCount: count(raw.useCount), lastUsedAt: count(raw.lastUsedAt), frecencyScore: Math.max(0, Number(raw.frecencyScore) || 0) };
+    if (entry.useCount > 0 || entry.frecencyScore > 0) usage[key] = entry;
+  }
+  const providers = new Map<string, WebSearchBangCustomProviderSetting>();
+  for (const item of Array.isArray(value.webSearchBangCustomProviders) ? value.webSearchBangCustomProviders : []) {
+    const key = bangKey(item?.key);
+    const name = String(item?.name || key).trim().slice(0, 120);
+    const host = String(item?.host || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').slice(0, 200);
+    const rawTemplate = String(item?.template || item?.urlTemplate || '').trim();
+    const template = rawTemplate.includes('{query}') ? rawTemplate : rawTemplate.replace(/\{\{\{s\}\}\}/g, '{query}');
+    if (key && name && host && template) providers.set(key, { key, aliases: [...new Set(bangAliases(item.aliases).filter((alias) => alias !== key))], name, host, template });
+  }
+  const defaultBang = String(value.webSearchDefaultBangKey || '').trim().toLowerCase().replace(/^!+/, '');
   return {
-    enabled: typeof value.enabled === 'boolean' ? value.enabled : fallback.enabled,
-    alphaChromiumRootSearchEnabled: typeof value.alphaChromiumRootSearchEnabled === 'boolean'
-      ? value.alphaChromiumRootSearchEnabled
-      : fallback.alphaChromiumRootSearchEnabled,
-    historyRetentionDays: normalizeBrowserSearchRetentionDays(value.historyRetentionDays),
-    profileSourceIds: effectiveProfileSourceIds,
+    enabled: typeof value.enabled === 'boolean' ? value.enabled : d.enabled,
+    alphaChromiumRootSearchEnabled: typeof value.alphaChromiumRootSearchEnabled === 'boolean' ? value.alphaChromiumRootSearchEnabled : d.alphaChromiumRootSearchEnabled,
+    historyRetentionDays: daysOrNever(value.historyRetentionDays, [7, 30, 90, 180, 365], d.historyRetentionDays),
+    profileSourceIds: profiles.map((profile) => profile.id),
     profiles,
-    profileFilters: normalizeBrowserProfileFilters(value.profileFilters),
-    resultLimitPerGroup: resultLimit,
-    resultGroups: normalizeBrowserSearchResultGroups(value.resultGroups, resultLimit || fallback.resultLimitPerGroup),
-    nicknames: normalizeBrowserSearchNicknames(value.nicknames),
-    webSearchDefaultBangKey: normalizeWebSearchDefaultBangKey(value.webSearchDefaultBangKey),
-    webSearchBangOverrides: normalizeWebSearchBangOverrides(value.webSearchBangOverrides),
-    webSearchBangUsage: normalizeWebSearchBangUsage(value.webSearchBangUsage),
-    webSearchDisabledBangKeys: normalizeWebSearchDisabledBangKeys(value.webSearchDisabledBangKeys),
-    webSearchBangCustomProviders: normalizeWebSearchBangCustomProviders(value.webSearchBangCustomProviders),
+    profileFilters,
+    resultLimitPerGroup,
+    resultGroups,
+    nicknames: [...nicknames.values()].sort((a, b) => a.nickname.localeCompare(b.nickname)),
+    webSearchDefaultBangKey: /^[a-z0-9][a-z0-9-]{0,31}$/.test(defaultBang) ? defaultBang : d.webSearchDefaultBangKey,
+    webSearchBangOverrides: sortedByKey(overrides),
+    webSearchBangUsage: usage,
+    webSearchDisabledBangKeys: [...new Set((Array.isArray(value.webSearchDisabledBangKeys) ? value.webSearchDisabledBangKeys : []).map(bangKey).filter(Boolean))].sort(),
+    webSearchBangCustomProviders: sortedByKey(providers),
     webSearchShowHiddenBangs: Boolean(value.webSearchShowHiddenBangs),
-    webSearchSuggestionsEnabled: typeof value.webSearchSuggestionsEnabled === 'boolean'
-      ? value.webSearchSuggestionsEnabled
-      : fallback.webSearchSuggestionsEnabled,
+    webSearchSuggestionsEnabled: typeof value.webSearchSuggestionsEnabled === 'boolean' ? value.webSearchSuggestionsEnabled : d.webSearchSuggestionsEnabled,
   };
 }
 
-function normalizeRootSearchRanking(value: any): Record<string, RootSearchRankingSetting> {
-  if (!value || typeof value !== 'object') return {};
-  const now = Date.now();
+/** Drops stale entries: unused for 120 days with a negligible score. */
+function normalizeRanking(value: any): Record<string, RootSearchRankingSetting> {
   const result: Record<string, RootSearchRankingSetting> = {};
-  for (const [rawKey, rawEntry] of Object.entries(value)) {
-    const key = String(rawKey || '').trim();
-    const entry = rawEntry as any;
-    if (!key || !entry || typeof entry !== 'object') continue;
+  for (const [rawKey, entry] of Object.entries(isObject(value) ? value : {})) {
+    const key = rawKey.trim();
+    if (!key || !isObject(entry)) continue;
     const lastUsedAt = Math.max(0, Number(entry.lastUsedAt || 0));
     const frecencyScore = Math.max(0, Number(entry.frecencyScore || 0));
-    const ageDays = lastUsedAt ? Math.max(0, (now - lastUsedAt) / (24 * 60 * 60 * 1000)) : Number.MAX_SAFE_INTEGER;
-    if (ageDays > 120 && frecencyScore < 0.05) continue;
+    if ((!lastUsedAt || Date.now() - lastUsedAt > 120 * 86_400_000) && frecencyScore < 0.05) continue;
     const inputHistory: Record<string, RootSearchRankingInputHistorySetting> = {};
-    if (entry.inputHistory && typeof entry.inputHistory === 'object') {
-      for (const [rawInputKey, rawInput] of Object.entries(entry.inputHistory)) {
-        const inputKey = String(rawInputKey || '').trim().slice(0, 120);
-        const input = rawInput as any;
-        if (!inputKey || !input || typeof input !== 'object') continue;
-        inputHistory[inputKey] = {
-          useCount: Math.max(0, Math.floor(Number(input.useCount || 0))),
-          lastUsedAt: Math.max(0, Number(input.lastUsedAt || 0)),
-          score: Math.max(0, Number(input.score || 0)),
-        };
-      }
+    for (const [rawInput, input] of Object.entries(isObject(entry.inputHistory) ? entry.inputHistory : {})) {
+      const inputKey = rawInput.trim().slice(0, 120);
+      if (inputKey && isObject(input)) inputHistory[inputKey] = { useCount: count(input.useCount), lastUsedAt: Math.max(0, Number(input.lastUsedAt || 0)), score: Math.max(0, Number(input.score || 0)) };
     }
-    result[key] = {
-      useCount: Math.max(0, Math.floor(Number(entry.useCount || 0))),
-      lastUsedAt,
-      frecencyScore,
-      inputHistory,
-    };
+    result[key] = { useCount: count(entry.useCount), lastUsedAt, frecencyScore, inputHistory };
   }
   return result;
 }
 
-function normalizeAppLanguage(value: any): AppLanguage {
-  const normalized = String(value || '').trim().toLowerCase().replace(/_/g, '-');
-  if (!normalized || normalized === 'system' || normalized === 'auto') return 'system';
-  if (normalized === 'en' || normalized.startsWith('en-')) return 'en';
-  if (
-    normalized === 'zh' ||
-    normalized === 'zh-cn' ||
-    normalized === 'zh-sg' ||
-    normalized === 'zh-hans' ||
-    normalized.startsWith('zh-hans-')
-  ) {
-    return 'zh-Hans';
-  }
-  if (
-    normalized === 'zh-tw' ||
-    normalized === 'zh-hk' ||
-    normalized === 'zh-mo' ||
-    normalized === 'zh-hant' ||
-    normalized.startsWith('zh-hant-')
-  ) {
-    return 'zh-Hant';
-  }
-  if (normalized === 'ja' || normalized === 'jp' || normalized.startsWith('ja-')) return 'ja';
-  if (normalized === 'ko' || normalized === 'kr' || normalized.startsWith('ko-')) return 'ko';
-  if (normalized === 'fr' || normalized.startsWith('fr-')) return 'fr';
-  if (normalized === 'de' || normalized.startsWith('de-')) return 'de';
-  if (normalized === 'es' || normalized.startsWith('es-')) return 'es';
-  if (normalized === 'ru' || normalized.startsWith('ru-')) return 'ru';
-  if (normalized === 'it' || normalized.startsWith('it-')) return 'it';
-  return DEFAULT_SETTINGS.appLanguage;
-}
+const textMap = (value: any) => Object.fromEntries(Object.entries(isObject(value) ? value : {})
+  .map(([key, text]) => [key.trim(), String(text || '').trim()]).filter(([key, text]) => key && text));
 
-function normalizeBaseColor(value: any): string {
-  const raw = String(value || '').trim();
-  if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toLowerCase();
-  if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
-    const short = raw.slice(1).split('').map((ch) => `${ch}${ch}`).join('');
-    return `#${short}`.toLowerCase();
-  }
-  return DEFAULT_SETTINGS.baseColor;
-}
-
-function normalizeLauncherBackgroundImagePath(value: any): string {
-  return String(value || '').trim();
-}
-
-function normalizePercentage(value: any, fallback: number): number {
-  const parsedValue = Number(value);
-  if (!Number.isFinite(parsedValue)) return fallback;
-  return Math.max(0, Math.min(100, Math.round(parsedValue)));
-}
-
-function normalizeBoolean(value: any, fallback: boolean): boolean {
-  if (typeof value === 'boolean') return value;
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  return fallback;
-}
-
-function normalizeInstalledExtensions(value: any): string[] {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const entry of value) {
-    const name = String(entry || '').trim();
-    if (!name) continue;
-    if (!/^[A-Za-z0-9._-]+$/.test(name)) continue;
-    if (seen.has(name)) continue;
-    seen.add(name);
-    out.push(name);
-  }
-  return out;
-}
-
-function normalizeExtensionUninstallTombstones(value: any): Record<string, number> {
-  if (!value || typeof value !== 'object') return {};
-  const out: Record<string, number> = {};
-  for (const [key, rawTimestamp] of Object.entries(value as Record<string, unknown>)) {
-    const name = String(key || '').trim();
-    if (!name) continue;
-    if (!/^[A-Za-z0-9._-]+$/.test(name)) continue;
-    const timestamp = Number(rawTimestamp);
-    if (!Number.isFinite(timestamp) || timestamp <= 0) continue;
-    out[name] = Math.floor(timestamp);
-  }
-  return out;
+/** Normalize every known field; unknown keys pass through. */
+function normalize(raw: Record<string, any>, ai: AISettings): AppSettings {
+  const d = DEFAULT_SETTINGS;
+  return {
+    ...raw,
+    globalShortcut: raw.globalShortcut ?? d.globalShortcut,
+    openAtLogin: raw.openAtLogin ?? d.openAtLogin,
+    disabledCommands: raw.disabledCommands ?? d.disabledCommands,
+    enabledCommands: raw.enabledCommands ?? d.enabledCommands,
+    searchApplicationsScope: Array.isArray(raw.searchApplicationsScope) && raw.searchApplicationsScope.length ? raw.searchApplicationsScope : d.searchApplicationsScope,
+    scriptCommandFolders: trimmedList(raw.scriptCommandFolders, d.scriptCommandFolders),
+    commandHotkeys: removeRetiredCommandHotkeys({ ...d.commandHotkeys, ...(raw.commandHotkeys || {}) }),
+    commandAliases: textMap(raw.commandAliases),
+    pinnedCommands: raw.pinnedCommands ?? d.pinnedCommands,
+    pinnedFiles: trimmedList(raw.pinnedFiles, d.pinnedFiles),
+    recentCommands: raw.recentCommands ?? d.recentCommands,
+    recentCommandLaunchCounts: Object.fromEntries(Object.entries(isObject(raw.recentCommandLaunchCounts) ? raw.recentCommandLaunchCounts : {})
+      .map(([id, n]) => [id.trim(), Math.floor(Number(n))]).filter(([id, n]) => id && Number(n) > 0)),
+    // Settings written before onboarding existed belong to existing users.
+    hasSeenOnboarding: raw.hasSeenOnboarding ?? true,
+    fileSearchProtectedRootsEnabled: raw.fileSearchProtectedRootsEnabled ?? d.fileSearchProtectedRootsEnabled,
+    disableFileSearchResults: bool(raw.disableFileSearchResults, d.disableFileSearchResults),
+    showMenuBarIcon: bool(raw.showMenuBarIcon, d.showMenuBarIcon),
+    ai,
+    hyperKey: { ...d.hyperKey, ...raw.hyperKey },
+    commandMetadata: raw.commandMetadata ?? {},
+    appLanguage: normalizeLanguage(raw.appLanguage),
+    fontSize: normalizeFontSize(raw.fontSize),
+    uiStyle: String(raw.uiStyle || '').trim().toLowerCase() === 'glassy' ? 'glassy' : 'default',
+    baseColor: normalizeBaseColor(raw.baseColor),
+    launcherBackgroundImagePath: String(raw.launcherBackgroundImagePath || '').trim(),
+    launcherBackgroundImageEverywhere: bool(raw.launcherBackgroundImageEverywhere, d.launcherBackgroundImageEverywhere),
+    launcherBackgroundImageBlurPercent: percent(raw.launcherBackgroundImageBlurPercent, d.launcherBackgroundImageBlurPercent),
+    launcherBackgroundImageOpacityPercent: percent(raw.launcherBackgroundImageOpacityPercent, d.launcherBackgroundImageOpacityPercent),
+    launcherViewMode: raw.launcherViewMode === 'compact' ? 'compact' : 'expanded',
+    navigationStyle: String(raw.navigationStyle || '').trim().toLowerCase() === 'macos' ? 'macos' : 'vim',
+    clipboardHistoryRetentionDays: daysOrNever(raw.clipboardHistoryRetentionDays, [1, 7, 30, 90, 180, 365], d.clipboardHistoryRetentionDays),
+    clipboardAppBlacklist: uniqueList(raw.clipboardAppBlacklist),
+    emojiPickerEnabled: typeof raw.emojiPickerEnabled === 'boolean' ? raw.emojiPickerEnabled : d.emojiPickerEnabled,
+    emojiPickerTriggerPrefix: typeof raw.emojiPickerTriggerPrefix === 'string' && raw.emojiPickerTriggerPrefix ? raw.emojiPickerTriggerPrefix : d.emojiPickerTriggerPrefix,
+    emojiPickerExcludedAppBundleIds: uniqueList(raw.emojiPickerExcludedAppBundleIds),
+    browserSearch: normalizeBrowserSearch(raw.browserSearch),
+    rootSearchRanking: normalizeRanking(raw.rootSearchRanking),
+    rootSearchAutocompleteEnabled: typeof raw.rootSearchAutocompleteEnabled === 'boolean' ? raw.rootSearchAutocompleteEnabled : d.rootSearchAutocompleteEnabled,
+    popToRootSearchTimeoutSeconds: raw.popToRootSearchTimeoutSeconds == null ? d.popToRootSearchTimeoutSeconds
+      : allowedInt(raw.popToRootSearchTimeoutSeconds, [0, 5, 15, 30, 60, 90, 120], d.popToRootSearchTimeoutSeconds),
+    autoQuitApps: Array.isArray(raw.autoQuitApps) ? raw.autoQuitApps : d.autoQuitApps,
+    autoQuitDefaultTimeoutSeconds: typeof raw.autoQuitDefaultTimeoutSeconds === 'number' ? raw.autoQuitDefaultTimeoutSeconds : d.autoQuitDefaultTimeoutSeconds,
+  };
 }
 
 /**
- * Defensive shape-check for extension preferences / arguments. Returns
- * { [extName]: { [prefName]: unknown } } shape, dropping invalid keys.
+ * The effective AI settings: settings.json merged with the vault. A non-empty
+ * plaintext value that differs from the vault wins: an older version (after a
+ * downgrade) wrote it later. Migration then forwards it into the vault.
  */
-function normalizeExtensionStorageMap(value: any): Record<string, Record<string, unknown>> {
-  if (!value || typeof value !== 'object') return {};
-  const out: Record<string, Record<string, unknown>> = {};
-  for (const [key, payload] of Object.entries(value as Record<string, unknown>)) {
-    const trimmed = String(key || '').trim();
-    if (!trimmed) continue;
-    if (!payload || typeof payload !== 'object') continue;
-    const inner: Record<string, unknown> = {};
-    for (const [prefName, prefValue] of Object.entries(payload as Record<string, unknown>)) {
-      const prefKey = String(prefName || '').trim();
-      if (!prefKey) continue;
-      inner[prefKey] = prefValue;
-    }
-    out[trimmed] = inner;
+function hydrateAI(raw: any): AISettings {
+  const merged: AISettings = { ...DEFAULT_AI, ...(raw || {}) };
+  if (merged.provider === 'openai-compatible' && !raw?.defaultModel) merged.defaultModel = '';
+  for (const field of SENSITIVE_AI_KEYS) {
+    const disk = typeof merged[field] === 'string' ? merged[field] : '';
+    merged[field] = disk || getSecret(vaultKey(field)) || '';
   }
-  return out;
+  return normalizeAIModelSettings(merged);
 }
 
-function normalizeRecentCommandLaunchCounts(value: any): Record<string, number> {
-  if (!value || typeof value !== 'object') return {};
-  const normalized: Record<string, number> = {};
-  for (const [commandId, launchCount] of Object.entries(value as Record<string, any>)) {
-    const id = String(commandId || '').trim();
-    if (!id) continue;
-    const parsedCount = Number(launchCount);
-    if (!Number.isFinite(parsedCount) || parsedCount <= 0) continue;
-    normalized[id] = Math.floor(parsedCount);
-  }
-  return normalized;
-}
-
-// ─── Settings Location Pointer ────────────────────────────────────
-// A tiny pointer file in userData that records where settings.json
-// actually lives. Empty/missing → use the userData default. This is
-// a chicken-and-egg requirement: the location of settings.json
-// cannot itself be stored inside settings.json.
+// ─── Files ───────────────────────────────────────────────────────────
 
 const SETTINGS_FILENAME = 'settings.json';
-const LOCAL_SETTINGS_FILENAME = 'settings.local.json';
-const LOCATION_FILENAME = 'settings-location.json';
+// Per machine: absolute paths, TCC-bound grants, per-machine timing, and
+// state scripts write (commandMetadata). Each key has exactly one home on disk.
+const NEVER_SYNC = new Set(['customExtensionFolders', 'pinnedFiles', 'launcherBackgroundImagePath', 'fileSearchProtectedRootsEnabled',
+  'appUpdaterLastCheckedAt', 'updateBannerDismissedAt', 'updateBannerDismissedVersion', 'commandMetadata']);
 
-// Fields that must NEVER sync between Macs. They're routed to settings.local.json
-// on save and stripped from settings.json's payload — each piece of data has
-// exactly one home on disk. Reasons in code comments next to each entry below.
-const NEVER_SYNC: ReadonlySet<keyof AppSettings> = new Set<keyof AppSettings>([
-  // Absolute paths — won't resolve on the other Mac.
-  'customExtensionFolders',
-  'pinnedFiles',
-  'launcherBackgroundImagePath',
-  // Tied to a per-machine TCC (macOS file-access) permission grant.
-  'fileSearchProtectedRootsEnabled',
-  // Per-machine timing / dismissal state.
-  'appUpdaterLastCheckedAt',
-  'updateBannerDismissedAt',
-  'updateBannerDismissedVersion',
-  // Extensions write per-machine state (e.g. unread counts) here.
-  'commandMetadata',
-]);
-
-let settingsLocationCache: string | null | undefined = undefined; // undefined = not loaded
+let cache: AppSettings | null = null;
+let didMigrateAISecrets = false;
+// The last load could not read the synced file although it should exist
+// (iCloud-evicted, or a sync folder not yet delivered): writing it now would
+// overwrite the cloud copy with defaults.
+let loadDegraded = false;
+let locationCache: string | null | undefined;
 let lastSelfWriteMtimeMs = 0;
-function getLocalSettingsPath(): string {
-  return path.join(app.getPath('userData'), LOCAL_SETTINGS_FILENAME);
-}
 
-// ─── iCloud Drive coordination ─────────────────────────────────────
-// iCloud Drive's "Optimize Mac Storage" can evict the synced settings
-// file, replacing it with a tiny `.<basename>.icloud` placeholder.
-// Reading the path then either returns garbage or fails — and writing
-// defaults over the placeholder destroys the cloud copy.
-//
-// To avoid that, when we detect the settings file is in iCloud Drive
-// we shell out to a tiny Swift helper that wraps NSFileCoordinator's
-// coordinated read, which forces iCloud to materialize the file before
-// we touch it. For all other paths (Dropbox, Nextcloud, plain disk) we
-// skip the spawn entirely — those services don't evict.
-
-const MOBILE_DOCS_PREFIX = path.join(app.getPath('home'), 'Library', 'Mobile Documents');
-
-/**
- * Detect whether `targetPath` lives inside iCloud Drive (or a per-app
- * iCloud container). Resolves symlinks so users who symlink a sync
- * folder into iCloud are still detected. Cheap — just a stat + string
- * compare.
- */
-function isPathInICloud(targetPath: string): boolean {
-  if (process.platform !== 'darwin') return false;
-  const tryResolve = (p: string): string | null => {
-    try { return fs.realpathSync(p); } catch { return null; }
-  };
-  // Try the file first; if it doesn't exist (fresh sync target), fall
-  // back to the parent directory which always does.
-  const resolved = tryResolve(targetPath) ?? tryResolve(path.dirname(targetPath));
-  if (!resolved) return false;
-  return resolved === MOBILE_DOCS_PREFIX || resolved.startsWith(MOBILE_DOCS_PREFIX + path.sep);
-}
-
-/** Returns the path of the iCloud sentinel file iCloud writes when it
- *  evicts the real file. e.g. `.../settings.json` → `.../.settings.json.icloud`. */
-function getICloudSentinelPath(targetPath: string): string {
-  return path.join(path.dirname(targetPath), `.${path.basename(targetPath)}.icloud`);
-}
-
-/** True if iCloud has evicted the file (sentinel exists, real file may
- *  or may not be present in placeholder form). */
-function hasICloudSentinel(targetPath: string): boolean {
+const userDataFile = (name: string) => path.join(app.getPath('userData'), name);
+const readJson = (file: string): any => JSON.parse(fs.readFileSync(file, 'utf-8'));
+function readLocal(): Record<string, any> {
   try {
-    return fs.existsSync(getICloudSentinelPath(targetPath));
+    const parsed = readJson(userDataFile('settings.local.json'));
+    return isObject(parsed) ? parsed : {};
   } catch {
-    return false;
+    return {};
   }
-}
-
-export function settingsFileExistsOrICloudPlaceholder(targetPath: string): boolean {
-  try {
-    return fs.existsSync(targetPath) || hasICloudSentinel(targetPath);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * If `targetPath` lives in iCloud Drive, ask iCloud to materialize it
- * (download from the cloud, evict no longer applicable) before we read.
- * No-op for non-iCloud paths so Dropbox/Nextcloud/plain disk users pay
- * zero spawn overhead.
- *
- * Returns true iff materialization is *not needed* OR succeeded. Returns
- * false only when we tried to materialize and the helper failed — caller
- * can use that as a signal that the read is about to fail.
- *
- * Synchronous by design: settings reads at startup must complete before
- * the rest of the app runs. The 5-second timeout caps the worst case
- * if iCloud is offline.
- */
-function materializeICloudFileIfNeeded(targetPath: string): boolean {
-  if (!isPathInICloud(targetPath)) return true;
-  const binary = getNativeBinaryPath('settings-coordinator');
-  if (!fs.existsSync(binary)) {
-    console.warn(`[Settings] iCloud helper binary not found at ${binary}; skipping materialization. Run \`npm run build:native\`.`);
-    return true;
-  }
-  try {
-    const result = spawnSync(binary, [targetPath], {
-      timeout: 5000,
-      stdio: ['ignore', 'ignore', 'pipe'],
-    });
-    if (result.status === 0) return true;
-    const stderr = result.stderr?.toString().trim() || '(no stderr)';
-    const exitInfo = result.signal ? `signal ${result.signal}` : `exit ${result.status}`;
-    console.warn(`[Settings] iCloud materialization failed (${exitInfo}): ${stderr}`);
-    return false;
-  } catch (e: any) {
-    console.warn(`[Settings] iCloud materialization spawn failed: ${e?.message || e}`);
-    return false;
-  }
-}
-
-/**
- * Read the per-machine local-overrides file. Always at userData; never moves.
- * Missing/malformed file → empty object (no overrides).
- */
-function loadLocalSettings(): Partial<AppSettings> {
-  try {
-    const raw = fs.readFileSync(getLocalSettingsPath(), 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') return parsed as Partial<AppSettings>;
-  } catch {
-    // missing file is fine
-  }
-  return {};
-}
-
-function getSettingsLocationPath(): string {
-  return path.join(app.getPath('userData'), LOCATION_FILENAME);
-}
-
-function getDefaultSettingsDir(): string {
-  return app.getPath('userData');
-}
-
-export function getDefaultSettingsPath(): string {
-  return path.join(getDefaultSettingsDir(), SETTINGS_FILENAME);
-}
-
-export function loadSettingsLocation(): string | null {
-  if (settingsLocationCache !== undefined) return settingsLocationCache;
-  try {
-    const raw = fs.readFileSync(getSettingsLocationPath(), 'utf-8');
-    const parsed = JSON.parse(raw);
-    const candidate = typeof parsed?.path === 'string' ? parsed.path.trim() : '';
-    if (candidate && fs.existsSync(candidate)) {
-      settingsLocationCache = candidate;
-    } else {
-      if (candidate) {
-        console.warn(`settings-location: configured path missing, falling back to default: ${candidate}`);
-      }
-      settingsLocationCache = null;
-    }
-  } catch {
-    settingsLocationCache = null;
-  }
-  return settingsLocationCache ?? null;
-}
-
-function writeSettingsLocation(absoluteDir: string | null): void {
-  const target = getSettingsLocationPath();
-  if (absoluteDir) {
-    const payload = JSON.stringify({ path: absoluteDir }, null, 2);
-    fs.writeFileSync(target, payload);
-  } else {
-    try {
-      if (fs.existsSync(target)) fs.unlinkSync(target);
-    } catch (e) {
-      console.error('Failed to clear settings-location pointer:', e);
-    }
-  }
-  settingsLocationCache = absoluteDir;
-  // The degraded flag is keyed to the previous path; a location change
-  // invalidates it. The next loadSettings will re-evaluate against the
-  // new path.
-  settingsLoadDegraded = false;
-}
-
-function getSettingsPath(): string {
-  const configured = loadSettingsLocation();
-  if (configured) return path.join(configured, SETTINGS_FILENAME);
-  return getDefaultSettingsPath();
-}
-
-export function loadSettings(): AppSettings {
-  if (settingsCache) return { ...settingsCache };
-
-  const settingsPath = getSettingsPath();
-  // For iCloud paths, ask iCloud to materialize before we read.
-  // No-op for non-iCloud paths.
-  materializeICloudFileIfNeeded(settingsPath);
-
-  try {
-    const raw = fs.readFileSync(settingsPath, 'utf-8');
-    settingsLoadDegraded = false;
-    const parsedSync = JSON.parse(raw);
-    // Local-overrides file. Any key here wins over the synced file — both
-    // for NEVER_SYNC fields (which are routed here on save) and for any
-    // arbitrary keys a power user might add by hand.
-    const parsedLocal = loadLocalSettings();
-    const parsed: any = { ...parsedSync, ...parsedLocal };
-    const parsedHotkeys = removeRetiredCommandHotkeys(parsed.commandHotkeys || {});
-    const parsedAliases = { ...(parsed.commandAliases || {}) } as Record<string, any>;
-
-    const normalizedAliases: Record<string, string> = {};
-    for (const [commandId, aliasValue] of Object.entries(parsedAliases)) {
-      const normalizedCommandId = String(commandId || '').trim();
-      const normalizedAlias = String(aliasValue || '').trim();
-      if (!normalizedCommandId || !normalizedAlias) continue;
-      normalizedAliases[normalizedCommandId] = normalizedAlias;
-    }
-    settingsCache = {
-      globalShortcut: parsed.globalShortcut ?? DEFAULT_SETTINGS.globalShortcut,
-      openAtLogin: parsed.openAtLogin ?? DEFAULT_SETTINGS.openAtLogin,
-      disabledCommands: parsed.disabledCommands ?? DEFAULT_SETTINGS.disabledCommands,
-      enabledCommands: parsed.enabledCommands ?? DEFAULT_SETTINGS.enabledCommands,
-      searchApplicationsScope: Array.isArray(parsed.searchApplicationsScope) && parsed.searchApplicationsScope.length > 0
-        ? parsed.searchApplicationsScope
-        : DEFAULT_SETTINGS.searchApplicationsScope,
-      customExtensionFolders: Array.isArray(parsed.customExtensionFolders)
-        ? parsed.customExtensionFolders
-            .map((value: any) => String(value || '').trim())
-            .filter(Boolean)
-        : DEFAULT_SETTINGS.customExtensionFolders,
-      scriptCommandFolders: Array.isArray(parsed.scriptCommandFolders)
-        ? parsed.scriptCommandFolders
-            .map((value: any) => String(value || '').trim())
-            .filter(Boolean)
-        : DEFAULT_SETTINGS.scriptCommandFolders,
-      commandHotkeys: {
-        ...DEFAULT_SETTINGS.commandHotkeys,
-        ...parsedHotkeys,
-      },
-      commandAliases: {
-        ...DEFAULT_SETTINGS.commandAliases,
-        ...normalizedAliases,
-      },
-      pinnedCommands: parsed.pinnedCommands ?? DEFAULT_SETTINGS.pinnedCommands,
-      pinnedFiles: Array.isArray(parsed.pinnedFiles)
-        ? parsed.pinnedFiles
-            .map((value: any) => String(value || '').trim())
-            .filter(Boolean)
-        : DEFAULT_SETTINGS.pinnedFiles,
-      recentCommands: parsed.recentCommands ?? DEFAULT_SETTINGS.recentCommands,
-      recentCommandLaunchCounts: normalizeRecentCommandLaunchCounts(parsed.recentCommandLaunchCounts),
-      // Existing users with older settings should not be forced into onboarding.
-      hasSeenOnboarding:
-        parsed.hasSeenOnboarding ?? true,
-      fileSearchProtectedRootsEnabled:
-        parsed.fileSearchProtectedRootsEnabled ?? DEFAULT_SETTINGS.fileSearchProtectedRootsEnabled,
-      disableFileSearchResults: normalizeBoolean(
-        parsed.disableFileSearchResults,
-        DEFAULT_SETTINGS.disableFileSearchResults
-      ),
-      showMenuBarIcon: normalizeBoolean(
-        parsed.showMenuBarIcon,
-        DEFAULT_SETTINGS.showMenuBarIcon
-      ),
-      ai: hydrateAISettings(parsed.ai),
-      hyperKey: { ...DEFAULT_HYPER_KEY_SETTINGS, ...parsed.hyperKey },
-      commandMetadata: parsed.commandMetadata ?? {},
-      debugMode: parsed.debugMode ?? DEFAULT_SETTINGS.debugMode,
-      appLanguage: normalizeAppLanguage(parsed.appLanguage),
-      fontSize: normalizeFontSize(parsed.fontSize),
-      uiStyle: normalizeUiStyle(parsed.uiStyle),
-      baseColor: normalizeBaseColor(parsed.baseColor),
-      launcherBackgroundImagePath: normalizeLauncherBackgroundImagePath(parsed.launcherBackgroundImagePath),
-      launcherBackgroundImageEverywhere: normalizeBoolean(
-        parsed.launcherBackgroundImageEverywhere,
-        DEFAULT_SETTINGS.launcherBackgroundImageEverywhere
-      ),
-      launcherBackgroundImageBlurPercent: normalizePercentage(
-        parsed.launcherBackgroundImageBlurPercent,
-        DEFAULT_SETTINGS.launcherBackgroundImageBlurPercent
-      ),
-      launcherBackgroundImageOpacityPercent: normalizePercentage(
-        parsed.launcherBackgroundImageOpacityPercent,
-        DEFAULT_SETTINGS.launcherBackgroundImageOpacityPercent
-      ),
-      appUpdaterLastCheckedAt: Number.isFinite(Number(parsed.appUpdaterLastCheckedAt))
-        ? Math.max(0, Number(parsed.appUpdaterLastCheckedAt))
-        : DEFAULT_SETTINGS.appUpdaterLastCheckedAt,
-      updateBannerDismissedAt: Number.isFinite(Number(parsed.updateBannerDismissedAt))
-        ? Math.max(0, Number(parsed.updateBannerDismissedAt))
-        : undefined,
-      updateBannerDismissedVersion: typeof parsed.updateBannerDismissedVersion === 'string'
-        ? parsed.updateBannerDismissedVersion
-        : undefined,
-      launcherViewMode: (parsed.launcherViewMode === 'compact' ? 'compact' : 'expanded'),
-      navigationStyle: normalizeNavigationStyle(parsed.navigationStyle),
-      clipboardHistoryRetentionDays: normalizeClipboardHistoryRetentionDays(parsed.clipboardHistoryRetentionDays),
-      clipboardAppBlacklist: normalizeBundleIdList(parsed.clipboardAppBlacklist),
-      emojiPickerEnabled: typeof parsed.emojiPickerEnabled === 'boolean' ? parsed.emojiPickerEnabled : DEFAULT_SETTINGS.emojiPickerEnabled,
-      emojiPickerTriggerPrefix: typeof parsed.emojiPickerTriggerPrefix === 'string' && parsed.emojiPickerTriggerPrefix.length > 0
-        ? parsed.emojiPickerTriggerPrefix
-        : DEFAULT_SETTINGS.emojiPickerTriggerPrefix,
-      emojiPickerExcludedAppBundleIds: normalizeBundleIdList(parsed.emojiPickerExcludedAppBundleIds),
-      browserSearch: normalizeBrowserSearchSettings(parsed.browserSearch),
-      rootSearchRanking: normalizeRootSearchRanking(parsed.rootSearchRanking),
-      rootSearchAutocompleteEnabled: typeof parsed.rootSearchAutocompleteEnabled === 'boolean'
-        ? parsed.rootSearchAutocompleteEnabled
-        : DEFAULT_SETTINGS.rootSearchAutocompleteEnabled,
-      popToRootSearchTimeoutSeconds: normalizePopToRootSearchTimeoutSeconds(parsed.popToRootSearchTimeoutSeconds),
-      installedExtensions: normalizeInstalledExtensions(parsed.installedExtensions),
-      extensionUninstallTombstones: normalizeExtensionUninstallTombstones(parsed.extensionUninstallTombstones),
-      extensionPreferences: normalizeExtensionStorageMap(parsed.extensionPreferences),
-      extensionCommandPreferences: normalizeExtensionStorageMap(parsed.extensionCommandPreferences),
-      extensionCommandArguments: normalizeExtensionStorageMap(parsed.extensionCommandArguments),
-      autoQuitApps: Array.isArray(parsed.autoQuitApps) ? parsed.autoQuitApps : DEFAULT_SETTINGS.autoQuitApps,
-      autoQuitDefaultTimeoutSeconds: typeof parsed.autoQuitDefaultTimeoutSeconds === 'number' ? parsed.autoQuitDefaultTimeoutSeconds : DEFAULT_SETTINGS.autoQuitDefaultTimeoutSeconds,
-    };
-  } catch {
-    // settings.json missing or malformed (fresh install, sync not yet
-    // delivered, iCloud evicted, etc.). Still honor settings.local.json
-    // so the user's per-machine fields aren't wiped just because the
-    // synced file is briefly absent.
-    settingsCache = { ...DEFAULT_SETTINGS, ...loadLocalSettings() };
-    // Decide whether the missing/unreadable file represents a genuine
-    // empty-state (fresh install at the default location) or a sync
-    // delivery gap that we must not paper over with defaults:
-    //   - iCloud + sentinel present → evicted; cloud copy is real.
-    //   - Custom sync location configured → relocateSettingsFile always
-    //     writes settings.json into the target before pointing at it,
-    //     so its later absence means the cloud client hasn't delivered
-    //     (or was uninstalled/replaced). Block writes so we don't
-    //     clobber the synced copy with defaults.
-    //   - Default userData path → no file means fresh install; defaults
-    //     are correct.
-    const inICloudWithSentinel = isPathInICloud(settingsPath) && hasICloudSentinel(settingsPath);
-    const usingCustomSyncLocation = loadSettingsLocation() !== null;
-    settingsLoadDegraded = inICloudWithSentinel || usingCustomSyncLocation;
-    if (inICloudWithSentinel) {
-      console.warn(`[Settings] iCloud-evicted settings could not be materialized at ${settingsPath}; writes to the synced file are blocked until iCloud delivers the bytes.`);
-    } else if (usingCustomSyncLocation) {
-      console.warn(`[Settings] Configured sync location at ${settingsPath} has no readable settings.json; writes are blocked until the sync client delivers the file.`);
-    }
-  }
-
-  migrateAISecretsToVaultIfNeeded();
-  return { ...settingsCache };
-}
-
-/**
- * One-shot migration: lift any plain-text AI keys out of settings.json into
- * the safe-storage vault. Disk plaintext is only redacted *per field* once
- * we've confirmed the vault write succeeded — a failed vault write must not
- * destroy the only durable copy of the user's key. Any field whose vault
- * write fails stays as plaintext on disk and will be retried next launch.
- *
- * If disk plaintext differs from vault for a field, disk wins and overwrites
- * vault (downgrade-then-upgrade conflict resolution).
- *
- * The in-memory `settingsCache` keeps the decrypted values so runtime
- * behaviour is unchanged.
- */
-function migrateAISecretsToVaultIfNeeded(): void {
-  if (didMigrateAISecrets) return;
-  didMigrateAISecrets = true;
-  if (!settingsCache) return;
-
-  const diskValues = readSensitiveAIKeysFromDisk();
-  const safelyRedactable = new Set<SensitiveAIKey>();
-  let needsRedaction = false;
-
-  for (const field of SENSITIVE_AI_KEYS) {
-    const fromDisk = diskValues[field] || '';
-    if (!fromDisk) continue;
-    needsRedaction = true;
-    const fromVault = getSecret(aiVaultKey(field));
-    if (fromDisk === fromVault) {
-      // Already consistent — safe to redact disk without another vault write.
-      safelyRedactable.add(field);
-      continue;
-    }
-    // Disk plaintext is authoritative (newer or first-time migration).
-    if (setSecret(aiVaultKey(field), fromDisk)) {
-      settingsCache.ai[field] = fromDisk;
-      safelyRedactable.add(field);
-    } else {
-      console.warn(`safe-storage: vault write failed for ai.${field}; leaving plaintext on disk.`);
-    }
-  }
-
-  if (needsRedaction && safelyRedactable.size > 0) {
-    redactSensitiveAIKeysOnDisk(safelyRedactable);
-  }
-}
-
-function readSensitiveAIKeysFromDisk(): Partial<Record<SensitiveAIKey, string>> {
-  const out: Partial<Record<SensitiveAIKey, string>> = {};
-  try {
-    const parsed = JSON.parse(fs.readFileSync(getSettingsPath(), 'utf-8'));
-    for (const field of SENSITIVE_AI_KEYS) {
-      const value = parsed?.ai?.[field];
-      if (typeof value === 'string' && value.length > 0) out[field] = value;
-    }
-  } catch {
-    // missing or malformed file — nothing to migrate
-  }
-  return out;
-}
-
-/**
- * Rewrite settings.json with the given sensitive fields blanked out. Reads
- * the current file as-is (rather than serialising `settingsCache`) so we
- * never overwrite unrelated fields written by a concurrent process.
- */
-function redactSensitiveAIKeysOnDisk(fields: Set<SensitiveAIKey>): void {
-  if (fields.size === 0) return;
-  let parsed: any;
-  try {
-    parsed = JSON.parse(fs.readFileSync(getSettingsPath(), 'utf-8'));
-  } catch {
-    return;
-  }
-  if (!parsed || typeof parsed !== 'object') return;
-  parsed.ai = parsed.ai || {};
-  for (const field of fields) parsed.ai[field] = '';
-  try {
-    const target = getSettingsPath();
-    fs.writeFileSync(target, JSON.stringify(parsed, null, 2));
-    try {
-      lastSelfWriteMtimeMs = fs.statSync(target).mtimeMs;
-    } catch {
-      // best-effort
-    }
-  } catch (e) {
-    console.error('Failed to redact sensitive keys on disk:', e);
-  }
-}
-
-/**
- * Write settings to disk, splitting NEVER_SYNC fields into a separate
- * per-machine file. Sensitive AI fields whose vault writes succeeded
- * (`safelyRedactable`) are blanked on disk; any others retain their
- * plaintext value as a durable fallback.
- *
- * On-disk shape:
- *   settings.json       – everything EXCEPT NEVER_SYNC keys (the synced file)
- *   settings.local.json – ONLY NEVER_SYNC keys (always at userData)
- *
- * Each piece of data has exactly one home. Inspecting either file shows
- * exactly what belongs there.
- */
-interface PersistSettingsOptions {
-  throwOnSyncedWriteFailure?: boolean;
-}
-
-function persistSettingsToDisk(
-  settings: AppSettings,
-  safelyRedactable: Set<SensitiveAIKey>,
-  options: PersistSettingsOptions = {}
-): void {
-  const onDisk: AppSettings = {
-    ...settings,
-    ai: { ...settings.ai },
-  };
-  for (const field of SENSITIVE_AI_KEYS) {
-    if (safelyRedactable.has(field)) onDisk.ai[field] = '';
-  }
-
-  const syncedOnDisk: Record<string, unknown> = { ...onDisk };
-  const localOnDisk: Record<string, unknown> = {};
-  for (const key of NEVER_SYNC) {
-    if (key in syncedOnDisk) {
-      const value = (syncedOnDisk as Record<string, unknown>)[key];
-      if (value !== undefined) {
-        localOnDisk[key] = value;
-      }
-      delete syncedOnDisk[key];
-    }
-  }
-
-  // Refuse to write the synced file when the last load fell back to
-  // defaults because the synced source wasn't readable (iCloud-evicted,
-  // or a configured sync folder whose settings.json hadn't been
-  // delivered yet). Writing now would propagate (mostly) default values
-  // to every other Mac on this sync account and silently overwrite the
-  // cloud copy. The local file is fine to keep updating — it's
-  // per-machine and never evicted.
-  if (settingsLoadDegraded) {
-    const message = '[Settings] Refusing to write synced settings.json — last load was degraded (sync source unreadable). Local overrides will still be saved.';
-    console.warn(message);
-    if (options.throwOnSyncedWriteFailure) {
-      throw new Error(message);
-    }
-  } else {
-    try {
-      const target = getSettingsPath();
-      writeFileAtomic(target, JSON.stringify(syncedOnDisk, null, 2));
-      try {
-        lastSelfWriteMtimeMs = fs.statSync(target).mtimeMs;
-      } catch {
-        // best-effort — watcher will simply not skip this write
-      }
-    } catch (e) {
-      console.error('Failed to save settings:', e);
-      if (options.throwOnSyncedWriteFailure) {
-        throw e;
-      }
-    }
-  }
-
-  try {
-    writeFileAtomic(getLocalSettingsPath(), JSON.stringify(localOnDisk, null, 2));
-  } catch (e) {
-    console.error('Failed to save local settings:', e);
-  }
-}
-
-interface SaveSettingsOptions {
-  throwOnSyncedWriteFailure?: boolean;
-}
-
-function saveSettingsInternal(
-  patch: Partial<AppSettings>,
-  options: SaveSettingsOptions = {}
-): AppSettings {
-  const current = loadSettings();
-  if (patch.ai) patch = { ...patch, ai: normalizeAIModelSettings({ ...current.ai, ...patch.ai }) };
-  patch = { ...patch, commandHotkeys: removeRetiredCommandHotkeys(patch.commandHotkeys ?? current.commandHotkeys) };
-  const updated = {
-    ...current,
-    ...patch,
-    customExtensionFolders: Array.isArray(patch.customExtensionFolders ?? current.customExtensionFolders)
-      ? (patch.customExtensionFolders ?? current.customExtensionFolders)
-          .map((value: any) => String(value || '').trim())
-          .filter(Boolean)
-      : [],
-    scriptCommandFolders: Array.isArray(patch.scriptCommandFolders ?? current.scriptCommandFolders)
-      ? (patch.scriptCommandFolders ?? current.scriptCommandFolders)
-          .map((value: any) => String(value || '').trim())
-          .filter(Boolean)
-      : [],
-    appLanguage: normalizeAppLanguage(patch.appLanguage ?? current.appLanguage),
-    launcherBackgroundImagePath: normalizeLauncherBackgroundImagePath(
-      patch.launcherBackgroundImagePath ?? current.launcherBackgroundImagePath
-    ),
-    launcherBackgroundImageEverywhere: normalizeBoolean(
-      patch.launcherBackgroundImageEverywhere ?? current.launcherBackgroundImageEverywhere,
-      current.launcherBackgroundImageEverywhere
-    ),
-    launcherBackgroundImageBlurPercent: normalizePercentage(
-      patch.launcherBackgroundImageBlurPercent ?? current.launcherBackgroundImageBlurPercent,
-      current.launcherBackgroundImageBlurPercent
-    ),
-    launcherBackgroundImageOpacityPercent: normalizePercentage(
-      patch.launcherBackgroundImageOpacityPercent ?? current.launcherBackgroundImageOpacityPercent,
-      current.launcherBackgroundImageOpacityPercent
-    ),
-    clipboardHistoryRetentionDays: normalizeClipboardHistoryRetentionDays(
-      'clipboardHistoryRetentionDays' in patch
-        ? patch.clipboardHistoryRetentionDays
-        : current.clipboardHistoryRetentionDays
-    ),
-    clipboardAppBlacklist: normalizeBundleIdList(
-      'clipboardAppBlacklist' in patch
-        ? patch.clipboardAppBlacklist
-        : current.clipboardAppBlacklist
-    ),
-    emojiPickerEnabled: typeof (patch.emojiPickerEnabled ?? current.emojiPickerEnabled) === 'boolean'
-      ? (patch.emojiPickerEnabled ?? current.emojiPickerEnabled)!
-      : DEFAULT_SETTINGS.emojiPickerEnabled,
-    emojiPickerTriggerPrefix: typeof (patch.emojiPickerTriggerPrefix ?? current.emojiPickerTriggerPrefix) === 'string'
-      && (patch.emojiPickerTriggerPrefix ?? current.emojiPickerTriggerPrefix)!.length > 0
-      ? (patch.emojiPickerTriggerPrefix ?? current.emojiPickerTriggerPrefix)!
-      : DEFAULT_SETTINGS.emojiPickerTriggerPrefix,
-    emojiPickerExcludedAppBundleIds: normalizeBundleIdList(
-      'emojiPickerExcludedAppBundleIds' in patch
-        ? patch.emojiPickerExcludedAppBundleIds
-        : current.emojiPickerExcludedAppBundleIds
-    ),
-    browserSearch: normalizeBrowserSearchSettings(
-      'browserSearch' in patch ? patch.browserSearch : current.browserSearch
-    ),
-    rootSearchRanking: normalizeRootSearchRanking(
-      'rootSearchRanking' in patch ? patch.rootSearchRanking : current.rootSearchRanking
-    ),
-    rootSearchAutocompleteEnabled: typeof patch.rootSearchAutocompleteEnabled === 'boolean'
-      ? patch.rootSearchAutocompleteEnabled
-      : current.rootSearchAutocompleteEnabled,
-    popToRootSearchTimeoutSeconds: normalizePopToRootSearchTimeoutSeconds(
-      'popToRootSearchTimeoutSeconds' in patch
-        ? patch.popToRootSearchTimeoutSeconds
-        : current.popToRootSearchTimeoutSeconds
-    ),
-    installedExtensions: normalizeInstalledExtensions(
-      'installedExtensions' in patch ? patch.installedExtensions : current.installedExtensions
-    ),
-    extensionUninstallTombstones: normalizeExtensionUninstallTombstones(
-      'extensionUninstallTombstones' in patch
-        ? patch.extensionUninstallTombstones
-        : current.extensionUninstallTombstones
-    ),
-    extensionPreferences: normalizeExtensionStorageMap(
-      'extensionPreferences' in patch ? patch.extensionPreferences : current.extensionPreferences
-    ),
-    extensionCommandPreferences: normalizeExtensionStorageMap(
-      'extensionCommandPreferences' in patch
-        ? patch.extensionCommandPreferences
-        : current.extensionCommandPreferences
-    ),
-    extensionCommandArguments: normalizeExtensionStorageMap(
-      'extensionCommandArguments' in patch
-        ? patch.extensionCommandArguments
-        : current.extensionCommandArguments
-    ),
-  };
-
-  const safelyRedactable = new Set<SensitiveAIKey>();
-  for (const field of SENSITIVE_AI_KEYS) {
-    if (setSecret(aiVaultKey(field), updated.ai[field] || '')) {
-      safelyRedactable.add(field);
-    } else {
-      console.warn(`safe-storage: vault write failed for ai.${field}; keeping plaintext on disk.`);
-    }
-  }
-
-  persistSettingsToDisk(updated, safelyRedactable, {
-    throwOnSyncedWriteFailure: options.throwOnSyncedWriteFailure,
-  });
-
-  settingsCache = updated;
-  return { ...updated };
-}
-
-export function saveSettings(patch: Partial<AppSettings>): AppSettings {
-  return saveSettingsInternal(patch);
-}
-
-export function resetSettingsCache(): void {
-  settingsCache = null;
-}
-
-// ─── Settings File Relocation ─────────────────────────────────────
-// Lets the user point settings.json at any directory (typically a
-// Dropbox / iCloud Drive folder). The directory containing the file
-// is what's stored in the pointer file; the filename is fixed.
-
-export type RelocateMode = 'move' | 'adopt' | 'replace';
-
-export interface RelocateResult {
-  ok: boolean;
-  settings?: AppSettings;
-  /** Resolved settings.json path after relocation. */
-  path?: string;
-  /** Error message suitable for display. */
-  error?: string;
 }
 
 function writeFileAtomic(target: string, contents: string): void {
@@ -1636,423 +464,351 @@ function writeFileAtomic(target: string, contents: string): void {
   fs.renameSync(tmp, target);
 }
 
+function writeSynced(contents: object): void {
+  const target = getSettingsPath();
+  writeFileAtomic(target, JSON.stringify(contents, null, 2));
+  try { lastSelfWriteMtimeMs = fs.statSync(target).mtimeMs; } catch {}
+}
+
+// ─── iCloud Drive ────────────────────────────────────────────────────
+// "Optimize Mac Storage" can replace the file with a `.<name>.icloud`
+// placeholder. A coordinated read (native helper around NSFileCoordinator)
+// makes iCloud download it first; other sync services do not evict.
+
+function isInICloud(target: string): boolean {
+  if (process.platform !== 'darwin') return false;
+  const prefix = path.join(app.getPath('home'), 'Library', 'Mobile Documents');
+  let resolved = '';
+  for (const candidate of [target, path.dirname(target)]) {
+    try { resolved = fs.realpathSync(candidate); break; } catch {}
+  }
+  return resolved === prefix || resolved.startsWith(prefix + path.sep);
+}
+
+const hasICloudSentinel = (target: string) => fs.existsSync(path.join(path.dirname(target), `.${path.basename(target)}.icloud`));
+
+export function settingsFileExistsOrICloudPlaceholder(target: string): boolean {
+  try { return fs.existsSync(target) || hasICloudSentinel(target); } catch { return false; }
+}
+
+/** False only when materialization was needed and failed (5 s cap if offline). */
+function materializeICloudFile(target: string): boolean {
+  if (!isInICloud(target)) return true;
+  const binary = getNativeBinaryPath('settings-coordinator');
+  if (!fs.existsSync(binary)) {
+    console.warn(`[Settings] iCloud helper binary not found at ${binary}; skipping materialization. Run \`npm run build:native\`.`);
+    return true;
+  }
+  try {
+    const result = spawnSync(binary, [target], { timeout: 5000, stdio: ['ignore', 'ignore', 'pipe'] });
+    if (result.status === 0) return true;
+    console.warn(`[Settings] iCloud materialization failed (${result.signal ? `signal ${result.signal}` : `exit ${result.status}`}): ${result.stderr?.toString().trim() || '(no stderr)'}`);
+  } catch (error: any) {
+    console.warn(`[Settings] iCloud materialization spawn failed: ${error?.message || error}`);
+  }
+  return false;
+}
+
+// ─── Location pointer ────────────────────────────────────────────────
+// Where settings.json lives cannot be stored inside settings.json, so a small
+// pointer file in userData records a custom folder.
+
+export const getDefaultSettingsPath = () => userDataFile(SETTINGS_FILENAME);
+
+export function loadSettingsLocation(): string | null {
+  if (locationCache !== undefined) return locationCache;
+  locationCache = null;
+  try {
+    const configured = String(readJson(userDataFile('settings-location.json'))?.path || '').trim();
+    if (configured && fs.existsSync(configured)) locationCache = configured;
+    else if (configured) console.warn(`settings-location: configured path missing, falling back to default: ${configured}`);
+  } catch {}
+  return locationCache;
+}
+
+function writeSettingsLocation(dir: string | null): void {
+  const pointer = userDataFile('settings-location.json');
+  if (dir) fs.writeFileSync(pointer, JSON.stringify({ path: dir }, null, 2));
+  else try { if (fs.existsSync(pointer)) fs.unlinkSync(pointer); } catch (error) { console.error('Failed to clear settings-location pointer:', error); }
+  locationCache = dir;
+  loadDegraded = false;
+}
+
+function getSettingsPath(): string {
+  const configured = loadSettingsLocation();
+  return configured ? path.join(configured, SETTINGS_FILENAME) : getDefaultSettingsPath();
+}
+
+// ─── Load and save ───────────────────────────────────────────────────
+
+export function loadSettings(): AppSettings {
+  if (cache) return { ...cache };
+  const settingsPath = getSettingsPath();
+  materializeICloudFile(settingsPath);
+  try {
+    // Local overrides win, for NEVER_SYNC keys and anything added by hand.
+    const raw = { ...readJson(settingsPath), ...readLocal() };
+    cache = normalize(raw, hydrateAI(raw.ai));
+    loadDegraded = false;
+  } catch {
+    // Missing or malformed. At the default location that is a fresh install;
+    // an evicted iCloud file or a configured sync folder that lost its file is
+    // a delivery gap, so block synced writes until it arrives.
+    cache = { ...DEFAULT_SETTINGS, ...readLocal() } as AppSettings;
+    const evicted = isInICloud(settingsPath) && hasICloudSentinel(settingsPath);
+    loadDegraded = evicted || loadSettingsLocation() !== null;
+    if (loadDegraded) console.warn(`[Settings] ${evicted ? 'iCloud-evicted settings could not be materialized' : 'Configured sync location has no readable settings.json'} at ${settingsPath}; writes to the synced file are blocked until it is delivered.`);
+  }
+  migrateAISecrets();
+  return { ...cache };
+}
+
 /**
- * Relocate the settings file to a different directory.
- *
- *   move  – write current in-memory settings into an empty targetDir, update pointer,
- *           then delete the old file. Order matters: a crash mid-flight
- *           leaves both copies rather than zero. Refuses to overwrite an
- *           existing settings.json or iCloud placeholder.
- *   adopt – validate that targetDir already contains a parseable settings.json,
- *           update the pointer, then re-load so cache reflects the adopted file.
- *   replace – same write path as move, but explicitly allowed to overwrite an
- *           existing settings.json or iCloud placeholder after user confirmation.
+ * Lift plain-text AI keys from settings.json into the vault once per load.
+ * A field is blanked on disk only after its vault write succeeded, so a failed
+ * write never destroys the only durable copy; it is retried next launch.
  */
+function migrateAISecrets(): void {
+  if (didMigrateAISecrets || !cache) return;
+  didMigrateAISecrets = true;
+  let disk: any;
+  try { disk = readJson(getSettingsPath()); } catch { return; }
+  const redactable = SENSITIVE_AI_KEYS.filter((field) => {
+    const value = disk?.ai?.[field];
+    if (typeof value !== 'string' || !value) return false;
+    if (value === getSecret(vaultKey(field))) return true;
+    if (setSecret(vaultKey(field), value)) return (cache!.ai[field] = value), true;
+    console.warn(`safe-storage: vault write failed for ai.${field}; leaving plaintext on disk.`);
+    return false;
+  });
+  if (!redactable.length) return;
+  // Rewrite the file as read, not the cache, to keep unrelated concurrent edits.
+  for (const field of redactable) disk.ai[field] = '';
+  try { writeSynced(disk); } catch (error) { console.error('Failed to redact sensitive keys on disk:', error); }
+}
+
+function saveInternal(patch: Partial<AppSettings>, throwOnSyncedWriteFailure = false): AppSettings {
+  const current = loadSettings();
+  // Saved keys are taken as given (an emptied key must stay empty), not re-read from the vault.
+  const updated = normalize({ ...current, ...patch }, patch.ai ? normalizeAIModelSettings({ ...current.ai, ...patch.ai }) : current.ai);
+  // Keys whose vault write failed keep their plaintext on disk as the fallback.
+  const ai: Record<string, unknown> = { ...updated.ai };
+  for (const field of SENSITIVE_AI_KEYS) {
+    if (setSecret(vaultKey(field), updated.ai[field] || '')) ai[field] = '';
+    else console.warn(`safe-storage: vault write failed for ai.${field}; keeping plaintext on disk.`);
+  }
+  const synced: Record<string, unknown> = { ...updated, ai };
+  const local: Record<string, unknown> = {};
+  for (const key of NEVER_SYNC) {
+    if (synced[key] !== undefined) local[key] = synced[key];
+    delete synced[key];
+  }
+  if (loadDegraded) {
+    const message = '[Settings] Refusing to write synced settings.json — last load was degraded (sync source unreadable). Local overrides will still be saved.';
+    console.warn(message);
+    if (throwOnSyncedWriteFailure) throw new Error(message);
+  } else {
+    try {
+      writeSynced(synced);
+    } catch (error) {
+      console.error('Failed to save settings:', error);
+      if (throwOnSyncedWriteFailure) throw error;
+    }
+  }
+  try { writeFileAtomic(userDataFile('settings.local.json'), JSON.stringify(local, null, 2)); } catch (error) { console.error('Failed to save local settings:', error); }
+  cache = updated;
+  return { ...updated };
+}
+
+export const saveSettings = (patch: Partial<AppSettings>) => saveInternal(patch);
+
+// ─── Relocation ──────────────────────────────────────────────────────
+// move: write current settings into an empty folder, repoint, then delete the
+//   old file (a crash leaves two copies, never zero).
+// adopt: repoint to the folder's existing settings.json.
+// replace: like move, but overwrite the folder's file after confirmation.
+
+export type RelocateMode = 'move' | 'adopt' | 'replace';
+type RelocateResult = { ok: boolean; settings?: AppSettings; path?: string; error?: string };
+const DEGRADED_ERROR = 'Settings could not be read from the current sync location — the file appears to be missing or undelivered. Make sure the sync client is online and settings.json has finished syncing, then try again.';
+
+function reloadFrom(dir: string | null): AppSettings {
+  writeSettingsLocation(dir);
+  cache = null;
+  didMigrateAISecrets = false;
+  return loadSettings();
+}
+
+/** Write the current settings through `dir` (null = default); roll the pointer back on failure. */
+function rewriteAt(dir: string | null, failure: string): RelocateResult | null {
+  const current = loadSettings();
+  if (loadDegraded) return { ok: false, error: DEGRADED_ERROR };
+  const previous = locationCache ?? null;
+  try {
+    writeSettingsLocation(dir);
+    saveInternal(current, true);
+    return null;
+  } catch (error: any) {
+    try { writeSettingsLocation(previous); } catch {}
+    return { ok: false, error: `${failure}: ${error?.message || error}` };
+  }
+}
+
 export function relocateSettingsFile(targetDir: string, mode: RelocateMode): RelocateResult {
   const dir = String(targetDir || '').trim();
   if (!dir) return { ok: false, error: 'No folder selected.' };
-
-  let stat: fs.Stats;
   try {
-    stat = fs.statSync(dir);
-  } catch (e: any) {
-    return { ok: false, error: `Folder is not accessible: ${e?.message || e}` };
+    if (!fs.statSync(dir).isDirectory()) return { ok: false, error: 'Selected path is not a folder.' };
+  } catch (error: any) {
+    return { ok: false, error: `Folder is not accessible: ${error?.message || error}` };
   }
-  if (!stat.isDirectory()) {
-    return { ok: false, error: 'Selected path is not a folder.' };
-  }
-  // Test writability up front so we surface permission errors before
-  // touching the live settings file.
-  try {
-    fs.accessSync(dir, fs.constants.W_OK);
-  } catch {
-    return { ok: false, error: 'Folder is not writable.' };
-  }
-
+  try { fs.accessSync(dir, fs.constants.W_OK); } catch { return { ok: false, error: 'Folder is not writable.' }; }
   const oldPath = getSettingsPath();
   const newPath = path.join(dir, SETTINGS_FILENAME);
-
-  if (path.resolve(oldPath) === path.resolve(newPath)) {
-    return { ok: true, settings: loadSettings(), path: newPath };
-  }
+  if (path.resolve(oldPath) === path.resolve(newPath)) return { ok: true, settings: loadSettings(), path: newPath };
 
   if (mode === 'adopt') {
-    if (!materializeICloudFileIfNeeded(newPath)) {
-      return { ok: false, error: 'Could not download settings.json from iCloud. Make sure iCloud Drive is online, then try again.' };
-    }
+    if (!materializeICloudFile(newPath)) return { ok: false, error: 'Could not download settings.json from iCloud. Make sure iCloud Drive is online, then try again.' };
     let raw: string;
-    try {
-      raw = fs.readFileSync(newPath, 'utf-8');
-    } catch (e: any) {
-      return { ok: false, error: `Could not read settings.json in this folder: ${e?.message || e}` };
-    }
-    try {
-      JSON.parse(raw);
-    } catch (e: any) {
-      return { ok: false, error: `settings.json in this folder is not valid JSON: ${e?.message || e}` };
-    }
-    writeSettingsLocation(dir);
-    settingsCache = null;
-    didMigrateAISecrets = false;
-    const adopted = loadSettings();
+    try { raw = fs.readFileSync(newPath, 'utf-8'); } catch (error: any) { return { ok: false, error: `Could not read settings.json in this folder: ${error?.message || error}` }; }
+    try { JSON.parse(raw); } catch (error: any) { return { ok: false, error: `settings.json in this folder is not valid JSON: ${error?.message || error}` }; }
+    const adopted = reloadFrom(dir);
     rearmSettingsWatcher();
     return { ok: true, settings: adopted, path: newPath };
   }
-
   if (mode === 'move' && settingsFileExistsOrICloudPlaceholder(newPath)) {
     return { ok: false, error: 'This folder already contains settings.json. Choose whether to use it or replace it.' };
   }
-
-  // mode === 'move' | 'replace'
-  const current = loadSettings();
-  // If the source load was degraded (iCloud-evicted, or a configured
-  // sync folder whose settings.json hasn't been delivered yet),
-  // `current` is DEFAULT_SETTINGS plus local overrides — not the
-  // user's actual data. Proceeding would write defaults to the new
-  // location and (in 'move') unlink the source, silently destroying
-  // the synced copy.
-  if (settingsLoadDegraded) {
-    return {
-      ok: false,
-      error: 'Settings could not be read from the current sync location — the file appears to be missing or undelivered. Make sure the sync client is online and settings.json has finished syncing, then try again.',
-    };
-  }
-  // Use the same on-disk shape `persistSettingsToDisk` produces so the
-  // sensitive-key redaction stays consistent. Easiest way: write through
-  // the existing pipeline by temporarily flipping the configured path.
-  const previousLocation = settingsLocationCache;
-  try {
-    writeSettingsLocation(dir);
-    // Re-persist current settings into the new location.
-    saveSettingsInternal({ ...current }, { throwOnSyncedWriteFailure: true });
-  } catch (e: any) {
-    // Roll back the pointer if the write failed.
-    settingsLocationCache = previousLocation;
-    try {
-      writeSettingsLocation(previousLocation || null);
-    } catch {
-      // ignore
-    }
-    return { ok: false, error: `Failed to write settings to new folder: ${e?.message || e}` };
-  }
-
-  // Delete the old file last. Failure here is non-fatal: settings live
-  // in the new location; the orphan can be cleaned up manually.
-  try {
-    if (fs.existsSync(oldPath) && path.resolve(oldPath) !== path.resolve(newPath)) {
-      fs.unlinkSync(oldPath);
-    }
-  } catch (e) {
-    console.warn('Failed to delete old settings file after move:', e);
-  }
-
+  const failed = rewriteAt(dir, 'Failed to write settings to new folder');
+  if (failed) return failed;
+  // Last, and not fatal: the settings already live in the new folder.
+  try { if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath); } catch (error) { console.warn('Failed to delete old settings file after move:', error); }
   rearmSettingsWatcher();
   return { ok: true, settings: loadSettings(), path: newPath };
 }
 
-/**
- * Move settings back to the userData default location. Symmetric with
- * relocateSettingsFile('move'). The synced copy in the previous folder
- * is left in place — we never silently delete user data outside our
- * own data directory.
- */
+/** Move settings back to userData. The copy in the sync folder stays: data outside userData is never deleted automatically. */
 export function resetSettingsLocation(): RelocateResult {
-  const configured = loadSettingsLocation();
-  if (!configured) {
-    return { ok: true, settings: loadSettings(), path: getSettingsPath() };
+  if (loadSettingsLocation()) {
+    const failed = rewriteAt(null, 'Failed to write settings to default location');
+    if (failed) return failed;
+    rearmSettingsWatcher();
   }
-  const oldPath = getSettingsPath();
-  const current = loadSettings();
-  // Same guard as relocateSettingsFile: a degraded load means we'd be
-  // writing DEFAULT_SETTINGS to userData and abandoning the synced
-  // copy in the configured sync folder.
-  if (settingsLoadDegraded) {
-    return {
-      ok: false,
-      error: 'Settings could not be read from the current sync location — the file appears to be missing or undelivered. Make sure the sync client is online and settings.json has finished syncing, then try again.',
-    };
-  }
-  try {
-    writeSettingsLocation(null);
-    saveSettingsInternal({ ...current }, { throwOnSyncedWriteFailure: true });
-  } catch (e: any) {
-    // Roll back
-    writeSettingsLocation(configured);
-    return { ok: false, error: `Failed to write settings to default location: ${e?.message || e}` };
-  }
-  // Don't touch the synced copy at oldPath — user data outside our
-  // userData folder is off-limits for automatic deletion.
-  void oldPath;
-  rearmSettingsWatcher();
   return { ok: true, settings: loadSettings(), path: getSettingsPath() };
 }
 
-// ─── Settings File Watcher ─────────────────────────────────────────
-// Reloads in-memory settings and broadcasts to all renderer windows
-// when the settings file changes on disk (typically because a cloud
-// sync client wrote a copy from another machine).
+// ─── Watcher ─────────────────────────────────────────────────────────
+// Reload and broadcast when a sync client rewrites settings.json from another
+// Mac. The parent directory is watched: clients replace the file by rename,
+// which detaches an inode watch.
 
-type SettingsBroadcastFn = (settings: AppSettings) => void;
-let broadcastSettingsUpdated: SettingsBroadcastFn | null = null;
-type ExternalSettingsChangeFn = (settings: AppSettings) => void;
-let externalSettingsChangeHandler: ExternalSettingsChangeFn | null = null;
-let activeSettingsWatcher: fs.FSWatcher | null = null;
+let broadcaster: ((settings: AppSettings) => void) | null = null;
+let externalChangeHandler: ((settings: AppSettings) => void) | null = null;
+let watcher: fs.FSWatcher | null = null;
 let watcherPath = '';
-let watcherDebounceTimer: NodeJS.Timeout | null = null;
-let watcherReattachTimer: NodeJS.Timeout | null = null;
-let watcherReattachAttempts = 0;
-const WATCHER_DEBOUNCE_MS = 400;
-const WATCHER_REATTACH_MAX_ATTEMPTS = 10;
+let debounceTimer: NodeJS.Timeout | null = null;
+let reattachTimer: NodeJS.Timeout | null = null;
+let reattachAttempts = 0;
 
-export function setSettingsBroadcaster(fn: SettingsBroadcastFn | null): void {
-  broadcastSettingsUpdated = fn;
-}
+export function setSettingsBroadcaster(fn: typeof broadcaster): void { broadcaster = fn; }
+/** Runs after external changes only, to re-apply startup side effects such as hotkeys. */
+export function setExternalSettingsChangeHandler(fn: typeof externalChangeHandler): void { externalChangeHandler = fn; }
 
-// Fires only when the on-disk settings file changed externally (cloud sync
-// from another Mac), after the in-memory cache has been refreshed. Lets the
-// main process re-run side effects that were originally wired up at startup —
-// hotkey registration, extension reconciliation, etc. In-app saves bypass
-// this because handleWatcherEvent skips writes we just made ourselves.
-export function setExternalSettingsChangeHandler(fn: ExternalSettingsChangeFn | null): void {
-  externalSettingsChangeHandler = fn;
-}
-
-function clearWatcherTimers(): void {
-  if (watcherDebounceTimer) {
-    clearTimeout(watcherDebounceTimer);
-    watcherDebounceTimer = null;
-  }
-  if (watcherReattachTimer) {
-    clearTimeout(watcherReattachTimer);
-    watcherReattachTimer = null;
-  }
-}
-
-function handleWatcherEvent(): void {
-  const target = watcherPath;
-  if (!target) return;
+function onWatcherEvent(): void {
   let mtimeMs = 0;
-  try {
-    mtimeMs = fs.statSync(target).mtimeMs;
-  } catch {
-    // file briefly missing during cloud rewrite — let debounce + reattach handle it
-  }
-  // Skip writes we just made ourselves. Allow a tiny tolerance for fs jitter.
+  try { mtimeMs = fs.statSync(watcherPath).mtimeMs; } catch {}
+  // Our own write (with a little fs jitter).
   if (mtimeMs && Math.abs(mtimeMs - lastSelfWriteMtimeMs) < 2) return;
-  if (watcherDebounceTimer) clearTimeout(watcherDebounceTimer);
-  watcherDebounceTimer = setTimeout(() => {
-    watcherDebounceTimer = null;
-    settingsCache = null;
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    cache = null;
     didMigrateAISecrets = false;
     const reloaded = loadSettings();
-    console.log(`[Settings] External change detected, reloaded from ${target}`);
-    if (broadcastSettingsUpdated) {
-      try {
-        broadcastSettingsUpdated(reloaded);
-      } catch (e) {
-        console.warn('settings-watcher: broadcast failed:', e);
-      }
+    console.log(`[Settings] External change detected, reloaded from ${watcherPath}`);
+    for (const handler of [broadcaster, externalChangeHandler]) {
+      try { handler?.(reloaded); } catch (error) { console.warn('settings-watcher: handler failed:', error); }
     }
-    if (externalSettingsChangeHandler) {
-      try {
-        externalSettingsChangeHandler(reloaded);
-      } catch (e) {
-        console.warn('settings-watcher: external change handler failed:', e);
-      }
-    }
-  }, WATCHER_DEBOUNCE_MS);
+  }, 400);
 }
 
-function scheduleWatcherReattach(): void {
-  if (watcherReattachTimer) return;
-  if (watcherReattachAttempts >= WATCHER_REATTACH_MAX_ATTEMPTS) {
-    console.warn(`settings-watcher: gave up reattaching after ${WATCHER_REATTACH_MAX_ATTEMPTS} attempts.`);
-    return;
-  }
-  const attempt = ++watcherReattachAttempts;
-  // Linear backoff: 500ms, 1000ms, …
-  const delay = 500 * attempt;
-  watcherReattachTimer = setTimeout(() => {
-    watcherReattachTimer = null;
-    startSettingsWatcher();
-  }, delay);
+function scheduleReattach(): void {
+  if (reattachTimer) return;
+  if (reattachAttempts >= 10) return void console.warn('settings-watcher: gave up reattaching after 10 attempts.');
+  reattachTimer = setTimeout(() => { reattachTimer = null; startSettingsWatcher(); }, 500 * ++reattachAttempts);
 }
 
 export function startSettingsWatcher(): void {
   stopSettingsWatcher();
-  const target = getSettingsPath();
-  watcherPath = target;
-  // Watch the PARENT DIRECTORY rather than the file itself. macOS fs.watch
-  // attaches to the inode, so it stops receiving events when the file is
-  // replaced via rename(2) — exactly what cloud sync clients do (Nextcloud,
-  // Dropbox, iCloud all write a temp file and rename it into place). A
-  // directory watch survives rename and fires for every change inside it;
-  // we filter to events for our basename below.
-  const parentDir = path.dirname(target);
-  const watchedBasename = path.basename(target);
-  if (!fs.existsSync(parentDir)) {
-    scheduleWatcherReattach();
-    return;
-  }
+  watcherPath = getSettingsPath();
+  const dir = path.dirname(watcherPath);
+  if (!fs.existsSync(dir)) return scheduleReattach();
   try {
-    activeSettingsWatcher = fs.watch(parentDir, { persistent: false }, (_eventType, filename) => {
-      // `filename` is the file that changed inside the directory. Some
-      // filesystems / Electron versions can pass null — in that case we
-      // can't tell which file changed, so we conservatively trigger.
-      if (filename && filename !== watchedBasename) return;
-      handleWatcherEvent();
-    });
-    activeSettingsWatcher.on('error', (error: any) => {
+    // A null filename means "unknown"; react conservatively.
+    watcher = fs.watch(dir, { persistent: false }, (_type, filename) => { if (!filename || filename === path.basename(watcherPath)) onWatcherEvent(); });
+    watcher.on('error', (error) => {
       console.warn('settings-watcher: error:', error);
       stopSettingsWatcher();
-      scheduleWatcherReattach();
+      scheduleReattach();
     });
-    watcherReattachAttempts = 0;
+    reattachAttempts = 0;
   } catch (error) {
     console.warn('settings-watcher: failed to start, will retry:', error);
-    activeSettingsWatcher = null;
-    scheduleWatcherReattach();
+    watcher = null;
+    scheduleReattach();
   }
 }
 
 export function stopSettingsWatcher(): void {
-  clearWatcherTimers();
-  if (activeSettingsWatcher) {
-    try {
-      activeSettingsWatcher.close();
-    } catch {
-      // ignore
-    }
-    activeSettingsWatcher = null;
-  }
+  for (const timer of [debounceTimer, reattachTimer]) if (timer) clearTimeout(timer);
+  debounceTimer = reattachTimer = null;
+  try { watcher?.close(); } catch {}
+  watcher = null;
 }
 
 function rearmSettingsWatcher(): void {
-  if (!watcherPath && !activeSettingsWatcher) return; // never started — leave it
-  watcherReattachAttempts = 0;
+  if (!watcherPath && !watcher) return;
+  reattachAttempts = 0;
   startSettingsWatcher();
 }
 
-// ─── Window State Store ───────────────────────────────────────────
-// Stores the last known position of the launcher window so it can be
-// restored on the next open. Kept separate from AppSettings because
-// it updates on every move and should never be part of user-facing
-// settings sync.
+export const getSearchApplicationsScope = () => [...new Set((loadSettings().searchApplicationsScope || []).filter(Boolean))];
 
-export interface LauncherWindowState {
-  /** Last saved X position of the launcher window. */
-  x: number;
-  /** Last saved Y position of the launcher window. */
-  y: number;
+// ─── Window positions ────────────────────────────────────────────────
+// Kept out of settings: they change on every move and must not sync.
+
+function jsonState<T>(file: string, parse: (raw: any) => T | null) {
+  let cached: T | null | undefined;
+  return {
+    load(): T | null {
+      if (cached === undefined) {
+        try { cached = parse(readJson(userDataFile(file))); } catch { cached = null; }
+      }
+      return cached;
+    },
+    save(state: T): void {
+      cached = state;
+      try { fs.writeFileSync(userDataFile(file), JSON.stringify(state, null, 2)); } catch (error) { console.error(`Failed to save ${file}:`, error); }
+    },
+    clear(): void {
+      cached = null;
+      try { if (fs.existsSync(userDataFile(file))) fs.unlinkSync(userDataFile(file)); } catch (error) { console.error(`Failed to clear ${file}:`, error); }
+    },
+  };
 }
 
-let windowStateCache: LauncherWindowState | null | undefined = undefined; // undefined = not loaded yet
+const launcherState = jsonState('window-state.json', (raw) => {
+  const [x, y] = [Number(raw?.x), Number(raw?.y)];
+  return Number.isFinite(x) && Number.isFinite(y) ? { x: Math.round(x), y: Math.round(y) } : null;
+});
+const notesState = jsonState('notes-window-state.json', (raw) => {
+  const [x, y, width, height] = [raw?.x, raw?.y, raw?.width, raw?.height].map(Number);
+  return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0
+    ? { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) } : null;
+});
 
-function getWindowStatePath(): string {
-  return path.join(app.getPath('userData'), 'window-state.json');
-}
-
-export function loadWindowState(): LauncherWindowState | null {
-  if (windowStateCache !== undefined) return windowStateCache;
-  try {
-    const raw = fs.readFileSync(getWindowStatePath(), 'utf-8');
-    const parsed = JSON.parse(raw);
-    const x = Number(parsed?.x);
-    const y = Number(parsed?.y);
-    if (Number.isFinite(x) && Number.isFinite(y)) {
-      windowStateCache = { x: Math.round(x), y: Math.round(y) };
-    } else {
-      windowStateCache = null;
-    }
-  } catch {
-    windowStateCache = null;
-  }
-  return windowStateCache;
-}
-
-export function saveWindowState(state: LauncherWindowState): void {
-  windowStateCache = state;
-  try {
-    fs.writeFileSync(getWindowStatePath(), JSON.stringify(state, null, 2));
-  } catch (e) {
-    console.error('Failed to save window state:', e);
-  }
-}
-
-export function clearWindowState(): void {
-  windowStateCache = null;
-  try {
-    const p = getWindowStatePath();
-    if (fs.existsSync(p)) fs.unlinkSync(p);
-  } catch (e) {
-    console.error('Failed to clear window state:', e);
-  }
-}
-
-// ─── Notes window state ────────────────────────────────────────────
-// Separate from LauncherWindowState because Notes persists width/height as
-// well as position. Stored in its own JSON file so migrating/clearing one
-// doesn't affect the other.
-
-export interface NotesWindowState {
-  /** Last saved X position of the notes window. */
-  x: number;
-  /** Last saved Y position of the notes window. */
-  y: number;
-  /** Last saved width of the notes window. */
-  width: number;
-  /** Last saved height of the notes window. */
-  height: number;
-}
-
-let notesWindowStateCache: NotesWindowState | null | undefined = undefined;
-
-function getNotesWindowStatePath(): string {
-  return path.join(app.getPath('userData'), 'notes-window-state.json');
-}
-
-export function loadNotesWindowState(): NotesWindowState | null {
-  if (notesWindowStateCache !== undefined) return notesWindowStateCache;
-  try {
-    const raw = fs.readFileSync(getNotesWindowStatePath(), 'utf-8');
-    const parsed = JSON.parse(raw);
-    const x = Number(parsed?.x);
-    const y = Number(parsed?.y);
-    const width = Number(parsed?.width);
-    const height = Number(parsed?.height);
-    if (
-      [x, y, width, height].every(Number.isFinite) &&
-      width > 0 &&
-      height > 0
-    ) {
-      notesWindowStateCache = {
-        x: Math.round(x),
-        y: Math.round(y),
-        width: Math.round(width),
-        height: Math.round(height),
-      };
-    } else {
-      notesWindowStateCache = null;
-    }
-  } catch {
-    notesWindowStateCache = null;
-  }
-  return notesWindowStateCache;
-}
-
-export function getSearchApplicationsScope(): string[] {
-  const settings = loadSettings();
-  const appDirs: string[] = settings.searchApplicationsScope || [];
-  return appDirs
-    .filter((dir) => Boolean(dir))
-    .filter((dir, idx, all) => all.indexOf(dir) === idx);
-}
-
-export function saveNotesWindowState(state: NotesWindowState): void {
-  notesWindowStateCache = state;
-  try {
-    fs.writeFileSync(getNotesWindowStatePath(), JSON.stringify(state, null, 2));
-  } catch (e) {
-    console.error('Failed to save notes window state:', e);
-  }
-}
+export const loadWindowState = launcherState.load;
+export const saveWindowState = launcherState.save;
+export const clearWindowState = launcherState.clear;
+export const loadNotesWindowState = notesState.load;
+export const saveNotesWindowState = notesState.save;
