@@ -15,9 +15,7 @@
   --bg-overlay: rgba(255, 255, 255, 1);
   --bg-overlay-strong: rgba(255, 255, 255, 1);
   --bg-scrim: rgba(var(--backdrop-rgb), 0.18);
-  --menu-overlay-bg: rgba(255, 255, 255, 1);
   --settings-panel-bg: rgba(255, 255, 255, 1);
-  --settings-shell-bg: rgba(255, 255, 255, 0.96);
   --onboarding-content-bg-step0: radial-gradient(circle at 10% 0%, rgba(255, 90, 118, 0.16), transparent 34%), radial-gradient(circle at 92% 2%, rgba(255, 84, 70, 0.14), transparent 36%), linear-gradient(180deg, rgba(242, 246, 252, 0.96) 0%, rgba(236, 242, 250, 0.95) 48%, rgba(232, 238, 247, 0.94) 100%);
   --onboarding-content-bg-default: radial-gradient(circle at 5% 0%, rgba(255, 92, 127, 0.2), transparent 36%), radial-gradient(circle at 100% 10%, rgba(255, 87, 73, 0.16), transparent 38%), radial-gradient(circle at 82% 100%, rgba(84, 212, 255, 0.12), transparent 34%), transparent;
   --onboarding-shell-bg: linear-gradient(140deg, rgba(240, 246, 252, 0.9) 0%, rgba(235, 241, 250, 0.88) 52%, rgba(241, 236, 240, 0.86) 100%);
@@ -37,8 +35,6 @@
   --onboarding-permission-border-pending: rgba(var(--on-surface-rgb), 0.16);
   --onboarding-permission-done-shadow: inset 0 1px 0 rgba(44, 136, 95, 0.28), 0 14px 30px rgba(var(--backdrop-rgb), 0.14);
   --onboarding-permission-pending-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.16), 0 14px 30px rgba(var(--backdrop-rgb), 0.14);
-  --onboarding-read-card-bg: linear-gradient(180deg, rgba(244, 245, 251, 0.94) 0%, rgba(236, 239, 247, 0.9) 100%);
-  --onboarding-read-card-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.12), 0 16px 40px rgba(var(--backdrop-rgb), 0.16);
   --onboarding-footer-bg: linear-gradient(180deg, rgba(242, 237, 244, 0.72) 0%, rgba(231, 236, 245, 0.84) 100%);
   --onboarding-neutral-border: rgba(var(--on-surface-rgb), 0.16);
   --onboarding-shell-outline: rgba(var(--on-surface-rgb), 0.12);
@@ -54,14 +50,12 @@
   --ui-divider: rgba(156, 164, 178, 0.2);
   --ui-panel-border: rgba(156, 164, 178, 0.24);
   --ui-segment-border: rgba(156, 164, 178, 0.28);
-  --ui-segment-divider: rgba(156, 164, 178, 0.24);
   --ui-segment-bg: rgba(255, 255, 255, 0.56);
   --ui-segment-active-bg: rgba(118, 130, 149, 0.16);
   --ui-segment-hover-bg: rgba(118, 130, 149, 0.1);
   --snippet-divider: var(--ui-divider);
   --snippet-divider-strong: var(--ui-segment-border);
   --command-item-hover-bg: rgba(118, 130, 149, 0.05);
-  --command-item-hover-border: rgba(118, 130, 149, 0.11);
   --command-item-selected-bg: rgba(118, 130, 149, 0.14);
   --command-item-selected-border: rgba(118, 130, 149, 0.24);
   --launcher-card-bg: rgba(118, 130, 149, 0.04);
@@ -71,16 +65,10 @@
   --launcher-card-selected-border: rgba(118, 130, 149, 0.22);
   --icon-neutral-bg: rgba(118, 130, 149, 0.18);
   --icon-neutral-fg: rgba(58, 65, 78, 0.78);
-  --icon-snippet-bg: rgba(245, 158, 11, 0.2);
-  --icon-snippet-fg: rgba(180, 83, 9, 0.95);
   --icon-script-bg: rgba(16, 185, 129, 0.2);
   --icon-script-fg: rgba(6, 120, 90, 0.95);
-  --icon-search-bg: rgba(16, 185, 129, 0.2);
-  --icon-search-fg: rgba(5, 150, 105, 0.95);
   --launcher-chip-bg: rgba(118, 130, 149, 0.08);
   --launcher-chip-border: rgba(118, 130, 149, 0.18);
-  --icon-clipboard-bg: rgba(8, 145, 178, 0.18);
-  --icon-clipboard-fg: rgba(14, 116, 144, 0.96);
   --kbd-bg: rgba(118, 130, 149, 0.14);
   --soft-pill-bg: rgba(118, 130, 149, 0.08);
   --soft-pill-hover-bg: rgba(118, 130, 149, 0.12);
@@ -93,29 +81,15 @@
   --scrollbar-track: rgba(118, 130, 149, 0.12);
   --scrollbar-thumb: rgba(118, 130, 149, 0.26);
   --scrollbar-thumb-hover: rgba(118, 130, 149, 0.34);
-  --surface-tint-1: rgba(var(--on-surface-rgb), 0.02);
-  --surface-tint-2: rgba(var(--on-surface-rgb), 0.04);
-  --surface-tint-3: rgba(var(--on-surface-rgb), 0.06);
-  --surface-tint-4: rgba(var(--on-surface-rgb), 0.08);
-  --surface-tint-5: rgba(var(--on-surface-rgb), 0.1);
   --surface-tint-6: rgba(var(--on-surface-rgb), 0.12);
-  --surface-tint-8: rgba(var(--on-surface-rgb), 0.18);
   --accent: #2f6bff;
   --accent-hover: #245be0;
   --accent-soft: rgba(47, 107, 255, 0.18);
   --status-success: #2f9a64;
-  --status-success-soft: rgba(47, 154, 100, 0.24);
-  --status-warning: #b3771a;
   --status-danger: #d94b4b;
   --status-danger-faded: #d27c7c;
   --status-danger-soft: rgba(217, 75, 75, 0.22);
   --status-danger-text: #c73737;
-  --shadow-color: rgba(var(--backdrop-rgb), 0.22);
-  --toast-surface-bg: rgba(245, 248, 252, 0.94);
-  --toast-success-bg: rgba(43, 146, 89, 0.9);
-  --toast-info-bg: rgba(62, 96, 220, 0.9);
-  --toast-error-bg: rgba(198, 67, 67, 0.9);
-  --toast-fg: rgba(var(--on-surface-rgb), 0.94);
   --theme-transition: 180ms ease;
 }
 
@@ -131,9 +105,7 @@
   --bg-overlay: rgba(7, 9, 13, 0.92);
   --bg-overlay-strong: rgba(24, 24, 28, 0.96);
   --bg-scrim: rgba(var(--backdrop-rgb), 0.15);
-  --menu-overlay-bg: linear-gradient(180deg, rgba(var(--on-surface-rgb), 0.07), rgba(var(--on-surface-rgb), 0.03)), rgba(30, 31, 36, 0.66);
   --settings-panel-bg: rgba(20, 20, 20, 0.34);
-  --settings-shell-bg: rgba(20, 20, 20, 0.3);
   --onboarding-content-bg-step0: radial-gradient(circle at 10% 0%, rgba(255, 90, 118, 0.26), transparent 34%), radial-gradient(circle at 92% 2%, rgba(255, 84, 70, 0.19), transparent 36%), linear-gradient(180deg, rgba(5, 5, 7, 0.98) 0%, rgba(8, 8, 11, 0.95) 48%, rgba(10, 10, 13, 0.93) 100%);
   --onboarding-content-bg-default: radial-gradient(circle at 5% 0%, rgba(255, 92, 127, 0.3), transparent 36%), radial-gradient(circle at 100% 10%, rgba(255, 87, 73, 0.24), transparent 38%), radial-gradient(circle at 82% 100%, rgba(84, 212, 255, 0.12), transparent 34%), transparent;
   --onboarding-shell-bg: linear-gradient(140deg, rgba(6, 8, 12, 0.8) 0%, rgba(12, 14, 20, 0.78) 52%, rgba(20, 11, 13, 0.76) 100%);
@@ -153,8 +125,6 @@
   --onboarding-permission-border-pending: rgba(var(--on-surface-rgb), 0.16);
   --onboarding-permission-done-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.35), 0 14px 30px rgba(var(--backdrop-rgb), 0.28);
   --onboarding-permission-pending-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.22), 0 14px 30px rgba(var(--backdrop-rgb), 0.28);
-  --onboarding-read-card-bg: linear-gradient(180deg, rgba(22, 22, 28, 0.92) 0%, rgba(16, 16, 22, 0.88) 100%);
-  --onboarding-read-card-shadow: inset 0 1px 0 rgba(var(--on-surface-rgb), 0.14), 0 16px 40px rgba(var(--backdrop-rgb), 0.38);
   --onboarding-footer-bg: linear-gradient(180deg, rgba(25, 20, 28, 0.56) 0%, rgba(11, 12, 17, 0.84) 100%);
   --onboarding-neutral-border: rgba(var(--on-surface-rgb), 0.12);
   --onboarding-shell-outline: rgba(var(--on-surface-rgb), 0.10);
@@ -170,12 +140,10 @@
   --ui-divider: rgba(255, 255, 255, 0.05);
   --ui-panel-border: rgba(255, 255, 255, 0.06);
   --ui-segment-border: rgba(255, 255, 255, 0.07);
-  --ui-segment-divider: rgba(255, 255, 255, 0.06);
   --ui-segment-bg: rgba(255, 255, 255, 0.03);
   --ui-segment-active-bg: rgba(255, 255, 255, 0.08);
   --ui-segment-hover-bg: rgba(255, 255, 255, 0.045);
   --command-item-hover-bg: rgba(255, 255, 255, 0.035);
-  --command-item-hover-border: rgba(255, 255, 255, 0.07);
   --command-item-selected-bg: rgba(255, 255, 255, 0.08);
   --command-item-selected-border: rgba(255, 255, 255, 0.12);
   --launcher-card-bg: rgba(255, 255, 255, 0.03);
@@ -185,16 +153,10 @@
   --launcher-card-selected-border: rgba(255, 255, 255, 0.12);
   --icon-neutral-bg: rgba(255, 255, 255, 0.1);
   --icon-neutral-fg: rgba(255, 255, 255, 0.62);
-  --icon-snippet-bg: rgba(245, 158, 11, 0.24);
-  --icon-snippet-fg: rgba(253, 230, 138, 0.94);
   --icon-script-bg: rgba(16, 185, 129, 0.24);
   --icon-script-fg: rgba(110, 231, 183, 0.94);
-  --icon-search-bg: rgba(16, 185, 129, 0.24);
-  --icon-search-fg: rgba(110, 231, 183, 0.94);
   --launcher-chip-bg: rgba(255, 255, 255, 0.03);
   --launcher-chip-border: rgba(255, 255, 255, 0.12);
-  --icon-clipboard-bg: rgba(6, 182, 212, 0.24);
-  --icon-clipboard-fg: rgba(165, 243, 252, 0.94);
   --kbd-bg: rgba(255, 255, 255, 0.08);
   --soft-pill-bg: rgba(255, 255, 255, 0.06);
   --soft-pill-hover-bg: rgba(255, 255, 255, 0.1);
@@ -207,38 +169,22 @@
   --scrollbar-track: rgba(255, 255, 255, 0.06);
   --scrollbar-thumb: rgba(255, 255, 255, 0.22);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
-  --surface-tint-1: rgba(var(--on-surface-rgb), 0.02);
-  --surface-tint-2: rgba(var(--on-surface-rgb), 0.04);
-  --surface-tint-3: rgba(var(--on-surface-rgb), 0.06);
-  --surface-tint-4: rgba(var(--on-surface-rgb), 0.08);
-  --surface-tint-5: rgba(var(--on-surface-rgb), 0.1);
   --surface-tint-6: rgba(var(--on-surface-rgb), 0.12);
-  --surface-tint-8: rgba(var(--on-surface-rgb), 0.18);
   --accent: #4ea2ff;
   --accent-hover: #6bb4ff;
   --accent-soft: rgba(78, 162, 255, 0.22);
   --status-success: #48c78e;
-  --status-success-soft: rgba(72, 199, 142, 0.3);
-  --status-warning: #e0a83d;
   --status-danger: #ff6363;
   --status-danger-faded: #ffd9d9;
   --status-danger-soft: rgba(255, 99, 99, 0.3);
   --status-danger-text: #ff8888;
-  --shadow-color: rgba(var(--backdrop-rgb), 0.36);
-  --toast-surface-bg: rgba(40, 40, 45, 0.95);
-  --toast-success-bg: rgba(40, 180, 80, 0.85);
-  --toast-info-bg: rgba(60, 60, 255, 0.85);
-  --toast-error-bg: rgba(255, 60, 60, 0.85);
-  --toast-fg: rgba(255, 255, 255, 0.9);
 }
 
 .sc-glassy {
   --bg-secondary: rgba(255, 255, 255, 0.12);
   --card-bg: rgba(255, 255, 255, 0.12);
   --input-bg: rgba(255, 255, 255, 0.18);
-  --menu-overlay-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.08));
   --settings-panel-bg: rgba(255, 255, 255, 0.12);
-  --settings-shell-bg: rgba(255, 255, 255, 0.08);
   --ui-divider: rgba(156, 164, 178, 0.32);
   --ui-panel-border: rgba(156, 164, 178, 0.38);
   --ui-segment-border: rgba(156, 164, 178, 0.4);
@@ -246,7 +192,6 @@
   --ui-segment-active-bg: rgba(86, 98, 118, 0.22);
   --ui-segment-hover-bg: rgba(86, 98, 118, 0.14);
   --command-item-hover-bg: rgba(86, 98, 118, 0.055);
-  --command-item-hover-border: rgba(86, 98, 118, 0.11);
   --command-item-selected-bg: rgba(86, 98, 118, 0.14);
   --command-item-selected-border: rgba(86, 98, 118, 0.22);
   --launcher-card-bg: rgba(86, 98, 118, 0.09);
@@ -267,9 +212,7 @@
   --bg-secondary: rgba(5, 5, 8, 0.45);
   --card-bg: rgba(5, 5, 8, 0.45);
   --input-bg: rgba(5, 5, 8, 0.52);
-  --menu-overlay-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
   --settings-panel-bg: rgba(4, 4, 6, 0.50);
-  --settings-shell-bg: rgba(3, 3, 5, 0.40);
   --ui-divider: rgba(255, 255, 255, 0.16);
   --ui-panel-border: rgba(255, 255, 255, 0.2);
   --ui-segment-border: rgba(255, 255, 255, 0.22);
@@ -277,7 +220,6 @@
   --ui-segment-active-bg: rgba(255, 255, 255, 0.22);
   --ui-segment-hover-bg: rgba(255, 255, 255, 0.17);
   --command-item-hover-bg: rgba(255, 255, 255, 0.045);
-  --command-item-hover-border: rgba(255, 255, 255, 0.09);
   --command-item-selected-bg: rgba(255, 255, 255, 0.11);
   --command-item-selected-border: rgba(255, 255, 255, 0.16);
   --launcher-card-bg: rgba(255, 255, 255, 0.12);
@@ -572,7 +514,6 @@ html {
 /* Native liquid glass mode always uses white typography, regardless of theme preference. */
 .sc-native-liquid-glass {
   --command-item-hover-bg: rgba(24, 34, 50, 0.08);
-  --command-item-hover-border: transparent;
   --command-item-selected-bg: rgba(24, 34, 50, 0.2);
   --command-item-selected-border: rgba(24, 34, 50, 0.24);
   --launcher-card-bg: rgba(24, 34, 50, 0.06);
