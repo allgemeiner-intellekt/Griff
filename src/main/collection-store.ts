@@ -2,8 +2,9 @@
  * A JSON-file collection with an in-memory cache, used by the snippet, note,
  * quick link, and canvas stores. Only a missing file is an empty collection: a
  * file that cannot be read or understood is never written over, and every
- * change is refused (it throws) until a restart reads it. Writes are
- * synchronous and log on failure.
+ * change and export is refused (it throws) until a restart reads it. A change
+ * takes effect in memory only once it is on disk (written whole, then renamed
+ * into place); a failed write throws and changes nothing.
  */
 import { app, dialog, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import * as crypto from 'crypto';
@@ -49,28 +50,37 @@ export function collection<T extends Item>(options: {
     }
   };
   const items = () => (cache ??= load());
-  /** Called before any change: an unreadable file must not be replaced by memory. */
-  const writable = () => {
+  /** Called before any change or export: an unreadable file must not be replaced, nor exported as empty. */
+  const readable = () => {
     items();
     if (unreadable) throw new Error(`${options.label} cannot be changed: its file could not be read.`);
   };
-  const save = () => {
+  /** Writes the next list, then adopts it; on failure nothing changes. */
+  const persist = (next: T[]) => {
+    readable();
+    const file = filePath();
+    const temp = `${file}.${process.pid}.tmp`;
     try {
-      fs.writeFileSync(filePath(), JSON.stringify(items(), null, 2), 'utf-8');
+      fs.writeFileSync(temp, JSON.stringify(next, null, 2), 'utf-8');
+      fs.renameSync(temp, file);
     } catch (error) {
+      try { fs.unlinkSync(temp); } catch {}
       console.error(`Failed to save ${options.label} to disk:`, error);
+      throw error;
     }
+    cache = next;
   };
-  const find = (id: string) => items().find((item) => item.id === String(id || '').trim());
-  /** Apply a change to an item, stamp it, and save; a copy of the result. */
+  const indexOf = (id: string) => items().findIndex((item) => item.id === String(id || '').trim());
+  /** Apply a change to a copy of an item, stamp it, and save; the saved copy. */
   const change = (id: string, apply: (item: T) => void): T | null => {
-    writable();
-    const item = find(id);
-    if (!item) return null;
-    apply(item);
-    item.updatedAt = Date.now();
-    save();
-    return { ...item };
+    readable();
+    const index = indexOf(id);
+    if (index < 0) return null;
+    const updated = { ...items()[index] };
+    apply(updated);
+    updated.updatedAt = Date.now();
+    persist(items().map((item, i) => (i === index ? updated : item)));
+    return { ...updated };
   };
 
   return {
@@ -81,37 +91,30 @@ export function collection<T extends Item>(options: {
       return cache;
     },
     all: () => [...items()].sort(options.order || pinnedThenRecent),
-    get: (id: string) => find(id) || null,
+    /** Like all(), but throws when the file could not be read (for exports). */
+    allReadable: () => (readable(), [...items()].sort(options.order || pinnedThenRecent)),
+    get: (id: string) => items()[indexOf(id)] || null,
     add(item: T): T {
-      writable();
-      items().push(item);
-      save();
+      persist([...items(), item]);
       return item;
     },
     change,
     togglePin: (id: string) => change(id, (item) => { item.pinned = !item.pinned; }),
     remove(id: string): boolean {
-      writable();
-      const list = items();
-      const index = list.findIndex((item) => item.id === String(id || '').trim());
+      readable();
+      const index = indexOf(id);
       if (index < 0) return false;
-      list.splice(index, 1);
-      save();
+      persist(items().filter((_, i) => i !== index));
       return true;
     },
     removeAll(): number {
-      writable();
       const count = items().length;
-      cache = [];
-      save();
+      persist([]);
       return count;
     },
     /** Insert many at once (an import); saves only if any were added. */
     addMany(added: T[]) {
-      if (!added.length) return;
-      writable();
-      items().push(...added);
-      save();
+      if (added.length) persist([...items(), ...added]);
     },
   };
 }

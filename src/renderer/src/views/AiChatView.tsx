@@ -8,7 +8,8 @@ import { renderSimpleMarkdown } from '../utils/markdown';
 import type { AiChat, AiMessage } from '../hooks/useAiChat';
 import ConfirmDeleteDialog from '../components/ConfirmDeleteDialog';
 import { BrowseOverlay } from '../components/BrowseOverlay';
-import { Kbd, useActionPanel, type PanelAction } from '../components/ActionPanel';
+import { controlAsCommand, Kbd, useActionPanel, type PanelAction } from '../components/ActionPanel';
+import { isImeComposing } from '../utils/keyboard';
 import { GriffMark } from '../brand/GriffMark';
 
 type Pair = { id: string; question: string; answer: AiMessage | null };
@@ -155,12 +156,17 @@ const AiChatView: React.FC<{ ai: AiChat }> = ({ ai }) => {
   // ⌘K and the action shortcuts, unless the history or a confirmation is up.
   useEffect(() => {
     if (historyOpen || confirm) return;
-    const onKey = (e: KeyboardEvent) => { panel.handleKey(e); };
+    // Control works like Command for these, as it always has.
+    const onKey = (e: KeyboardEvent) => {
+      const control = e.ctrlKey && !e.metaKey && ['k', 'n', 'h', 'x', '[', ']'].includes(e.key.toLowerCase());
+      panel.handleKey(control ? controlAsCommand(e) : e);
+    };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   });
 
   const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e.nativeEvent, e.keyCode)) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       if (aiStreaming) ai.stopStreaming();

@@ -555,7 +555,9 @@
     "delete": {
       "title": "\"{title}\"을(를) 삭제할까요?",
       "description": "이 작업은 되돌릴 수 없습니다."
-    }
+    },
+    "openFailed": "이 캔버스를 열 수 없습니다",
+    "notListed": "이 캔버스는 캔버스 목록에 없습니다."
   },
   "clipboard": {
     "confirmDeleteAll": "모든 클립보드 항목을 삭제할까요? 고정된 항목은 유지됩니다.",
@@ -641,5 +643,11 @@
       },
       "setupTitle": "앱을 실행하고 AI에게 질문하며 명령을 실행하세요."
     }
+  },
+  "notes": {
+    "saveFailed": "이 노트를 저장할 수 없습니다. 텍스트를 잃지 않도록 복사해 두세요."
+  },
+  "snippets": {
+    "importFailed": "가져오기 실패: {error}"
   }
 }

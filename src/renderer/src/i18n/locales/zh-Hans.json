@@ -555,7 +555,9 @@
     "delete": {
       "title": "删除 \"{title}\" ?",
       "description": "此操作无法撤销。"
-    }
+    },
+    "openFailed": "无法打开此画布",
+    "notListed": "画布列表中没有这个画布。"
   },
   "clipboard": {
     "confirmDeleteAll": "要删除所有剪贴板条目吗？已固定的条目会保留。",
@@ -641,5 +643,11 @@
       },
       "setupTitle": "启动应用、询问 AI、执行命令。"
     }
+  },
+  "notes": {
+    "saveFailed": "无法保存此笔记。请复制你的文本以免丢失。"
+  },
+  "snippets": {
+    "importFailed": "导入失败：{error}"
   }
 }

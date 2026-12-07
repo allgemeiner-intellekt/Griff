@@ -4,6 +4,7 @@ import { FileText, Pin, PinOff, Pencil, Copy, Clipboard, Trash2, Files, TextCurs
 import type { Snippet } from '../types/electron';
 import ExtensionActionFooter from './components/ExtensionActionFooter';
 import { useActionPanel, type PanelAction } from './components/ActionPanel';
+import { useI18n } from './i18n';
 import { MenuList, Popover, type MenuOption } from './components/Menu';
 import {
   DetailRows, FIELD, FillValuesDialog, FormRow, FormView, formatDate, Hint, ListPane, ManagerHeader, MAX_INLINE_ARGS, withDefaults, type ArgField,
@@ -118,6 +119,7 @@ const SnippetForm: React.FC<{ snippet?: Snippet; onSave: (data: SnippetData) => 
 type Prompt = { snippet: Snippet; mode: 'paste' | 'copy'; fields: ArgField[]; values: Record<string, string> };
 
 const SnippetManager: React.FC<{ onClose: () => void; initialView: 'search' | 'create' }> = ({ onClose, initialView }) => {
+  const { t } = useI18n();
   const [view, setView] = useState<'search' | 'create' | 'edit'>(initialView);
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [query, setQuery] = useState('');
@@ -266,7 +268,7 @@ const SnippetManager: React.FC<{ onClose: () => void; initialView: 'search' | 'c
       {importResult && (
         <div className={`px-5 py-2 text-xs flex items-center gap-2 border-b ${importResult.error ? 'text-rose-300 bg-rose-500/10 border-rose-500/20' : importResult.imported > 0
           ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/20' : 'text-amber-300 bg-amber-500/10 border-amber-500/20'}`}>
-          {importResult.error ? `Import failed: ${importResult.error}` : importResult.imported > 0
+          {importResult.error ? t('snippets.importFailed', { error: importResult.error }) : importResult.imported > 0
             ? `✓ Imported ${plural(importResult.imported, 'snippet')}${importResult.skipped > 0 ? ` · ${plural(importResult.skipped, 'duplicate')} skipped` : ''}`
             : `All ${plural(importResult.skipped, 'snippet')} already exist — nothing to import`}
         </div>

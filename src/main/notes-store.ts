@@ -88,9 +88,11 @@ export async function exportNoteToFile(id: string, format: NoteExportFormat, par
 }
 
 export async function exportNotesToFile(parent?: BrowserWindow): Promise<boolean> {
+  // Read first: an unreadable collection must not become an empty backup.
+  const all = store.allReadable();
   const file = await saveDialog(parent, { title: 'Export Notes', defaultPath: 'notes.json', filters: [{ name: 'Griff Notes', extensions: ['json'] }] });
   if (!file) return false;
-  const notes = getAllNotes().map(({ title, icon, content, theme, pinned }) => ({ title, icon, content, theme, pinned }));
+  const notes = all.map(({ title, icon, content, theme, pinned }) => ({ title, icon, content, theme, pinned }));
   fs.writeFileSync(file, JSON.stringify({ version: 1, app: 'Griff', type: 'notes', exportedAt: new Date().toISOString(), notes }, null, 2), 'utf-8');
   return true;
 }

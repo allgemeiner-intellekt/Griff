@@ -555,7 +555,9 @@
     "delete": {
       "title": "Eliminare \"{title}\"?",
       "description": "Questa azione non può essere annullata."
-    }
+    },
+    "openFailed": "Impossibile aprire questo canvas",
+    "notListed": "Questo canvas non è nell'elenco dei canvas."
   },
   "clipboard": {
     "confirmDeleteAll": "Eliminare tutti gli elementi degli appunti? Quelli fissati vengono conservati.",
@@ -641,5 +643,11 @@
       },
       "setupTitle": "Apri app, interroga l’IA ed esegui comandi."
     }
+  },
+  "notes": {
+    "saveFailed": "Impossibile salvare questa nota. Copia il testo per conservarlo."
+  },
+  "snippets": {
+    "importFailed": "Importazione non riuscita: {error}"
   }
 }

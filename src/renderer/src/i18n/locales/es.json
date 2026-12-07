@@ -555,7 +555,9 @@
     "delete": {
       "title": "Delete \"{title}\"?",
       "description": "This action cannot be undone."
-    }
+    },
+    "openFailed": "No se pudo abrir este lienzo",
+    "notListed": "Este lienzo no está en la lista de lienzos."
   },
   "clipboard": {
     "confirmDeleteAll": "¿Eliminar todas las entradas del portapapeles? Las fijadas se conservan.",
@@ -641,5 +643,11 @@
       },
       "setupTitle": "Abre apps, consulta la IA y ejecuta comandos."
     }
+  },
+  "notes": {
+    "saveFailed": "No se pudo guardar esta nota. Copia tu texto para conservarlo."
+  },
+  "snippets": {
+    "importFailed": "Error al importar: {error}"
   }
 }

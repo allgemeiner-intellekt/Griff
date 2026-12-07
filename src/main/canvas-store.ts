@@ -68,26 +68,37 @@ export function duplicateCanvas(id: string): Canvas | null {
   return copy;
 }
 
+/** A canvas's scene; empty only when it has none yet. A scene that cannot be read throws rather than open as blank and be saved over. */
 export function getScene(id: string): CanvasScene {
+  let raw: string;
   try {
-    const parsed = JSON.parse(fs.readFileSync(scenePath(id), 'utf-8'));
-    return { elements: Array.isArray(parsed.elements) ? parsed.elements : [], appState: parsed.appState || {}, files: parsed.files || {} };
+    raw = fs.readFileSync(scenePath(id), 'utf-8');
   } catch (error: any) {
-    if (error?.code !== 'ENOENT') console.error(`Failed to load scene for canvas ${id}:`, error);
-    return JSON.parse(EMPTY_SCENE);
+    if (error?.code === 'ENOENT') return JSON.parse(EMPTY_SCENE);
+    console.error(`Failed to load scene for canvas ${id}:`, error);
+    throw error;
   }
+  const parsed = JSON.parse(raw);
+  return { elements: Array.isArray(parsed.elements) ? parsed.elements : [], appState: parsed.appState || {}, files: parsed.files || {} };
 }
 
+// One write at a time per canvas, in call order: a late autosave must not land after the final save.
+const sceneWrites = new Map<string, Promise<unknown>>();
+
 /** Saving a scene also marks the canvas as updated. */
-export async function saveScene(id: string, scene: CanvasScene): Promise<void> {
-  try {
+export function saveScene(id: string, scene: CanvasScene): Promise<void> {
+  const previous = sceneWrites.get(id) || Promise.resolve();
+  const write = previous.catch(() => {}).then(async () => {
     // Index first: a scene is written only for a canvas the index records.
     if (!store.change(id, () => {})) throw new Error(`Canvas not found: ${id}`);
     await fsp.writeFile(scenePath(id), JSON.stringify(scene), 'utf-8');
-  } catch (error) {
+  }).catch((error) => {
     console.error(`Failed to save scene for canvas ${id}:`, error);
     throw error;
-  }
+  });
+  sceneWrites.set(id, write);
+  void write.finally(() => { if (sceneWrites.get(id) === write) sceneWrites.delete(id); }).catch(() => {});
+  return write;
 }
 
 export async function saveThumbnail(id: string, svg: string): Promise<void> {

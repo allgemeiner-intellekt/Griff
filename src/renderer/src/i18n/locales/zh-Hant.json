@@ -555,7 +555,9 @@
     "delete": {
       "title": "刪除「{title}」？",
       "description": "此操作無法撤銷。"
-    }
+    },
+    "openFailed": "無法開啟此畫布",
+    "notListed": "畫布列表中沒有這個畫布。"
   },
   "clipboard": {
     "confirmDeleteAll": "要刪除所有剪貼簿項目嗎？已釘選的項目會保留。",
@@ -641,5 +643,11 @@
       },
       "setupTitle": "啟動應用程式、詢問 AI、執行命令。"
     }
+  },
+  "notes": {
+    "saveFailed": "無法儲存此筆記。請複製你的文字以免遺失。"
+  },
+  "snippets": {
+    "importFailed": "匯入失敗：{error}"
   }
 }

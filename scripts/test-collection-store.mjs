@@ -12,15 +12,19 @@ const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
 const compiled = new Map();
 
 /** Loads real main-process modules against a temporary userData folder. */
-function fixture(t, { readFault = null } = {}) {
+function fixture(t, { readFault = null, renameFault = null } = {}) {
   const userData = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'griff-collection-test-'));
   t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
-  const state = { readFault, unlinked: [] };
+  const state = { readFault, renameFault, unlinked: [] };
   const filesystem = {
     ...fs,
     readFileSync(target, ...args) {
       if (state.readFault && String(target).endsWith(state.readFault)) throw Object.assign(new Error('Injected read failure'), { code: 'EIO' });
       return fs.readFileSync(target, ...args);
+    },
+    renameSync(from, to) {
+      if (state.renameFault && String(to).endsWith(state.renameFault)) throw Object.assign(new Error('Injected write failure'), { code: 'ENOSPC' });
+      return fs.renameSync(from, to);
     },
     unlinkSync(target) {
       state.unlinked.push(String(target));
@@ -134,4 +138,48 @@ test('default window hotkeys keep their keys, including "="', (t) => {
   assert.equal(hotkeys['system-window-management-decrease-size-10'], 'Control+Alt+-');
   assert.equal(hotkeys['system-window-management-left'], 'Control+Alt+Left');
   assert.ok(Object.values(hotkeys).every((value) => !value.endsWith('+')));
+});
+
+test('a failed save throws and changes neither the file nor what is read back', (t) => {
+  const h = fixture(t);
+  const snippets = h.load('main/snippet-store');
+  snippets.initSnippetStore();
+  const kept = snippets.createSnippet({ name: 'Kept', content: 'text' });
+  const file = path.join(h.userData, 'snippets', 'snippets.json');
+  const before = fs.readFileSync(file, 'utf8');
+  h.state.renameFault = 'snippets.json';
+  assert.throws(() => snippets.createSnippet({ name: 'Lost', content: 'text' }), /Injected write failure/);
+  assert.throws(() => snippets.updateSnippet(kept.id, { name: 'Renamed' }), /Injected write failure/);
+  assert.throws(() => snippets.deleteSnippet(kept.id), /Injected write failure/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(snippets.getAllSnippets().map((s) => s.name), ['Kept']);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['snippets.json']);
+  h.state.renameFault = null;
+  snippets.createSnippet({ name: 'Later', content: 'text' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).map((s) => s.name), ['Kept', 'Later']);
+});
+
+test('a scene that cannot be understood throws instead of opening blank', (t) => {
+  const h = fixture(t);
+  const dir = path.join(h.userData, 'canvas');
+  fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'canvas.json'), '[{"id":"a","title":"Kept","createdAt":1,"updatedAt":1}]');
+  fs.writeFileSync(path.join(dir, 'data', 'a.excalidraw'), '{"elements": [');
+  const canvases = h.load('main/canvas-store');
+  canvases.initCanvasStore();
+  assert.throws(() => canvases.getScene('a'));
+  assert.deepEqual(canvases.getScene('b').elements, []);
+});
+
+test('exports of an unreadable collection throw before asking where to save', async (t) => {
+  for (const [module, init, exporter, file] of [
+    ['main/snippet-store', 'initSnippetStore', 'exportSnippetsToFile', 'snippets.json'],
+    ['main/notes-store', 'initNoteStore', 'exportNotesToFile', 'notes.json'],
+  ]) {
+    const h = fixture(t, { readFault: file });
+    const store = h.load(module);
+    store[init]();
+    // The mocked dialog has no methods: reaching it would fail differently.
+    await assert.rejects(store[exporter](), /could not be read/);
+  }
 });

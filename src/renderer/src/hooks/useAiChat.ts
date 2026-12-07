@@ -192,7 +192,7 @@ export function useAiChat({ onExitAiMode, setAiMode }: { onExitAiMode?: () => vo
   useEffect(() => {
     if (!messages.length && !aiQuery && !aiStreaming) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing) return;
       event.preventDefault();
       exitAiMode();
     };

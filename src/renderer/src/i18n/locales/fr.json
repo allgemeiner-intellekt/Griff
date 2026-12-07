@@ -555,7 +555,9 @@
     "delete": {
       "title": "Delete \"{title}\"?",
       "description": "This action cannot be undone."
-    }
+    },
+    "openFailed": "Impossible d'ouvrir ce canevas",
+    "notListed": "Ce canevas ne figure pas dans la liste des canevas."
   },
   "clipboard": {
     "confirmDeleteAll": "Supprimer tous les éléments du presse-papiers ? Les éléments épinglés sont conservés.",
@@ -641,5 +643,11 @@
       },
       "setupTitle": "Lancez des apps, interrogez l’IA et exécutez des commandes."
     }
+  },
+  "notes": {
+    "saveFailed": "Impossible d'enregistrer cette note. Copiez votre texte pour le conserver."
+  },
+  "snippets": {
+    "importFailed": "Échec de l'importation : {error}"
   }
 }

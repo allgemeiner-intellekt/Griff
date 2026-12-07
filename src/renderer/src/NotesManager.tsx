@@ -13,6 +13,7 @@ import ExtensionActionFooter from './components/ExtensionActionFooter';
 import { BrowseOverlay } from './components/BrowseOverlay';
 import ConfirmDeleteDialog from './components/ConfirmDeleteDialog';
 import { useActionPanel } from './components/ActionPanel';
+import { useI18n } from './i18n';
 import { MenuList, type MenuOption } from './components/Menu';
 import {
   detectPrefix, escapeHtml, formatRelativeTime, hasInlineFormatting, inlineHtml, newBlock, noteActions, noteTitle, orderedNumber, parseBlocks,
@@ -665,6 +666,7 @@ const SearchView: React.FC<{
 
 /** ⌘P quick switcher. */
 const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialView }) => {
+  const { t } = useI18n();
   const [notes, setNotes] = useState<Note[]>([]);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -720,10 +722,10 @@ const NotesManager: React.FC<{ initialView: 'search' | 'create' }> = ({ initialV
       return true;
     } catch (error) {
       console.error('Failed to save note:', error);
-      setSaveError('This note could not be saved because the notes file could not be read. Copy your text to keep it.');
+      setSaveError(t('notes.saveFailed'));
       return false;
     }
-  }, [current]);
+  }, [current, t]);
 
   const actions = noteActions(target, {
     newNote,

@@ -555,7 +555,9 @@
     "delete": {
       "title": "Delete \"{title}\"?",
       "description": "This action cannot be undone."
-    }
+    },
+    "openFailed": "Couldn't open this canvas",
+    "notListed": "This canvas is not in the canvas list."
   },
   "clipboard": {
     "confirmDeleteAll": "Delete all clipboard entries? Pinned entries are kept.",
@@ -641,5 +643,11 @@
       },
       "setupTitle": "Launch apps, ask AI, and run commands."
     }
+  },
+  "notes": {
+    "saveFailed": "This note couldn't be saved. Copy your text to keep it."
+  },
+  "snippets": {
+    "importFailed": "Import failed: {error}"
   }
 }

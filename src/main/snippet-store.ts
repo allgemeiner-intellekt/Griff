@@ -160,9 +160,11 @@ export const renderSnippetById = (id: string, values?: Record<string, string>) =
 const FILTERS = [{ name: 'SuperCmd Snippets', extensions: ['json'] }];
 
 export async function exportSnippetsToFile(parent?: BrowserWindow): Promise<boolean> {
+  // Read first: an unreadable collection must not become an empty backup.
+  const all = store.allReadable();
   const file = await saveDialog(parent, { title: 'Export Snippets', defaultPath: 'snippets.json', filters: FILTERS });
   if (!file) return false;
-  const snippets = getAllSnippets().map(({ name, content, keyword, pinned }) => ({ name, content, keyword, pinned }));
+  const snippets = all.map(({ name, content, keyword, pinned }) => ({ name, content, keyword, pinned }));
   fs.writeFileSync(file, JSON.stringify({ version: 1, app: 'SuperCmd', type: 'snippets', exportedAt: new Date().toISOString(), snippets }, null, 2), 'utf-8');
   return true;
 }

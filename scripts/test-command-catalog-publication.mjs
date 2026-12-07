@@ -73,6 +73,9 @@ function harness({ disk, files = new Map() } = {}) {
       return files.get(file);
     },
     writeFileSync: (file, data) => { files.set(file, data); writes.push(file); },
+    // Collections save through a temporary file renamed into place.
+    renameSync: (from, to) => { files.set(to, files.get(from)); files.delete(from); writes.push(to); },
+    unlinkSync: (file) => { files.delete(file); },
     mkdirSync: () => {},
   };
   const unexpectedProcess = () => { throw new Error('unexpected native process'); };

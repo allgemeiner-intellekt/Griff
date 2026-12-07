@@ -102,8 +102,17 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex
 
 /**
  * State and keys for an ActionPanel. Call `handleKey` first from the view's
- * keydown handler; it returns true when it consumed the event.
+ * keydown handler; when it returns true the view must leave the key alone (the
+ * panel used it, the panel is open, or an IME composition owns it).
  */
+/** The event with Control read as Command, for views where Control+key works like Command+key. */
+export function controlAsCommand<E extends KeyboardEvent>(event: E): E {
+  return new Proxy(event, {
+    get: (target, prop) => (prop === 'metaKey' ? true : prop === 'ctrlKey' ? false
+      : typeof (target as any)[prop] === 'function' ? (target as any)[prop].bind(target) : (target as any)[prop]),
+  });
+}
+
 export function useActionPanel(allActions: PanelAction[], options: { wide?: boolean; searchable?: boolean; at?: { x: number; y: number }; shortcutsWhenClosed?: boolean } = {}) {
   const [open, setOpenState] = useState(false);
   const [index, setIndex] = useState(0);
@@ -151,9 +160,9 @@ export function useActionPanel(allActions: PanelAction[], options: { wide?: bool
   }, []);
 
   const handleKey = (event: React.KeyboardEvent | KeyboardEvent): boolean => {
-    // Keys that pick or confirm an IME candidate belong to the input method.
+    // Keys that pick or confirm an IME candidate belong to the input method: the view must not act on them either.
     const native = ('nativeEvent' in event ? event.nativeEvent : event) as KeyboardEvent;
-    if (isImeComposing(native, native.keyCode)) return false;
+    if (isImeComposing(native, native.keyCode)) return true;
     const consume = () => { event.preventDefault(); event.stopPropagation(); return true; };
     if (event.key.toLowerCase() === 'k' && event.metaKey && !event.ctrlKey && !event.altKey) {
       if (!event.repeat) setOpen(!open);
@@ -169,7 +178,8 @@ export function useActionPanel(allActions: PanelAction[], options: { wide?: bool
     if (!open && options.shortcutsWhenClosed === false) return false;
     const action = allActions.find((a) => a.shortcut?.some((key) => MODIFIERS[key]) && matchesShortcut(event, a.shortcut));
     if (action) { run(action); return consume(); }
-    return false;
+    // An open panel owns every key; ones it does not handle keep their default (typing in its filter).
+    return open;
   };
 
   const panel = open ? (

@@ -555,7 +555,9 @@
     "delete": {
       "title": "Delete \"{title}\"?",
       "description": "This action cannot be undone."
-    }
+    },
+    "openFailed": "Dieser Canvas konnte nicht geöffnet werden",
+    "notListed": "Dieser Canvas ist nicht in der Canvas-Liste."
   },
   "clipboard": {
     "confirmDeleteAll": "Alle Einträge der Zwischenablage löschen? Angeheftete Einträge bleiben erhalten.",
@@ -641,5 +643,11 @@
       },
       "setupTitle": "Starte Apps, frage die KI und führe Befehle aus."
     }
+  },
+  "notes": {
+    "saveFailed": "Diese Notiz konnte nicht gespeichert werden. Kopiere deinen Text, um ihn zu behalten."
+  },
+  "snippets": {
+    "importFailed": "Import fehlgeschlagen: {error}"
   }
 }
