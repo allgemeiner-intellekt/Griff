@@ -164,23 +164,6 @@ function execCommand(command: string, args: string[], options: { shell?: boolean
   });
 }
 
-const IMAGE_UTIS: Record<string, string> = {
-  '.gif': 'com.compuserve.gif', '.png': 'public.png', '.jpg': 'public.jpeg', '.jpeg': 'public.jpeg', '.webp': 'org.webmproject.webp',
-  '.bmp': 'com.microsoft.bmp', '.tiff': 'public.tiff', '.tif': 'public.tiff', '.heic': 'public.heic',
-};
-
-// GIFs: a file URL (chat apps upload the .gif with animation), the raw GIF
-// data, and a TIFF frame for apps that only read static images.
-const GIF_PASTEBOARD_SWIFT = `import Cocoa
-let fileUrl = URL(fileURLWithPath: CommandLine.arguments[1])
-guard let gifData = try? Data(contentsOf: fileUrl) else { exit(1) }
-let pb = NSPasteboard.general
-pb.clearContents()
-pb.writeObjects([fileUrl as NSURL])
-pb.addTypes([NSPasteboard.PasteboardType("com.compuserve.gif"), .tiff], owner: nil)
-pb.setData(gifData, forType: NSPasteboard.PasteboardType("com.compuserve.gif"))
-if let tiff = NSImage(data: gifData)?.tiffRepresentation { pb.setData(tiff, forType: .tiff) }`;
-
 /** Focus-safe clipboard write for text, HTML, or a file. */
 function clipboardWrite(payload: { text?: string; html?: string; file?: string }): boolean {
   try {
@@ -193,21 +176,9 @@ function clipboardWrite(payload: { text?: string; html?: string; file?: string }
       file = path.resolve(file);
     }
     if (file && fs.existsSync(file)) {
-      const ext = path.extname(file).toLowerCase();
-      if (process.platform === 'darwin' && IMAGE_UTIS[ext]) {
+      if (clipboardManager.canWriteImageFile(file)) {
         try {
-          if (ext === '.gif') {
-            try {
-              execFileSync('swift', ['-e', GIF_PASTEBOARD_SWIFT, file], { stdio: 'ignore', timeout: 10_000 });
-              return true;
-            } catch (error) {
-              console.error('writeGifToClipboard swift failed:', error);
-            }
-          }
-          clipboard.clear();
-          clipboard.writeBuffer(IMAGE_UTIS[ext], fs.readFileSync(file));
-          const png = ext === '.gif' ? null : nativeImage.createFromPath(file);
-          if (png && !png.isEmpty()) clipboard.writeBuffer('public.png', png.toPNG());
+          clipboardManager.writeImageFile(file);
           return true;
         } catch (error) {
           console.error('clipboard-write image buffer failed, falling back:', error);
