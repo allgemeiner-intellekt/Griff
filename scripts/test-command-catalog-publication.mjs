@@ -15,6 +15,7 @@ const appIdentity = await importTs(fileURLToPath(new URL('../src/shared/app-iden
 const catalog = await importTs(fileURLToPath(new URL('../src/main/command-catalog-cache.ts', import.meta.url)));
 const commandsCode = (await transform(source('commands.ts'), { loader: 'ts', format: 'cjs' })).code;
 const quickLinksCode = (await transform(source('quicklink-store.ts'), { loader: 'ts', format: 'cjs' })).code;
+const collectionCode = (await transform(source('collection-store.ts'), { loader: 'ts', format: 'cjs' })).code;
 
 // Execute the real catalog IPC handlers and notification wiring without
 // starting Electron or the unrelated startup services.
@@ -96,7 +97,7 @@ function harness({ disk, files = new Map() } = {}) {
     '../shared/retired-commands': retiredCommands,
     '../shared/app-identity': appIdentity,
   };
-  const quickLinks = load(quickLinksCode, mocks);
+  const quickLinks = load(quickLinksCode, { ...mocks, './collection-store': load(collectionCode, mocks) });
   const commands = load(commandsCode, { ...mocks, './quicklink-store': quickLinks });
   const bindings = {
     ...commands,
