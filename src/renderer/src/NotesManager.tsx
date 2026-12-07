@@ -12,7 +12,7 @@ import type { Note, NoteTheme } from '../types/electron';
 import ExtensionActionFooter from './components/ExtensionActionFooter';
 import { BrowseOverlay } from './components/BrowseOverlay';
 import ConfirmDeleteDialog from './components/ConfirmDeleteDialog';
-import { useActionPanel, type PanelAction } from './components/ActionPanel';
+import { useActionPanel } from './components/ActionPanel';
 import { MenuList, type MenuOption } from './components/Menu';
 import {
   detectPrefix, escapeHtml, formatRelativeTime, hasInlineFormatting, inlineHtml, newBlock, noteActions, noteTitle, orderedNumber, parseBlocks,

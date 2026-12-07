@@ -9,7 +9,7 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo, createElement } from 'react';
 import ReactDOM from 'react-dom';
-import { Image, Save, FilePlus, RotateCcw, Download, Copy, Sun, Moon } from 'lucide-react';
+import { Image, FilePlus, RotateCcw, Download, Copy, Sun, Moon } from 'lucide-react';
 import IconCodeEditor from './icons/Snippet';
 
 const canvasIconStyle = {
@@ -285,10 +285,7 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
         files,
         mimeType: 'image/png',
       });
-      // Convert blob to buffer and save via clipboard or file dialog
-      const buffer = await blob.arrayBuffer();
-      const uint8 = new Uint8Array(buffer);
-      // Write to temp file and let user save
+      // Download it through the page.
       const dataUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = dataUrl;

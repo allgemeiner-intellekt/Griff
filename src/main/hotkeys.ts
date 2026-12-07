@@ -1,11 +1,10 @@
 // Global shortcuts: the launcher shortcut, per-command hotkeys, Fn/modifier
 // hotkeys (native CGEventTap watcher), and the Hyper key.
 import { globalShortcut, type BrowserWindow } from 'electron';
-import { execFileSync, execSync, type ChildProcess } from 'child_process';
-import * as os from 'os';
+import { execSync, type ChildProcess } from 'child_process';
 import { loadSettings, saveSettings } from './settings-store';
 import { nativeBinary } from './native-binary';
-import { spawnJsonLines, stopProcess, sleep } from './proc';
+import { spawnJsonLines, stopProcess } from './proc';
 
 type Source = 'launcher' | 'hotkey' | 'widget';
 let deps: {
@@ -355,40 +354,3 @@ export function registerDevToolsShortcut(): void {
   }
 }
 
-/** Turn off Spotlight's ⌘Space / ⌥⌘Space and take ⌘Space for the launcher. */
-export async function replaceSpotlightWithLauncherShortcut(): Promise<boolean> {
-  let disabled = false;
-  if (isMac) {
-    const plist = `${os.homedir()}/Library/Preferences/com.apple.symbolichotkeys.plist`;
-    for (const [key, mask] of [['64', 1048576], ['65', 1572864]] as const) {
-      try {
-        // PlistBuddy keeps the rest of the entry so macOS can re-enable it later.
-        execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :AppleSymbolicHotKeys:${key}:enabled false`, plist]);
-        disabled = true;
-      } catch {
-        try {
-          execFileSync('/usr/bin/defaults', ['write', 'com.apple.symbolichotkeys', 'AppleSymbolicHotKeys', '-dict-add', key,
-            `{ enabled = 0; value = { parameters = (32, 49, ${mask}); type = standard; }; }`]);
-          disabled = true;
-        } catch (error) {
-          console.warn(`[Spotlight] Failed to disable macOS symbolic hotkey ${key}:`, error);
-        }
-      }
-    }
-    for (const proc of ['cfprefsd', 'SystemUIServer']) try { execFileSync('/usr/bin/killall', [proc]); } catch {}
-  }
-  const target = 'Command+Space';
-  for (const delay of [0, 140, 340]) {
-    if (delay) await sleep(delay);
-    if (registerGlobalShortcut(target)) {
-      saveSettings({ globalShortcut: target });
-      if (!disabled && isMac) console.warn('[Spotlight] Spotlight shortcut might still be enabled.');
-      return true;
-    }
-  }
-  if (!disabled || !isMac) return false;
-  // Symbolic hotkey changes take a moment to propagate: persist now, retry soon.
-  saveSettings({ globalShortcut: target });
-  setTimeout(() => { try { registerGlobalShortcut(target); } catch {} }, 1000);
-  return true;
-}

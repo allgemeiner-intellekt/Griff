@@ -258,20 +258,3 @@ export function addAutoQuitApp(entry: AutoQuitAppEntry): void {
   }
 }
 
-/**
- * Remove an app from auto-quit
- */
-export function removeAutoQuitApp(bundleId: string): void {
-  autoQuitApps = autoQuitApps.filter(a => a.bundleId !== bundleId);
-  lastFrontmostAt.delete(bundleId);
-  if (autoQuitApps.length === 0) {
-    stopAutoQuit();
-  }
-}
-
-/**
- * Get the current auto-quit app list
- */
-export function getAutoQuitApps(): AutoQuitAppEntry[] {
-  return [...autoQuitApps];
-}

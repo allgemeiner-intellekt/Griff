@@ -2,7 +2,7 @@
  * The launcher window: root search over commands, files and the browser, and
  * every view that opens in its place (clipboard, snippets, notes, AI chat...).
  */
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react';
 import type { AppSettings, BrowserSearchSource, CommandInfo, IndexedFileSearchResult } from '../types/electron';
 import ClipboardManager from './ClipboardManager';
 import SnippetManager from './SnippetManager';
@@ -26,7 +26,7 @@ import { useWebSearchController } from './hooks/useWebSearchController';
 import { useLauncherCommandModel } from './hooks/useLauncherCommandModel';
 import { useLauncherInlineArguments } from './hooks/useLauncherInlineArguments';
 import { useLauncherRouting } from './hooks/useLauncherRouting';
-import { keyCombo, opensInBrowser, useLauncherKeyboardControls } from './hooks/useLauncherKeyboardControls';
+import { opensInBrowser, useLauncherKeyboardControls } from './hooks/useLauncherKeyboardControls';
 import { AI_CHAT_STORAGE_KEY, LAST_LAUNCHER_QUERY_KEY, MAX_LAUNCHER_QUERY_HISTORY, MAX_RECENT_COMMANDS } from './utils/constants';
 import { applyBaseColor } from './utils/base-color';
 import { getCommandDisplayTitle, getShortcutDisplayParts, renderCommandIcon } from './utils/command-helpers';
@@ -46,7 +46,7 @@ import LauncherSearchHeader from './components/LauncherSearchHeader';
 import LauncherCompactShowMoreRow from './components/LauncherCompactShowMoreRow';
 import LauncherCommandList from './components/LauncherCommandList';
 import LauncherFooter from './components/LauncherFooter';
-import { isGlassyTheme, isNativeLiquidGlass, useActionPanel } from './components/ActionPanel';
+import { useActionPanel } from './components/ActionPanel';
 import { FillValuesDialog } from './components/ManagerKit';
 import { useI18n } from './i18n';
 import {
@@ -917,7 +917,6 @@ const App: React.FC = () => {
     setOnboardingRequiresShortcutFix(false);
     await window.electron.hideWindow();
   };
-  const glass = { isNativeLiquidGlass: isNativeLiquidGlass(), isGlassyTheme: isGlassyTheme(), t };
 
   const runners = (
     <>

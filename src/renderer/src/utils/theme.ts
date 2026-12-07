@@ -141,11 +141,6 @@ export function refreshThemeFromStorage(animate = false): ResolvedTheme {
   return resolved;
 }
 
-export function toggleTheme(): ResolvedTheme {
-  const resolved = resolveTheme(currentPreference);
-  return setThemePreference(resolved === 'dark' ? 'light' : 'dark');
-}
-
 export function initializeTheme(): ThemePreference {
   if (initialized) return currentPreference;
   currentPreference = getThemePreference();

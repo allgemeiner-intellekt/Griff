@@ -63,12 +63,6 @@ export function captureFrontmostAppContext(): void {
   if (app && !isOwnApp(app)) frontmost.last = app;
 }
 
-/** Frontmost app including Griff itself (for the renderer). */
-export function getFrontmostApplication(): FrontmostApp {
-  const app = frontFromLsappinfo() || frontFromSystemEvents();
-  return app ? { ...app, bundleId: app.bundleId || undefined } : { name: APP_NAME, path: '', bundleId: APP_BUNDLE_ID };
-}
-
 export async function activateLastFrontmostApp(): Promise<boolean> {
   const { bundleId, name, path } = frontmost.last || ({} as Partial<FrontmostApp>);
   const attempts = [

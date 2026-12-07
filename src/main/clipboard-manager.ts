@@ -414,8 +414,3 @@ export function setClipboardAppBlacklist(bundleIds: string[] | null | undefined)
   blacklist = new Set((Array.isArray(bundleIds) ? bundleIds : []).map((id) => String(id || '').trim().toLowerCase()).filter(Boolean));
 }
 
-export function setClipboardMonitorEnabled(enabled: boolean): void {
-  isEnabled = enabled;
-  if (enabled && !pollTimer) startClipboardMonitor();
-  else if (!enabled && pollTimer) stopClipboardMonitor();
-}
