@@ -94,7 +94,7 @@ export const ManagerHeader: React.FC<{
 };
 
 /** The left 40% list with loading and empty states; keeps the selection in view. */
-export function ListPane<T extends { id: string }>({ items, selectedIndex, setSelectedIndex, onOpen, loading, noun, searching, onCreate, renderItem }: {
+export function ListPane<T extends { id: string }>({ items, selectedIndex, setSelectedIndex, onOpen, loading, noun, searching, onCreate, renderItem, empty }: {
   items: T[];
   selectedIndex: number;
   setSelectedIndex: (index: number) => void;
@@ -104,6 +104,8 @@ export function ListPane<T extends { id: string }>({ items, selectedIndex, setSe
   searching: boolean;
   onCreate: () => void;
   renderItem: (item: T, index: number) => React.ReactNode;
+  /** Replaces the default empty-state text. */
+  empty?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -121,8 +123,8 @@ export function ListPane<T extends { id: string }>({ items, selectedIndex, setSe
         <div className="flex items-center justify-center h-full text-white/50"><p className="text-sm">Loading {noun}s...</p></div>
       ) : !items.length ? (
         <div className="flex flex-col items-center justify-center h-full text-white/50 gap-3">
-          <p className="text-sm">{searching ? `No ${noun}s found` : `No ${noun}s yet`}</p>
-          {!searching && (
+          <p className="text-sm">{empty ?? (searching ? `No ${noun}s found` : `No ${noun}s yet`)}</p>
+          {!searching && !empty && (
             <button onClick={onCreate} className="px-3 py-1.5 text-xs rounded-lg bg-white/[0.08] text-white/60 hover:bg-white/[0.12] hover:text-white/80 transition-colors">
               Create your first {noun}
             </button>
