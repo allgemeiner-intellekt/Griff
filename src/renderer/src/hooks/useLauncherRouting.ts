@@ -92,7 +92,8 @@ export function useLauncherRouting(options: LauncherRoutingOptions) {
       'system-search-quicklinks': () => v.openQuickLinkManager('search'),
       'system-create-quicklink': () => v.openQuickLinkManager('create'),
       'system-search-files': v.openFileSearch,
-      [WEB_SEARCH_COMMAND_ID]: () => o.openWebSearchMode(''),
+      // A view kept from before (Clipboard History, say) would render in front.
+      [WEB_SEARCH_COMMAND_ID]: () => { v.resetAllViews(); o.openWebSearchMode(''); },
       'system-my-schedule': v.openSchedule,
       'system-camera': v.openCamera,
       'system-menu-item-search': () => { v.openMenuItemSearch(); toRoot(); },

@@ -72,9 +72,23 @@ test('an unreadable canvas index keeps every scene and is not written over', (t)
   canvases.initCanvasStore();
   assert.deepEqual(h.state.unlinked, []);
   assert.deepEqual(fs.readdirSync(path.join(dir, 'data')).sort(), ['a.excalidraw', 'a.thumb.svg']);
-  canvases.createCanvas({ title: 'New' });
+  // Edits are refused rather than kept in memory: a scene saved for an
+  // unrecorded canvas would look orphaned once the index reads again.
+  assert.throws(() => canvases.createCanvas({ title: 'New' }), /could not be read/);
   assert.equal(fs.readFileSync(path.join(dir, 'canvas.json'), 'utf8'), index);
 });
+
+for (const [name, index] of [['missing', null], ['repaired', '[{"title":"lost its id"}]']]) {
+  test(`a ${name} canvas index deletes no scenes`, (t) => {
+    const h = fixture(t);
+    const dir = path.join(h.userData, 'canvas');
+    fs.mkdirSync(path.join(dir, 'data'), { recursive: true });
+    if (index) fs.writeFileSync(path.join(dir, 'canvas.json'), index);
+    fs.writeFileSync(path.join(dir, 'data', 'real.excalidraw'), '{}');
+    h.load('main/canvas-store').initCanvasStore();
+    assert.deepEqual(h.state.unlinked, []);
+  });
+}
 
 test('orphaned canvas files go once the index has been read', (t) => {
   const h = fixture(t);
@@ -94,7 +108,7 @@ for (const contents of ['{not json', '{"not":"a list"}']) {
     fs.writeFileSync(file, contents);
     const snippets = h.load('main/snippet-store');
     snippets.initSnippetStore();
-    snippets.createSnippet({ name: 'Added', content: 'text' });
+    assert.throws(() => snippets.createSnippet({ name: 'Added', content: 'text' }));
     assert.equal(fs.readFileSync(file, 'utf8'), contents);
   });
 }

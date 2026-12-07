@@ -104,8 +104,16 @@ export const ActionPanel: React.FC<ActionPanelProps> = ({ actions, selectedIndex
  * keydown handler; it returns true when it consumed the event.
  */
 export function useActionPanel(allActions: PanelAction[], options: { wide?: boolean; searchable?: boolean; at?: { x: number; y: number }; shortcutsWhenClosed?: boolean } = {}) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(false);
   const [index, setIndex] = useState(0);
+  // Recorded when opening, before the panel's own filter can take focus.
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const setOpen = useCallback((next: boolean) => {
+    setOpenState((was) => {
+      if (next && !was) returnFocus.current = document.activeElement as HTMLElement | null;
+      return next;
+    });
+  }, []);
   const [query, setQuery] = useState('');
   const panelRef = useRef<HTMLDivElement>(null);
   const q = query.trim().toLowerCase();
@@ -120,7 +128,7 @@ export function useActionPanel(allActions: PanelAction[], options: { wide?: bool
     if (!open) return;
     setIndex(0);
     setQuery('');
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = returnFocus.current;
     const timer = options.searchable ? 0 : window.setTimeout(() => {
       if (previous?.matches('input, textarea, select')) previous.blur();
       panelRef.current?.focus();
@@ -144,7 +152,7 @@ export function useActionPanel(allActions: PanelAction[], options: { wide?: bool
   const handleKey = (event: React.KeyboardEvent | KeyboardEvent): boolean => {
     const consume = () => { event.preventDefault(); event.stopPropagation(); return true; };
     if (event.key.toLowerCase() === 'k' && event.metaKey && !event.ctrlKey && !event.altKey) {
-      if (!event.repeat) setOpen((value) => !value);
+      if (!event.repeat) setOpen(!open);
       return consume();
     }
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;

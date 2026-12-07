@@ -34,18 +34,22 @@ export function useLauncherInlineArguments(o: {
     enabled: fields.length > 0, query: o.searchQuery, searchInputRef: o.inputRef, laneRef, inlineRef: clusterRef, minStartRatio: 0.3,
   });
 
+  // Stable, reading the cache through a ref: the refresh effect below must not
+  // re-run because its own fetch updated the cache.
+  const fieldsRef = useRef(fieldsById);
+  fieldsRef.current = fieldsById;
   const getFields = useCallback(async (id: string, forceRefresh = false): Promise<QuickLinkDynamicField[]> => {
     if (!id) return [];
-    if (fieldsById[id] && !forceRefresh) return fieldsById[id];
+    if (fieldsRef.current[id] && !forceRefresh) return fieldsRef.current[id];
     try {
       const fetched = normalizeQuickLinkDynamicFields(await window.electron.quickLinkGetDynamicFields(id) || []);
-      setFieldsById((prev) => ({ ...prev, [id]: fetched }));
+      setFieldsById((prev) => (JSON.stringify(prev[id]) === JSON.stringify(fetched) ? prev : { ...prev, [id]: fetched }));
       return fetched;
     } catch (error) {
       console.error('Failed to load quick link dynamic fields for launcher inline input:', error);
       return [];
     }
-  }, [fieldsById]);
+  }, []);
 
   const setValue = useCallback((id: string, key: string, value: string) => {
     if (id && key) setValuesById((prev) => ({ ...prev, [id]: { ...prev[id], [key]: value } }));

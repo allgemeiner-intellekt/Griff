@@ -113,12 +113,14 @@ const BrowserResultsView: React.FC<{
   const filterKey = profileIds?.join('|');
   useEffect(() => { setSelectedIndex(0); setLimit(PAGE_SIZE); }, [query, scope, filterKey]);
   // Open tabs change under us: poll while they are shown.
+  // (Not keyed on browserSearch itself: it changes with every tab list, which would refresh in a loop.)
+  const refreshTabs = browserSearch.refreshOpenTabs;
   useEffect(() => {
     if (scope !== 'open-tabs') return;
-    browserSearch.refreshOpenTabs();
-    const timer = window.setInterval(browserSearch.refreshOpenTabs, 2500);
+    refreshTabs();
+    const timer = window.setInterval(refreshTabs, 2500);
     return () => window.clearInterval(timer);
-  }, [scope, browserSearch]);
+  }, [scope, refreshTabs]);
   // Nicknames save as they are typed.
   useEffect(() => {
     if (!nicknamePrompt) return;
@@ -133,6 +135,8 @@ const BrowserResultsView: React.FC<{
       if (event.key !== 'Tab') return;
       event.preventDefault();
       setNicknamePrompt((prev) => prev && { ...prev, value: suggestion });
+      // Saved now, not after the typing pause: Escape may follow at once.
+      void saveNickname(nicknamePrompt.result, suggestion, browserSearch.refreshBrowserEntries);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);

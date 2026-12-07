@@ -26,8 +26,9 @@ const thumbPath = (id: string) => path.join(dataDir(), `${id}.thumb.svg`);
 /** Load the index and remove scene and thumbnail files no canvas owns. */
 export function initCanvasStore(): void {
   const ids = new Set(store.init().map((c) => c.id));
-  // Without a readable index every scene would look orphaned.
-  if (!store.readable()) return;
+  // Only an index read whole says which scenes are orphans; a missing, unreadable
+  // or repaired one would make real drawings look orphaned.
+  if (!store.intact()) return;
   try {
     let cleaned = 0;
     for (const file of fs.readdirSync(dataDir())) {

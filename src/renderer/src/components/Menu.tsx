@@ -78,7 +78,9 @@ export const MenuList: React.FC<{
   noResultsText?: string;
   maxHeight: number;
   renderOption?: (option: MenuOption) => React.ReactNode;
-}> = ({ options, onPick, onClose, selectedValue, searchPlaceholder = 'Search...', noResultsText = 'No results found', maxHeight, renderOption }) => {
+  /** Tab picks the highlighted option, like Enter (an inline completion menu). */
+  tabPicks?: boolean;
+}> = ({ options, onPick, onClose, selectedValue, searchPlaceholder = 'Search...', noResultsText = 'No results found', maxHeight, renderOption, tabPicks }) => {
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -97,7 +99,8 @@ export const MenuList: React.FC<{
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-    if (!step && event.key !== 'Enter' && event.key !== 'Escape') return;
+    const pick = event.key === 'Enter' || (tabPicks && event.key === 'Tab');
+    if (!step && !pick && event.key !== 'Escape') return;
     event.preventDefault();
     event.stopPropagation();
     if (event.key === 'Escape') onClose();

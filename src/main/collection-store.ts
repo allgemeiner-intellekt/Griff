@@ -1,8 +1,9 @@
 /**
  * A JSON-file collection with an in-memory cache, used by the snippet, note,
  * quick link, and canvas stores. Only a missing file is an empty collection: a
- * file that cannot be read or understood is never written over, and changes
- * then live in memory only. Writes are synchronous and log on failure.
+ * file that cannot be read or understood is never written over, and every
+ * change is refused (it throws) until a restart reads it. Writes are
+ * synchronous and log on failure.
  */
 import { app, dialog, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import * as crypto from 'crypto';
@@ -28,7 +29,8 @@ export function collection<T extends Item>(options: {
   order?: (a: T, b: T) => number;
 }) {
   let cache: T[] | null = null;
-  let unreadable = false;
+  /** missing: no file yet; repaired: read, but some entries were dropped or given new ids. */
+  let state: 'missing' | 'intact' | 'repaired' | 'unreadable' = 'missing';
   const dir = () => {
     const folder = path.join(app.getPath('userData'), options.dir);
     fs.mkdirSync(folder, { recursive: true });
@@ -36,21 +38,25 @@ export function collection<T extends Item>(options: {
   };
   const filePath = () => path.join(dir(), options.file);
   const load = (): T[] => {
-    unreadable = false;
     try {
       const parsed = JSON.parse(fs.readFileSync(filePath(), 'utf-8'));
       if (!Array.isArray(parsed)) throw new Error('not a list');
-      return parsed.map(options.normalize).filter(Boolean) as T[];
+      const loaded = parsed.map(options.normalize);
+      state = loaded.every((item, i) => item && typeof parsed[i]?.id === 'string' && item.id === parsed[i].id) ? 'intact' : 'repaired';
+      return loaded.filter(Boolean) as T[];
     } catch (error: any) {
-      if (error?.code === 'ENOENT') return [];
-      console.error(`Failed to load ${options.label} from disk; it will not be written over:`, error);
-      unreadable = true;
+      state = error?.code === 'ENOENT' ? 'missing' : 'unreadable';
+      if (state === 'unreadable') console.error(`Failed to load ${options.label} from disk; it will not be changed:`, error);
       return [];
     }
   };
   const items = () => (cache ??= load());
+  /** Called before any change: an unreadable file must not be replaced by memory. */
+  const writable = () => {
+    items();
+    if (state === 'unreadable') throw new Error(`${options.label} cannot be changed: its file could not be read.`);
+  };
   const save = () => {
-    if (unreadable) return console.error(`Not saving ${options.label}: its file could not be read at load.`);
     try {
       fs.writeFileSync(filePath(), JSON.stringify(items(), null, 2), 'utf-8');
     } catch (error) {
@@ -60,6 +66,7 @@ export function collection<T extends Item>(options: {
   const find = (id: string) => items().find((item) => item.id === String(id || '').trim());
   /** Apply a change to an item, stamp it, and save; a copy of the result. */
   const change = (id: string, apply: (item: T) => void): T | null => {
+    writable();
     const item = find(id);
     if (!item) return null;
     apply(item);
@@ -70,8 +77,8 @@ export function collection<T extends Item>(options: {
 
   return {
     dir,
-    /** False when the file exists but could not be read; nothing is saved then. */
-    readable: () => (items(), !unreadable),
+    /** True only when the file was read and every entry kept its own id. */
+    intact: () => (items(), state === 'intact'),
     init() {
       cache = load();
       console.log(`[${options.label}] Loaded ${cache.length}`);
@@ -80,6 +87,7 @@ export function collection<T extends Item>(options: {
     all: () => [...items()].sort(options.order || pinnedThenRecent),
     get: (id: string) => find(id) || null,
     add(item: T): T {
+      writable();
       items().push(item);
       save();
       return item;
@@ -87,6 +95,7 @@ export function collection<T extends Item>(options: {
     change,
     togglePin: (id: string) => change(id, (item) => { item.pinned = !item.pinned; }),
     remove(id: string): boolean {
+      writable();
       const list = items();
       const index = list.findIndex((item) => item.id === String(id || '').trim());
       if (index < 0) return false;
@@ -95,6 +104,7 @@ export function collection<T extends Item>(options: {
       return true;
     },
     removeAll(): number {
+      writable();
       const count = items().length;
       cache = [];
       save();
@@ -103,6 +113,7 @@ export function collection<T extends Item>(options: {
     /** Insert many at once (an import); saves only if any were added. */
     addMany(added: T[]) {
       if (!added.length) return;
+      writable();
       items().push(...added);
       save();
     },

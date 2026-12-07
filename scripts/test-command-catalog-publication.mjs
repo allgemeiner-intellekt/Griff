@@ -69,7 +69,7 @@ function harness({ disk, files = new Map() } = {}) {
   const mockFs = {
     existsSync: (file) => files.has(file),
     readFileSync: (file) => {
-      if (!files.has(file)) throw new Error(`ENOENT: ${file}`);
+      if (!files.has(file)) throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
       return files.get(file);
     },
     writeFileSync: (file, data) => { files.set(file, data); writes.push(file); },

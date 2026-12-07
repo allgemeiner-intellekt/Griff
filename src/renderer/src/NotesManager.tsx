@@ -392,7 +392,7 @@ const BlockEditor = React.forwardRef<BlockEditorHandle, {
         <div className="fixed inset-0 z-[9998]" onClick={() => { setSlash(null); focusLater(slash.blockId, 0); }}>
           <div className="fixed z-[9999] w-[260px] overflow-hidden sc-dropdown-surface" onClick={(e) => e.stopPropagation()}
             style={{ top: Math.max(40, Math.min(slash.top, window.innerHeight - 380)), left: Math.max(8, Math.min(slash.left, window.innerWidth - 268)) }}>
-            <MenuList options={SLASH_COMMANDS} maxHeight={320} searchPlaceholder="Filter..." noResultsText="No blocks found"
+            <MenuList options={SLASH_COMMANDS} maxHeight={320} searchPlaceholder="Filter..." noResultsText="No blocks found" tabPicks
               onPick={(o) => chooseSlash(o.value as BlockType)} onClose={() => { setSlash(null); focusLater(slash.blockId, 0); }} />
           </div>
         </div>,
