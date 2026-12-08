@@ -4,7 +4,6 @@ export const MAX_RECENT_SECTION_ITEMS = 5;
 export const QUICK_LINK_COMMAND_PREFIX = 'quicklink-';
 export const MAX_INLINE_QUICK_LINK_ARGUMENTS = 3;
 export const DIRECT_LAUNCH_EXPANSION_GUARD_MS = 700;
-export const NOOP_ON_CLOSE = () => {};
 
 export function getQuickLinkIdFromCommandId(commandId: string): string | null {
   const normalized = String(commandId || '').trim();

@@ -393,3 +393,31 @@ test('voice retirement releases legacy shortcuts without touching unrelated mapp
     h.restart();
   }
 });
+
+test('settings of removed features round-trip untouched and per-machine keys stay local', (t) => {
+  const h = fixture(t);
+  const legacy = { debugMode: true, installedExtensions: ['notion'], extensionPreferences: { notion: { token: 'x' } } };
+  fs.writeFileSync(h.settingsPath, JSON.stringify({ ...legacy, pinnedFiles: ['/tmp/a'], ai: { openaiApiKey: 'test-openai', supermemoryClient: 'kept' } }));
+  fs.writeFileSync(path.join(h.dir, 'settings.local.json'), JSON.stringify({ customExtensionFolders: ['/ext'] }));
+  h.settings.saveSettings({ globalShortcut: 'Command+Space' });
+  const synced = h.readSettings();
+  const local = JSON.parse(fs.readFileSync(path.join(h.dir, 'settings.local.json'), 'utf8'));
+  for (const [key, value] of Object.entries(legacy)) assert.deepEqual(synced[key], value);
+  assert.equal(synced.ai.supermemoryClient, 'kept');
+  assert.equal(synced.globalShortcut, 'Command+Space');
+  assert.equal('pinnedFiles' in synced, false, 'NEVER_SYNC keys move out of the synced file');
+  assert.deepEqual(local.pinnedFiles, ['/tmp/a']);
+  assert.deepEqual(local.customExtensionFolders, ['/ext']);
+  h.restart();
+  assert.deepEqual(h.settings.loadSettings().pinnedFiles, ['/tmp/a']);
+});
+
+test('an emptied API key stays empty instead of falling back to the vault', (t) => {
+  const h = fixture(t);
+  fs.writeFileSync(h.settingsPath, JSON.stringify({ ai: { openaiApiKey: 'test-openai' } }));
+  const ai = h.settings.loadSettings().ai;
+  h.settings.saveSettings({ ai: { ...ai, openaiApiKey: '' } });
+  assert.equal(h.settings.loadSettings().ai.openaiApiKey, '');
+  h.restart();
+  assert.equal(h.settings.loadSettings().ai.openaiApiKey, '');
+});

@@ -43,19 +43,6 @@ export function normalizeBrowserSearchResultGroups(rawGroups: BrowserSearchResul
   return groups;
 }
 
-export function normalizeBrowserCommandUrl(url: string | undefined): string {
-  const raw = String(url || '').trim();
-  if (!raw) return '';
-  try {
-    const parsed = new URL(raw);
-    parsed.hash = '';
-    parsed.hostname = parsed.hostname.toLowerCase();
-    return parsed.toString().replace(/\/+$/, '');
-  } catch {
-    return raw.toLowerCase().replace(/#.*$/, '').replace(/\/+$/, '');
-  }
-}
-
 export function formatBrowserHistoryDateSection(value: number | undefined): string {
   const date = new Date(Number(value) || 0);
   if (!Number.isFinite(date.getTime()) || date.getTime() <= 0) return '';

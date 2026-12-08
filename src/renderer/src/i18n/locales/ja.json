@@ -6,67 +6,18 @@
     "save": "保存",
     "saving": "保存中...",
     "cancel": "キャンセル",
-    "close": "閉じる",
-    "continue": "続ける",
     "back": "戻る",
     "edit": "編集",
     "delete": "削除",
     "enable": "有効にする",
     "disable": "無効にする",
-    "enabled": "有効",
     "disabled": "無効",
-    "success": "成功",
-    "error": "エラー",
-    "warning": "警告",
-    "info": "情報",
-    "copy": "コピー",
-    "paste": "ペースト",
-    "cut": "カット",
-    "selectAll": "すべて選択",
-    "undo": "元に戻す",
-    "redo": "やり直す",
-    "refresh": "更新",
-    "reload": "再読み込み",
-    "apply": "適用",
-    "reset": "リセット",
-    "clear": "クリア",
-    "done": "完了",
-    "ok": "OK",
-    "yes": "はい",
-    "no": "いいえ",
-    "submit": "送信",
-    "choose": "選択",
-    "change": "変更",
-    "update": "アップデート",
-    "install": "インストール",
-    "uninstall": "アンインストール",
-    "download": "ダウンロード",
-    "upload": "アップロード",
-    "import": "インポート",
-    "export": "エクスポート",
     "open": "開く",
-    "create": "作成",
-    "new": "新規",
-    "unknown": "不明",
-    "none": "なし",
-    "default": "デフォルト",
     "custom": "カスタム",
-    "other": "その他",
-    "all": "すべて",
-    "optional": "任意",
-    "preferences": "環境設定",
-    "settings": "設定",
-    "general": "一般",
-    "advanced": "詳細",
-    "about": "情報",
-    "version": "バージョン",
-    "language": "言語",
-    "appearance": "外観",
-    "theme": "テーマ",
-    "light": "ライト",
-    "dark": "ダーク",
     "system": "システム",
-    "auto": "自動"
+    "searchActions": "アクションを検索...",
+    "noActionsFound": "アクションが見つかりません",
+    "noActions": "アクションはありません"
   },
   "settings": {
     "title": "Griff 設定",
@@ -147,28 +98,6 @@
         "opacity": "不透明度",
         "useEverywhere": "拡張機能とコアランチャービューでもこの画像を使用する"
       },
-      "updates": {
-        "title": "アプリのアップデート",
-        "description": "パッケージアプリのアップデートを確認してインストールします。",
-        "defaultMessage": "パッケージアプリのアップデートを確認してインストールします。",
-        "unsupported": "このビルドではアプリ内アップデートを利用できません。",
-        "checking": "アップデートを確認中...",
-        "available": "アップデート v{version} が利用可能です。",
-        "notAvailable": "すでに最新バージョンです。",
-        "downloading": "アップデートをダウンロード中...",
-        "downloaded": "アップデートをダウンロードしました。再起動してインストールしてください。",
-        "restarting": "Restarting to install update...",
-        "error": "アップデート処理を完了できませんでした。",
-        "check": "アップデートを確認",
-        "download": "アップデートをダウンロード",
-        "downloadingButton": "アップデートをダウンロード中...",
-        "restart": "再起動してアップデート",
-        "restartingButton": "Restarting...",
-        "currentVersion": "現在のバージョン: v{version}",
-        "latestVersion": "最新: v{version}",
-        "progress": "{progress}% · {transferred} / {total}",
-        "failed": "アップデートに失敗しました。"
-      },
       "about": {
         "title": "情報",
         "description": "バージョン情報。",
@@ -176,40 +105,15 @@
       },
       "autoQuit": {
         "title": "自動終了",
-        "timeout": "デフォルトタイムアウト",
-        "description": "自動終了が有効なアプリは、この時間操作がないと終了します",
-        "minute": "分",
-        "minutes": "分"
+        "description": "自動終了が有効なアプリは、この時間操作がないと終了します"
       }
     },
     "ai": {
-      "title": "AI 設定",
       "loading": "AI 設定を読み込み中...",
       "saved": "保存しました",
-      "languages": {
-        "arabic": "アラビア語",
-        "chineseMandarin": "中国語（標準）",
-        "englishUs": "英語（米国）",
-        "englishUk": "英語（英国）",
-        "frenchCanada": "フランス語（カナダ）",
-        "frenchFrance": "フランス語（フランス）",
-        "german": "ドイツ語",
-        "hindi": "ヒンディー語",
-        "italian": "イタリア語",
-        "japanese": "日本語",
-        "korean": "韓国語",
-        "polish": "ポーランド語",
-        "portugueseBrazil": "ポルトガル語（ブラジル）",
-        "russian": "ロシア語",
-        "spanishMexico": "スペイン語（メキシコ）",
-        "spanishSpain": "スペイン語（スペイン）"
-      },
       "enableAI": {
         "title": "AI を有効にする",
         "description": "AI 機能のマスタースイッチです。"
-      },
-      "tabs": {
-        "llm": "LLM"
       },
       "apiKeys": {
         "openai": {
@@ -238,17 +142,14 @@
         "openaiCompatible": {
           "baseUrl": {
             "label": "ベース URL",
-            "placeholder": "https://api.openrouter.ai/v1",
             "hint": "プロバイダが /v1 を使う場合は含めてください（例: https://api.openai.com/v1）",
             "appendV1": "ベースURLに /v1 を自動追加"
           },
           "apiKey": {
-            "label": "API キー",
-            "placeholder": "sk-..."
+            "label": "API キー"
           },
           "modelName": {
             "label": "モデル名",
-            "placeholder": "anthropic/claude-3.5-sonnet",
             "hint": "プロバイダが期待する正確なモデル名（例: gpt-4o、meta-llama/llama-3.1-70b-instruct）"
           }
         },
@@ -263,7 +164,6 @@
       "hotkeyUnavailable": "ホットキーを使用できません。macOS または他のアプリで使用されている可能性があります。"
     },
     "extensions": {
-      "title": "拡張機能",
       "loading": "拡張機能設定を読み込み中...",
       "builtIn": {
         "superCmd": {
@@ -315,7 +215,6 @@
         "edit": "エイリアスを編集"
       },
       "hotkey": {
-        "record": "ホットキーを記録",
         "duplicateWithCommand": "このホットキーは「{name}」ですでに使用されています。"
       },
       "noResults": "一致する拡張機能がありません",
@@ -470,7 +369,6 @@
           }
         },
         "clearButton": "ブラウザプロファイル履歴を消去",
-        "importLabel": "検出されたブラウザプロファイル",
         "import": {
           "action": "プロファイルを追加",
           "add": "プロファイルを追加",
@@ -487,13 +385,9 @@
           "defaultProfile": "デフォルト"
         },
         "importedData": {
-          "heading": "インポート済みデータ",
-          "total": "履歴 URL {count} 件",
-          "notImported": "未インポート",
           "history": {
             "title": "履歴",
-            "description": "追加済み Chromium プロファイルの訪問済み HTTP(S) ページ。",
-            "count": "{count} URL"
+            "description": "追加済み Chromium プロファイルの訪問済み HTTP(S) ページ。"
           },
           "tabs": {
             "title": "開いているタブ",
@@ -537,14 +431,7 @@
     "browserSearch": {
       "openUrl": "{url} を開く",
       "searchFor": "\"{query}\" を検索",
-      "subtitle": {
-        "openUrl": "デフォルトブラウザ",
-        "search": "ウェブ検索",
-        "openTabMatch": "開いているタブが見つかりました"
-      },
-      "focusHint": "タブへ移動",
       "showAll": "すべての Browser 結果を表示",
-      "showAllSubtitle": "{count} 件の Browser 結果",
       "showAllPlaceholder": "Browser 結果を検索...",
       "openTabsPlaceholder": "開いているタブを検索...",
       "bookmarksPlaceholder": "ブックマークを検索...",
@@ -558,7 +445,6 @@
       "useBang": "Bang を使用",
       "bangSections": {
         "used": "最近使った Bang",
-        "common": "よく使う Bang",
         "matching": "一致する Bang",
         "all": "すべての Bang A-Z",
         "hidden": "非表示の Bang"
@@ -585,25 +471,9 @@
       "noMatchingResults": "一致する結果がありません",
       "results": "{count} 件の結果"
     },
-    "aiMode": {
-      "placeholder": "AI に何でも聞いてください...",
-      "ask": "質問",
-      "thinking": "考え中...",
-      "streaming": "ストリーミング中...",
-      "response": "AI の応答",
-      "enterToAsk": "質問",
-      "escToBack": "戻る"
-    },
     "categories": {
       "recent": "最近",
-      "applications": "アプリケーション",
-      "commands": "コマンド",
-      "extensions": "拡張機能",
-      "scripts": "スクリプト",
-      "settings": "設定",
       "files": "ファイル",
-      "calculator": "電卓",
-      "quickLinks": "クイックリンク",
       "browser": "ブラウザ",
       "search": "検索"
     },
@@ -612,27 +482,17 @@
       "focusExistingTab": "既存のタブに移動",
       "openCommand": "コマンドを開く",
       "openFile": "ファイルを開く",
-      "execute": "実行",
-      "run": "実行",
-      "copy": "コピー",
       "copyPath": "パスをコピー",
       "copyDeeplink": "ディープリンクをコピー",
-      "copyToClipboard": "クリップボードにコピー",
-      "paste": "ペースト",
       "showDetails": "詳細を表示",
       "showInFinder": "Finder で表示",
       "revealInFinder": "Finder で開く",
-      "getInfo": "情報を取得",
       "quit": "アプリケーションを終了",
       "forceQuit": "アプリケーションを強制終了",
       "quitApp": "{appName}を終了",
       "forceQuitApp": "{appName}を強制終了",
       "failedQuitting": "{appName}の終了に失敗しました",
       "forceQuitConfirm": "\"{appName}\"を強制終了しますか？保存されていない変更は失われます。",
-      "hide": "隠す",
-      "show": "表示",
-      "preferences": "環境設定",
-      "actions": "アクション",
       "pinCommand": "コマンドをピン留め",
       "unpinCommand": "コマンドのピンを外す",
       "disableCommand": "コマンドを無効にする",
@@ -643,18 +503,7 @@
       "disableAutoQuit": "自動終了を無効化",
       "disableApplication": "アプリケーションを無効にする"
     },
-    "empty": {
-      "noResults": "結果が見つかりませんでした",
-      "startTyping": "検索するには入力してください...",
-      "allCommands": "すべてのコマンドがここに表示されます"
-    },
-    "footer": {
-      "actions": "アクション",
-      "select": "選択",
-      "back": "戻る"
-    },
     "sections": {
-      "selectedText": "選択されたテキスト",
       "pinned": "ピン留め済み",
       "results": "結果"
     },
@@ -672,28 +521,6 @@
       "bookmark": "ブックマーク",
       "history": "履歴"
     }
-  },
-  "scriptCommand": {
-    "setup": {
-      "title": "スクリプトコマンドを設定",
-      "description": "実行前に必須の引数を入力してください。",
-      "continue": "続ける"
-    },
-    "output": {
-      "success": "成功",
-      "exitCode": "終了コード {code}",
-      "noOutput": "（出力なし）"
-    }
-  },
-  "cursorPrompt": {
-    "placeholder": "選択されたテキストで AI に何をさせるか教えてください...",
-    "processing": "処理中...",
-    "ready": "適用の準備ができました",
-    "applied": "エディタに適用しました",
-    "close": "閉じる",
-    "accept": "適用",
-    "submit": "送信",
-    "enterToSubmit": "Enter"
   },
   "canvas": {
     "searchPlaceholder": "キャンバスを検索...",
@@ -731,18 +558,11 @@
     "delete": {
       "title": "「{title}」を削除しますか？",
       "description": "この操作は元に戻せません。"
-    }
+    },
+    "openFailed": "このキャンバスを開けませんでした",
+    "notListed": "このキャンバスはキャンバス一覧にありません。"
   },
   "clipboard": {
-    "title": "クリップボード履歴",
-    "empty": "クリップボードは空です",
-    "clear": "履歴をクリア",
-    "pin": "ピン留め",
-    "unpin": "ピンを外す",
-    "delete": "削除",
-    "copy": "コピー",
-    "paste": "ペースト",
-    "searchPlaceholder": "クリップボード履歴を検索...",
     "confirmDeleteAll": "クリップボードの項目をすべて削除しますか？ピン留めした項目は残ります。",
     "notices": {
       "itemGone": "この項目はもう存在しません。",
@@ -759,33 +579,15 @@
       "conflict": "履歴ファイルがGriff以外で変更されたため、そのまま残しています。新しいコピーはGriffの再起動まで保持されます。"
     }
   },
-  "snippets": {
-    "title": "スニペット",
-    "empty": "スニペットがまだありません",
-    "create": "スニペットを作成",
-    "edit": "スニペットを編集",
-    "delete": "スニペットを削除",
-    "searchPlaceholder": "スニペットを検索...",
-    "name": "名前",
-    "content": "内容",
-    "keyword": "キーワード",
-    "save": "スニペットを保存"
-  },
   "quickLinks": {
-    "title": "クイックリンク",
-    "empty": "クイックリンクがまだありません",
-    "create": "クイックリンクを作成",
     "edit": "クイックリンクを編集",
     "delete": "クイックリンクを削除",
     "confirmDelete": "もう一度クリックして確認",
-    "searchPlaceholder": "クイックリンクを検索...",
     "name": "名前",
     "url": "URL",
     "urlHint": "{placeholder} を使ってクリップボードや引数などの動的な値を追加できます。",
     "openWith": "開くアプリ",
     "defaultBrowser": "デフォルトブラウザ",
-    "icon": "アイコン",
-    "save": "クイックリンクを保存",
     "saved": "保存しました",
     "saveFailed": "クイックリンクの保存に失敗しました。",
     "deleteFailed": "クイックリンクの削除に失敗しました。",
@@ -811,57 +613,9 @@
     "uninstallSuccess": "{appName} をアンインストールしました",
     "uninstallError": "{appName} のアンインストールに失敗しました"
   },
-  "fileSearch": {
-    "placeholder": "ファイルを検索...",
-    "noResults": "ファイルが見つかりません",
-    "searching": "検索中...",
-    "filters": "フィルタ",
-    "type": "種類",
-    "date": "日付",
-    "size": "サイズ"
-  },
-  "windowManager": {
-    "title": "ウィンドウ管理",
-    "arrange": "ウィンドウを整列",
-    "resize": "サイズ変更",
-    "move": "移動",
-    "focus": "フォーカス",
-    "close": "ウィンドウを閉じる",
-    "minimize": "最小化",
-    "maximize": "最大化",
-    "fullscreen": "フルスクリーン",
-    "center": "中央",
-    "leftHalf": "左半分",
-    "rightHalf": "右半分",
-    "topHalf": "上半分",
-    "bottomHalf": "下半分",
-    "corners": "コーナー",
-    "displays": "ディスプレイ",
-    "nextDisplay": "次のディスプレイ",
-    "previousDisplay": "前のディスプレイ"
-  },
   "onboarding": {
-    "welcome": "Griff へようこそ",
-    "description": "macOS 向けの生産性ランチャー",
-    "getStarted": "はじめる",
-    "skip": "スキップ",
     "next": "次へ",
-    "previous": "前へ",
     "finish": "完了",
-    "features": {
-      "launcher": {
-        "title": "クイックランチャー",
-        "description": "一つのショートカットでアプリを起動、コマンドを実行、ファイルを検索できます。"
-      },
-      "extensions": {
-        "title": "拡張機能",
-        "description": "Raycast 互換の拡張機能をインストールして、ワークフローを強化できます。"
-      },
-      "ai": {
-        "title": "AI 連携",
-        "description": "AI とチャット、音声認識を使い、文章の作成や編集を AI にサポートしてもらえます。"
-      }
-    },
     "setup": {
       "steps": {
         "welcome": "ようこそ",
@@ -893,22 +647,10 @@
       "setupTitle": "アプリの起動、AI への質問、コマンドの実行。"
     }
   },
-  "camera": {
-    "title": "カメラ",
-    "capture": "撮影",
-    "flip": "カメラを反転",
-    "mirror": "ミラー",
-    "settings": "カメラ設定"
+  "notes": {
+    "saveFailed": "このメモを保存できませんでした。失わないようにテキストをコピーしてください。"
   },
-  "schedule": {
-    "title": "タイトル",
-    "newEvent": "新しいイベント",
-    "editEvent": "イベントを編集",
-    "deleteEvent": "イベントを削除",
-    "date": "日付",
-    "time": "時刻",
-    "duration": "期間",
-    "reminder": "リマインダー",
-    "save": "イベントを保存"
+  "snippets": {
+    "importFailed": "インポートに失敗しました: {error}"
   }
 }

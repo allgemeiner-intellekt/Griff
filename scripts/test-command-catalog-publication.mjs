@@ -15,29 +15,36 @@ const appIdentity = await importTs(fileURLToPath(new URL('../src/shared/app-iden
 const catalog = await importTs(fileURLToPath(new URL('../src/main/command-catalog-cache.ts', import.meta.url)));
 const commandsCode = (await transform(source('commands.ts'), { loader: 'ts', format: 'cjs' })).code;
 const quickLinksCode = (await transform(source('quicklink-store.ts'), { loader: 'ts', format: 'cjs' })).code;
+const collectionCode = (await transform(source('collection-store.ts'), { loader: 'ts', format: 'cjs' })).code;
 
-// Execute the real catalog IPC registrations and notification wiring without
-// starting Electron or the unrelated startup services in main.ts.
-const main = ts.createSourceFile('main.ts', source('main.ts'), ts.ScriptTarget.Latest, true);
+// Execute the real catalog IPC handlers and notification wiring without
+// starting Electron or the unrelated startup services.
 const channels = new Set(['get-commands', 'quicklink-create', 'quicklink-update', 'quicklink-delete', 'quicklink-duplicate']);
+const wanted = new Set(['broadcast', 'invalidateAndRefreshCommands', 'isHiddenByAISettings', 'then', 'withCommandsRefresh']);
 const wiring = [];
-function collect(node) {
-  if (ts.isFunctionDeclaration(node) && ['broadcastCommandsUpdated', 'invalidateAndRefreshCommands'].includes(node.name?.text)) {
-    wiring.push(node.getText(main));
-    return;
-  }
-  if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
-    const call = node.expression;
-    const callee = call.expression.getText(main);
-    if (callee === 'onCommandsPublished' ||
-        (callee === 'ipcMain.handle' && ts.isStringLiteral(call.arguments[0]) && channels.has(call.arguments[0].text))) {
-      wiring.push(node.getText(main));
+const handlers = [];
+for (const file of ['launcher.ts', 'system-commands.ts', 'ipc.ts', 'main.ts']) {
+  const tree = ts.createSourceFile(file, source(file), ts.ScriptTarget.Latest, true);
+  const visit = (node) => {
+    const name = (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) && node.name?.getText(tree);
+    if (wanted.has(name)) {
+      wiring.push(ts.isVariableDeclaration(node) ? `const ${node.getText(tree)};` : node.getText(tree).replace(/^export /, ''));
       return;
     }
-  }
-  ts.forEachChild(node, collect);
+    if (ts.isPropertyAssignment(node) && ts.isStringLiteral(node.name) && channels.has(node.name.text)) {
+      handlers.push(node.getText(tree));
+      return;
+    }
+    if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) && node.expression.expression.getText(tree) === 'onCommandsPublished') {
+      wiring.push(node.getText(tree));
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
 }
-collect(main);
+assert.equal(handlers.length, channels.size, 'all actual IPC handlers were extracted');
+wiring.push(`handleAll({ ${handlers.join(',\n')} });`);
 const wiringCode = (await transform(wiring.join('\n'), { loader: 'ts', format: 'cjs' })).code;
 const turn = () => new Promise(setImmediate);
 const diskPath = '/catalog-test/commands-disk-cache.json';
@@ -62,10 +69,13 @@ function harness({ disk, files = new Map() } = {}) {
   const mockFs = {
     existsSync: (file) => files.has(file),
     readFileSync: (file) => {
-      if (!files.has(file)) throw new Error(`ENOENT: ${file}`);
+      if (!files.has(file)) throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
       return files.get(file);
     },
     writeFileSync: (file, data) => { files.set(file, data); writes.push(file); },
+    // Collections save through a temporary file renamed into place.
+    renameSync: (from, to) => { files.set(to, files.get(from)); files.delete(from); writes.push(to); },
+    unlinkSync: (file) => { files.delete(file); },
     mkdirSync: () => {},
   };
   const unexpectedProcess = () => { throw new Error('unexpected native process'); };
@@ -90,12 +100,12 @@ function harness({ disk, files = new Map() } = {}) {
     '../shared/retired-commands': retiredCommands,
     '../shared/app-identity': appIdentity,
   };
-  const quickLinks = load(quickLinksCode, mocks);
+  const quickLinks = load(quickLinksCode, { ...mocks, './collection-store': load(collectionCode, mocks) });
   const commands = load(commandsCode, { ...mocks, './quicklink-store': quickLinks });
   const bindings = {
     ...commands,
-    ...quickLinks,
-    ipcMain: { handle: (channel, handler) => { handlers.set(channel, handler); } },
+    quicklinks: quickLinks,
+    handleAll: (map) => { for (const [channel, fn] of Object.entries(map)) handlers.set(channel, (_event, ...args) => fn(...args)); },
     BrowserWindow: { getAllWindows: () => [
       { isDestroyed: () => true },
       { isDestroyed: () => false, webContents: { send: () => { throw new Error('window closed'); } } },
@@ -104,13 +114,8 @@ function harness({ disk, files = new Map() } = {}) {
       } } },
     ] },
     loadSettings: () => settings,
-    isAIDisabledInSettings: () => false,
-    isAIDependentSystemCommand: () => false,
-    isAISectionDisabledForCommand: () => false,
-    appUpdaterStatusSnapshot: { state: 'idle' },
   };
   new Function(...Object.keys(bindings), wiringCode)(...Object.values(bindings));
-  assert.equal(handlers.size, channels.size, 'all actual IPC handlers were extracted');
   return {
     commands, scans, events, writes, files, settings,
     invoke: (channel, ...args) => handlers.get(channel)(null, ...args),

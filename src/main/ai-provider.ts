@@ -323,14 +323,6 @@ function httpRequest(opts: HttpRequestOptions): Promise<http.IncomingMessage> {
   });
 }
 
-async function readResponseBody(response: http.IncomingMessage): Promise<string> {
-  let body = '';
-  for await (const rawChunk of response) {
-    body += rawChunk.toString();
-  }
-  return body;
-}
-
 async function* parseSSE(
   response: http.IncomingMessage,
   extractChunk: (data: string) => string | null
@@ -364,37 +356,3 @@ async function* parseSSE(
   }
 }
 
-async function* parseNDJSON(
-  response: http.IncomingMessage,
-  extractChunk: (obj: any) => string | null
-): AsyncGenerator<string> {
-  let buffer = '';
-  response.setEncoding('utf8');
-
-  for await (const rawChunk of response) {
-    buffer += rawChunk.toString();
-
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const obj = JSON.parse(trimmed);
-        const text = extractChunk(obj);
-        if (text) yield text;
-      } catch {
-        // skip malformed lines
-      }
-    }
-  }
-
-  if (buffer.trim()) {
-    try {
-      const obj = JSON.parse(buffer.trim());
-      const text = extractChunk(obj);
-      if (text) yield text;
-    } catch {}
-  }
-}

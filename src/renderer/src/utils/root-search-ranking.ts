@@ -472,24 +472,6 @@ function isSearchEngineCandidate(candidate: RootSearchCandidate): boolean {
   }
 }
 
-function isDeepUntrustedFileCandidate(candidate: RootSearchCandidate): boolean {
-  if (candidate.source !== 'file') return false;
-  if (candidate.subtype !== 'file' && candidate.subtype !== 'folder') return false;
-  return candidate.depthPenalty >= 120 || candidate.noisePenalty >= 70;
-}
-
-function isStrongBrowserCandidate(candidate: RootSearchCandidate): boolean {
-  if (candidate.source !== 'browser') return false;
-  if (candidate.subtype !== 'open-tab' && candidate.subtype !== 'bookmark' && candidate.subtype !== 'history') return false;
-  if (candidate.finalScore < (candidate.subtype === 'open-tab' ? 560 : 620)) return false;
-  return (
-    candidate.matchKind === 'exact' ||
-    candidate.matchKind === 'prefix' ||
-    candidate.matchKind === 'token-prefix' ||
-    candidate.matchKind === 'url'
-  );
-}
-
 function getDefaultProtectedTrustRank(candidate: RootSearchCandidate): number {
   if (!candidate.isProtectedIntentMatch) return 0;
   switch (candidate.subtype) {

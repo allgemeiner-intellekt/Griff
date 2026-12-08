@@ -1,36 +1,14 @@
 /**
- * useAppViewManager.ts
- *
- * Central view-state machine for the launcher. Owns every boolean/object flag
- * that determines which screen is shown (script command setup/output, clipboard, snippets, quick links, file search, cursor prompt,
- * camera, schedule, onboarding, AI mode).
- *
- * Key exports:
- * - resetAllViews(): sets all view flags back to their default (hidden) state
- * - open*() transition functions: each calls resetAllViews() first, then
- *   activates the target view — guarantees only one view is ever visible
- * - Individual setters exposed for rare partial updates
- *
- * App.tsx wires the returned values to child components; nothing else should
- * manage top-level view visibility directly.
+ * Which launcher screen is showing. Every open*() resets the others first, so
+ * only one view is ever visible; setters cover the rare partial updates.
  */
-
-import { useState, useCallback, useRef } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { CommandInfo } from '../../types/electron';
 
-export interface ScriptCommandSetup {
-  command: CommandInfo;
-  values: Record<string, any>;
-}
+export interface ScriptCommandSetup { command: CommandInfo; values: Record<string, any> }
+export interface ScriptCommandOutput { command: CommandInfo; output: string; exitCode: number }
 
-export interface ScriptCommandOutput {
-  command: CommandInfo;
-  output: string;
-  exitCode: number;
-}
-
-export interface AppViewManager {
-  // View state
+type Views = {
   scriptCommandSetup: ScriptCommandSetup | null;
   scriptCommandOutput: ScriptCommandOutput | null;
   showClipboardManager: boolean;
@@ -40,253 +18,65 @@ export interface AppViewManager {
   showCanvasSearch: boolean;
   showQuickLinkManager: 'search' | 'create' | null;
   showFileSearch: boolean;
-  showCursorPrompt: boolean;
-
   showCamera: boolean;
   showSchedule: boolean;
   showWindowManager: boolean;
   showMenuItemSearch: boolean;
   showAppUninstall: string | null;
-
   showOnboarding: boolean;
   aiMode: boolean;
+};
 
-  // Reset all views to defaults
-  resetAllViews: () => void;
+const CLOSED: Views = {
+  scriptCommandSetup: null, scriptCommandOutput: null, showClipboardManager: false, clipboardManagerOpenedViaShortcut: false, showSnippetManager: null,
+  showNotesSearch: false, showCanvasSearch: false, showQuickLinkManager: null, showFileSearch: false, showCamera: false,
+  showSchedule: false, showWindowManager: false, showMenuItemSearch: false, showAppUninstall: null, showOnboarding: false, aiMode: false,
+};
 
-  // Transition functions (each resets other views first)
-  openScriptCommandSetup: (setup: ScriptCommandSetup) => void;
-  openScriptCommandOutput: (output: ScriptCommandOutput) => void;
-  openClipboardManager: (openedViaShortcut?: boolean) => void;
-  openSnippetManager: (mode: 'search' | 'create') => void;
-  openNotesSearch: () => void;
-  openCanvasSearch: () => void;
-  openQuickLinkManager: (mode: 'search' | 'create') => void;
-  openFileSearch: () => void;
-  openCursorPrompt: () => void;
+type Setter<K extends keyof Views> = React.Dispatch<React.SetStateAction<Views[K]>>;
+const cap = (key: string) => key.charAt(0).toUpperCase() + key.slice(1);
 
-  openCamera: () => void;
-  openSchedule: () => void;
-  openWindowManager: () => void;
-  openMenuItemSearch: () => void;
-  openAppUninstall: (appPath: string) => void;
+export function useAppViewManager() {
+  const [views, setViews] = useState<Views>(CLOSED);
+  const resetAllViews = useCallback(() => setViews(CLOSED), []);
+  const open = useCallback((patch: Partial<Views>) => setViews({ ...CLOSED, ...patch }), []);
+  const close = useCallback((...keys: Array<keyof Views>) => setViews((prev) => {
+    const next = { ...prev };
+    for (const key of keys) (next as Record<string, unknown>)[key] = CLOSED[key];
+    return keys.some((key) => prev[key] !== CLOSED[key]) ? next : prev;
+  }), []);
 
-  openOnboarding: () => void;
-  openAiMode: () => void;
-  closeCurrentView: () => void;
-
-  // Individual setters for partial updates (used when only one flag changes)
-  setScriptCommandSetup: React.Dispatch<React.SetStateAction<ScriptCommandSetup | null>>;
-  setScriptCommandOutput: React.Dispatch<React.SetStateAction<ScriptCommandOutput | null>>;
-  setShowClipboardManager: React.Dispatch<React.SetStateAction<boolean>>;
-  setClipboardManagerOpenedViaShortcut: React.Dispatch<React.SetStateAction<boolean>>;
-  setShowSnippetManager: React.Dispatch<React.SetStateAction<'search' | 'create' | null>>;
-  setShowNotesSearch: React.Dispatch<React.SetStateAction<boolean>>;
-  setShowCanvasSearch: React.Dispatch<React.SetStateAction<boolean>>;
-  setShowQuickLinkManager: React.Dispatch<React.SetStateAction<'search' | 'create' | null>>;
-  setShowFileSearch: React.Dispatch<React.SetStateAction<boolean>>;
-  setShowCursorPrompt: React.Dispatch<React.SetStateAction<boolean>>;
-
-  setShowCamera: React.Dispatch<React.SetStateAction<boolean>>;
-  setShowSchedule: React.Dispatch<React.SetStateAction<boolean>>;
-  setShowWindowManager: React.Dispatch<React.SetStateAction<boolean>>;
-  setShowMenuItemSearch: React.Dispatch<React.SetStateAction<boolean>>;
-  setShowAppUninstall: React.Dispatch<React.SetStateAction<string | null>>;
-
-  setShowOnboarding: React.Dispatch<React.SetStateAction<boolean>>;
-  setAiMode: React.Dispatch<React.SetStateAction<boolean>>;
-}
-
-export function useAppViewManager(): AppViewManager {
-  const [scriptCommandSetup, setScriptCommandSetup] = useState<ScriptCommandSetup | null>(null);
-  const [scriptCommandOutput, setScriptCommandOutput] = useState<ScriptCommandOutput | null>(null);
-  const [showClipboardManager, setShowClipboardManager] = useState(false);
-  const [clipboardManagerOpenedViaShortcut, setClipboardManagerOpenedViaShortcut] = useState(false);
-  const [showSnippetManager, setShowSnippetManager] = useState<'search' | 'create' | null>(null);
-  const [showNotesSearch, setShowNotesSearch] = useState(false);
-  const [showCanvasSearch, setShowCanvasSearch] = useState(false);
-  const [showQuickLinkManager, setShowQuickLinkManager] = useState<'search' | 'create' | null>(null);
-  const [showFileSearch, setShowFileSearch] = useState(false);
-  const [showCursorPrompt, setShowCursorPrompt] = useState(false);
-
-  const [showCamera, setShowCamera] = useState(false);
-  const [showSchedule, setShowSchedule] = useState(false);
-  const [showWindowManager, setShowWindowManager] = useState(false);
-  const [showMenuItemSearch, setShowMenuItemSearch] = useState(false);
-  const [showAppUninstall, setShowAppUninstall] = useState<string | null>(null);
-
-  const [showOnboarding, setShowOnboarding] = useState(false);
-  const [aiMode, setAiMode] = useState(false);
-
-  const resetAllViews = useCallback(() => {
-    setScriptCommandSetup(null);
-    setScriptCommandOutput(null);
-    setShowClipboardManager(false);
-    setClipboardManagerOpenedViaShortcut(false);
-    setShowSnippetManager(null);
-    setShowNotesSearch(false);
-    setShowCanvasSearch(false);
-    setShowQuickLinkManager(null);
-    setShowFileSearch(false);
-    setShowCursorPrompt(false);
-
-    setShowCamera(false);
-    setShowSchedule(false);
-    setShowWindowManager(false);
-    setShowMenuItemSearch(false);
-    setShowAppUninstall(null);
-
-    setShowOnboarding(false);
-    setAiMode(false);
-  }, []);
-
-  const openScriptCommandSetup = useCallback((setup: ScriptCommandSetup) => {
-    resetAllViews();
-    setScriptCommandSetup(setup);
-  }, [resetAllViews]);
-
-  const openScriptCommandOutput = useCallback((output: ScriptCommandOutput) => {
-    resetAllViews();
-    setScriptCommandOutput(output);
-  }, [resetAllViews]);
-
-  const openClipboardManager = useCallback((openedViaShortcut = false) => {
-    resetAllViews();
-    setShowClipboardManager(true);
-    setClipboardManagerOpenedViaShortcut(openedViaShortcut);
-  }, [resetAllViews]);
-
-  const openSnippetManager = useCallback((mode: 'search' | 'create') => {
-    resetAllViews();
-    setShowSnippetManager(mode);
-  }, [resetAllViews]);
-
-  const openNotesSearch = useCallback(() => {
-    resetAllViews();
-    setShowNotesSearch(true);
-  }, [resetAllViews]);
-
-  const openCanvasSearch = useCallback(() => {
-    resetAllViews();
-    setShowCanvasSearch(true);
-  }, [resetAllViews]);
-
-  const openQuickLinkManager = useCallback((mode: 'search' | 'create') => {
-    resetAllViews();
-    setShowQuickLinkManager(mode);
-  }, [resetAllViews]);
-
-  const openFileSearch = useCallback(() => {
-    resetAllViews();
-    setShowFileSearch(true);
-  }, [resetAllViews]);
-
-  const openCursorPrompt = useCallback(() => {
-    resetAllViews();
-    setShowCursorPrompt(true);
-  }, [resetAllViews]);
-
-  const openCamera = useCallback(() => {
-    resetAllViews();
-    setShowCamera(true);
-  }, [resetAllViews]);
-
-  const openSchedule = useCallback(() => {
-    resetAllViews();
-    setShowSchedule(true);
-  }, [resetAllViews]);
-
-  const openWindowManager = useCallback(() => {
-    resetAllViews();
-    setShowWindowManager(true);
-  }, [resetAllViews]);
-
-  const openMenuItemSearch = useCallback(() => {
-    resetAllViews();
-    setShowMenuItemSearch(true);
-  }, [resetAllViews]);
-
-  const openAppUninstall = useCallback((appPath: string) => {
-    // Don't call resetAllViews() — it can trigger side effects in menubar
-    // extensions that cause SIGTRAP crashes. Just set the uninstall view directly.
-    setShowAppUninstall(appPath);
-  }, []);
-
-  const openOnboarding = useCallback(() => {
-    resetAllViews();
-    setShowOnboarding(true);
-  }, [resetAllViews]);
-
-  const openAiMode = useCallback(() => {
-    resetAllViews();
-    setAiMode(true);
-  }, [resetAllViews]);
-
-  const closeCurrentView = useCallback(() => {
-    resetAllViews();
-  }, [resetAllViews]);
+  // A setter per field, like individual useState setters.
+  const setters = useMemo(() => Object.fromEntries((Object.keys(CLOSED) as Array<keyof Views>).map((key) => [
+    `set${cap(key)}`,
+    (value: any) => setViews((prev) => {
+      const next = typeof value === 'function' ? value(prev[key]) : value;
+      return Object.is(next, prev[key]) ? prev : { ...prev, [key]: next };
+    }),
+  ])) as { [K in keyof Views as `set${Capitalize<K & string>}`]: Setter<K> }, []);
 
   return {
-    scriptCommandSetup,
-    scriptCommandOutput,
-    showClipboardManager,
-    clipboardManagerOpenedViaShortcut,
-    showSnippetManager,
-    showNotesSearch,
-    showCanvasSearch,
-    showQuickLinkManager,
-    showFileSearch,
-    showCursorPrompt,
-
-    showCamera,
-    showSchedule,
-    showWindowManager,
-    showMenuItemSearch,
-    showAppUninstall,
-
-    showOnboarding,
-    aiMode,
-
+    ...views,
+    ...setters,
     resetAllViews,
-
-    openScriptCommandSetup,
-    openScriptCommandOutput,
-    openClipboardManager,
-    openSnippetManager,
-    openNotesSearch,
-    openCanvasSearch,
-    openQuickLinkManager,
-    openFileSearch,
-    openCursorPrompt,
-
-    openCamera,
-    openSchedule,
-    openWindowManager,
-    openMenuItemSearch,
-    openAppUninstall,
-
-    openOnboarding,
-    openAiMode,
-    closeCurrentView,
-
-    setScriptCommandSetup,
-    setScriptCommandOutput,
-    setShowClipboardManager,
-    setClipboardManagerOpenedViaShortcut,
-    setShowSnippetManager,
-    setShowNotesSearch,
-    setShowCanvasSearch,
-    setShowQuickLinkManager,
-    setShowFileSearch,
-    setShowCursorPrompt,
-
-    setShowCamera,
-    setShowSchedule,
-    setShowWindowManager,
-    setShowMenuItemSearch,
-    setShowAppUninstall,
-
-    setShowOnboarding,
-    setAiMode,
+    close,
+    openScriptCommandSetup: useCallback((setup: ScriptCommandSetup) => open({ scriptCommandSetup: setup }), [open]),
+    openScriptCommandOutput: useCallback((output: ScriptCommandOutput) => open({ scriptCommandOutput: output }), [open]),
+    openClipboardManager: useCallback((viaShortcut = false) => open({ showClipboardManager: true, clipboardManagerOpenedViaShortcut: viaShortcut }), [open]),
+    openSnippetManager: useCallback((mode: 'search' | 'create') => open({ showSnippetManager: mode }), [open]),
+    openNotesSearch: useCallback(() => open({ showNotesSearch: true }), [open]),
+    openCanvasSearch: useCallback(() => open({ showCanvasSearch: true }), [open]),
+    openQuickLinkManager: useCallback((mode: 'search' | 'create') => open({ showQuickLinkManager: mode }), [open]),
+    openFileSearch: useCallback(() => open({ showFileSearch: true }), [open]),
+    openCamera: useCallback(() => open({ showCamera: true }), [open]),
+    openSchedule: useCallback(() => open({ showSchedule: true }), [open]),
+    openWindowManager: useCallback(() => open({ showWindowManager: true }), [open]),
+    openMenuItemSearch: useCallback(() => open({ showMenuItemSearch: true }), [open]),
+    // Shown over the current view rather than replacing it.
+    openAppUninstall: useCallback((appPath: string) => setViews((prev) => ({ ...prev, showAppUninstall: appPath })), []),
+    openOnboarding: useCallback(() => open({ showOnboarding: true }), [open]),
+    openAiMode: useCallback(() => open({ aiMode: true }), [open]),
   };
 }
+
+export type AppViewManager = ReturnType<typeof useAppViewManager>;

@@ -1,3 +1,8 @@
+/**
+ * Raycast backup import (.rayconfig, optionally password-encrypted): preview a
+ * backup, then import the categories Griff can map — settings, script command
+ * state, hotkeys, aliases, favorites, AI chats, quick links, snippets, notes.
+ */
 import { dialog, type BrowserWindow } from 'electron';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
@@ -5,195 +10,53 @@ import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
 import { getAiChatSnapshot, mergeAiChatSnapshot } from './ai-chat-store';
-import { getAvailableCommands, invalidateCache, type CommandInfo } from './commands';
+import { getAvailableCommands, invalidateCache } from './commands';
 import { createNote, getAllNotes, updateNote } from './notes-store';
 import { createQuickLink, getAllQuickLinks } from './quicklink-store';
 import { discoverScriptCommands, invalidateScriptCommandsCache } from './script-command-runner';
 import { loadSettings, saveSettings, type AppSettings } from './settings-store';
 import { createSnippet, getAllSnippets, updateSnippet } from './snippet-store';
 
-type RaycastQuicklinkRecord = {
-  uuid?: string;
-  name?: string;
-  url?: string;
-  isEnabled?: boolean;
-};
-
-type RaycastSnippetRecord = {
-  name?: string;
-  text?: string;
-  keyword?: string;
-  pinned?: boolean;
-};
-
-type RaycastNoteRecord = {
-  title?: string;
-  text?: string;
-  pinned?: boolean;
-};
-
-type RaycastExtensionCommandRecord = {
-  name?: string;
-  enabled?: boolean;
-};
-
-type RaycastExtensionRecord = {
-  name?: string;
-  owner?: string;
-  title?: string;
-  commands?: RaycastExtensionCommandRecord[];
-  prefs?: Array<{ name?: string; type?: string; value?: unknown }>;
-};
-
-type RaycastPreferencesPayload = {
-  preferencesGeneral?: {
-    raycastGlobalHotkey?: string;
-  };
-  preferencesAppearance?: {
-    raycastPreferredWindowMode?: string;
-  };
-  preferencesAdvanced?: {
-    navigationCommandStyleIdentifierKey?: string;
-    popToRootTimeout?: number;
-  };
-};
-
-type RaycastRootSearchRecord = {
-  key?: string;
-  type?: string;
-  path?: string;
-  hotkey?: string;
-  searchTerms?: string;
-};
-
-type RaycastPinnedMenuItem = {
-  key?: string;
-  id?: string;
-  title?: string;
-  path?: string;
-  type?: string;
-};
-
-type RaycastBackup = {
+type CommandRef = { key?: string; id?: string; path?: string; hotkey?: string; searchTerms?: string };
+type Backup = {
   raycast_version?: string;
-  builtin_package_quicklinks?: {
-    quicklinks?: RaycastQuicklinkRecord[];
+  builtin_package_quicklinks?: { quicklinks?: Array<{ name?: string; url?: string }> };
+  builtin_package_snippets?: { snippets?: Array<{ name?: string; text?: string; keyword?: string; pinned?: boolean }> };
+  builtin_package_raycastNotes?: { notes?: Array<{ title?: string; text?: string; pinned?: boolean }> };
+  builtin_package_raycastExtensions?: { extensions?: unknown[] };
+  builtin_package_raycastPreferences?: {
+    preferencesGeneral?: { raycastGlobalHotkey?: string };
+    preferencesAppearance?: { raycastPreferredWindowMode?: string };
+    preferencesAdvanced?: { navigationCommandStyleIdentifierKey?: string; popToRootTimeout?: number };
   };
-  builtin_package_snippets?: {
-    snippets?: RaycastSnippetRecord[];
-  };
-  builtin_package_raycastNotes?: {
-    notes?: RaycastNoteRecord[];
-  };
-  builtin_package_raycastExtensions?: {
-    extensions?: RaycastExtensionRecord[];
-  };
-  builtin_package_raycastPreferences?: RaycastPreferencesPayload;
-  builtin_package_rootSearch?: {
-    rootSearch?: RaycastRootSearchRecord[];
-  };
-  builtin_package_navigation?: {
-    pinnedMenuItems?: Array<string | RaycastPinnedMenuItem>;
-  };
-  'builtin_package_open-ai'?: {
-    aiChats?: unknown[];
-  };
-  builtin_package_clipboardHistory?: {
-    clipboardHistoryRecords?: unknown[];
-  };
-  builtin_package_scriptCommands?: {
-    scriptCommandsDirectories?: string[];
-    disabledCommands?: string[];
-  };
-  builtin_package_mcp?: {
-    mcpServers?: unknown[];
-  };
+  builtin_package_rootSearch?: { rootSearch?: CommandRef[] };
+  builtin_package_navigation?: { pinnedMenuItems?: Array<string | CommandRef> };
+  'builtin_package_open-ai'?: { aiChats?: unknown[] };
+  builtin_package_clipboardHistory?: { clipboardHistoryRecords?: unknown[] };
+  builtin_package_scriptCommands?: { scriptCommandsDirectories?: string[]; disabledCommands?: string[] };
+  builtin_package_mcp?: { mcpServers?: unknown[] };
 };
 
-export interface RaycastImportBucketResult {
-  found: number;
-  imported: number;
-  skipped: number;
-  failed: number;
-}
+const CATEGORIES = ['settings', 'disabledCommands', 'scriptCommandFolders', 'commandHotkeys', 'commandAliases', 'pinnedCommands', 'aiChats', 'quicklinks', 'snippets', 'notes'] as const;
+type Category = typeof CATEGORIES[number];
+export type RaycastImportSelections = Record<Category, boolean>;
+type Bucket = { found: number; imported: number; skipped: number; failed: number };
+type ConflictMode = 'skip' | 'overwrite';
+export type RaycastImportProgress = {
+  sessionId: string; stage: 'starting' | 'category' | 'done'; category?: Category; message: string; completedSteps: number; totalSteps: number;
+};
 
-export interface RaycastImportResult {
-  canceled: boolean;
-  filePath?: string;
-  raycastVersion?: string;
-  settingsImported: boolean;
-  disabledCommandsImported: number;
-  scriptCommandFoldersImported: number;
-  commandHotkeysImported: number;
-  commandAliasesImported: number;
-  pinnedCommandsImported: number;
-  aiChats: RaycastImportBucketResult;
-  quicklinks: RaycastImportBucketResult;
-  snippets: RaycastImportBucketResult;
-  notes: RaycastImportBucketResult;
-  unsupported: string[];
-  warnings: string[];
-}
+const SCRIPT_PREFIX = 'raycastScript_';
+const BAD_PASSWORD = 'Failed to read import data; password is not valid.';
+const sessions = new Map<string, { filePath: string; backup: Backup }>();
+const list = <T>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+const bucket = (found = 0): Bucket => ({ found, imported: 0, skipped: 0, failed: 0 });
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const expandHome = (p: string) => (p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
+const resolvePath = (p: unknown) => { const raw = String(p || '').trim(); return raw ? path.resolve(expandHome(raw)) : ''; };
+const firstLine = (text: string) => text.split('\n').map((l) => l.trim()).find(Boolean) || 'Untitled';
 
-export interface RaycastImportSelections {
-  settings: boolean;
-  disabledCommands: boolean;
-  scriptCommandFolders: boolean;
-  commandHotkeys: boolean;
-  commandAliases: boolean;
-  pinnedCommands: boolean;
-  aiChats: boolean;
-  quicklinks: boolean;
-  snippets: boolean;
-  notes: boolean;
-}
-
-export interface RaycastImportOptions {
-  sessionId: string;
-  conflictMode: 'skip' | 'overwrite';
-  selections: RaycastImportSelections;
-}
-
-export interface RaycastImportPreview {
-  canceled: boolean;
-  sessionId?: string;
-  filePath?: string;
-  raycastVersion?: string;
-  selections: RaycastImportSelections;
-  counts: {
-    settings: number;
-    disabledCommands: number;
-    scriptCommandFolders: number;
-    commandHotkeys: number;
-    commandAliases: number;
-    pinnedCommands: number;
-    aiChats: number;
-    quicklinks: number;
-    snippets: number;
-    notes: number;
-  };
-  unsupported: string[];
-  warnings: string[];
-}
-
-export interface RaycastImportProgress {
-  sessionId: string;
-  stage: 'starting' | 'category' | 'done';
-  category?: keyof RaycastImportSelections;
-  message: string;
-  completedSteps: number;
-  totalSteps: number;
-  currentItem?: number;
-  totalItems?: number;
-}
-
-const PASSWORD_PROMPT_TITLE = 'Import Raycast Backup';
-const PASSWORD_PROMPT_MESSAGE = 'Enter the password for the Raycast backup.';
-const PASSWORD_RETRY_MESSAGE = 'Password was not valid. Try again.';
-const RAYCAST_SCRIPT_COMMAND_PREFIX = 'raycastScript_';
-const importSessions = new Map<string, { filePath: string; backup: RaycastBackup }>();
-
-const RAYCAST_BUILTIN_COMMAND_ID_MAP: Record<string, string> = {
+const BUILTIN_COMMANDS: Record<string, string> = {
   builtin_command_clipboardHistory: 'system-clipboard-manager',
   builtin_command_createScriptCommand: 'system-create-script-command',
   builtin_command_developer_manageExtensions: 'system-open-extensions-settings',
@@ -203,1328 +66,445 @@ const RAYCAST_BUILTIN_COMMAND_ID_MAP: Record<string, string> = {
   builtin_command_searchEmoji: 'system-emoji-picker',
 };
 
-function createImportSessionId(): string {
-  return `ray-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+// macOS virtual key codes → accelerator keys, as "code:key" pairs.
+const KEYCODES = new Map(`0:A 1:S 2:D 3:F 4:H 5:G 6:Z 7:X 8:C 9:V 11:B 12:Q 13:W 14:E 15:R 16:Y 17:T 18:1 19:2 20:3 21:4 22:6 23:5
+24:= 25:9 26:7 27:- 28:8 29:0 30:] 31:O 32:U 33:[ 34:I 35:P 36:Return 37:L 38:J 39:' 40:K 41:; 42:\\ 43:, 44:/ 45:N 46:M 47:.
+48:Tab 49:Space 50:\` 51:Backspace 53:Escape 71:Clear 76:Enter 96:F5 97:F6 98:F7 99:F3 100:F8 101:F9 103:F11 105:F13 106:F16
+107:F14 109:F10 111:F12 113:F15 114:Insert 115:Home 116:PageUp 117:Delete 118:F4 119:End 120:F2 121:PageDown 122:F1 123:Left
+124:Right 125:Down 126:Up`.split(/\s+/).map((pair) => { const i = pair.indexOf(':'); return [Number(pair.slice(0, i)), pair.slice(i + 1)] as const; }));
+const MODIFIERS: Record<string, string> = { command: 'Command', cmd: 'Command', control: 'Control', ctrl: 'Control', option: 'Alt', alt: 'Alt', shift: 'Shift', fn: 'Fn', function: 'Fn' };
+
+/** "command-shift-49" → "Command+Shift+Space". */
+function decodeHotkey(value: unknown): string | null {
+  const parts = String(value || '').trim().split('-').map((p) => p.trim()).filter(Boolean);
+  const key = KEYCODES.get(Number(parts.pop()));
+  if (!key) return null;
+  return [...parts.map((m) => MODIFIERS[m.toLowerCase()]).filter(Boolean), key].join('+');
 }
 
-function createDefaultSelections(): RaycastImportSelections {
+/** The most frequent clean search term, if it is distinctive enough to be an alias. */
+function aliasFrom(searchTerms: unknown): string | null {
+  const tokens = String(searchTerms || '').trim().toLowerCase().split(',').map((t) => t.trim()).filter((t) => /^[a-z0-9][a-z0-9 -]*$/.test(t));
+  const counts = new Map<string, number>();
+  for (const token of tokens) counts.set(token, (counts.get(token) || 0) + 1);
+  const [best] = [...counts].sort((a, b) => b[1] - a[1] || b[0].length - a[0].length || a[0].localeCompare(b[0]));
+  if (!best) return null;
+  return best[0].length >= 4 || (best[0].length >= 3 && best[1] >= 2) ? best[0] : null;
+}
+
+function mappedSettings(backup: Backup): Partial<AppSettings> {
+  const prefs = backup.builtin_package_raycastPreferences;
+  const patch: Partial<AppSettings> = {};
+  const shortcut = decodeHotkey(prefs?.preferencesGeneral?.raycastGlobalHotkey);
+  if (shortcut) patch.globalShortcut = shortcut;
+  const nav = String(prefs?.preferencesAdvanced?.navigationCommandStyleIdentifierKey || '').trim().toLowerCase();
+  if (nav === 'macos' || nav === 'vim') patch.navigationStyle = nav;
+  const mode = String(prefs?.preferencesAppearance?.raycastPreferredWindowMode || '').trim().toLowerCase();
+  if (mode === 'compact') patch.launcherViewMode = 'compact';
+  else if (mode === 'default' || mode === 'expanded') patch.launcherViewMode = 'expanded';
+  const timeout = Number(prefs?.preferencesAdvanced?.popToRootTimeout);
+  if (Number.isFinite(timeout) && timeout >= 0) patch.popToRootSearchTimeoutSeconds = timeout;
+  return patch;
+}
+
+function counts(backup: Backup): Record<Category, number> {
+  const roots = list(backup.builtin_package_rootSearch?.rootSearch);
   return {
-    settings: true,
-    disabledCommands: true,
-    scriptCommandFolders: true,
-    commandHotkeys: true,
-    commandAliases: true,
-    pinnedCommands: true,
-    aiChats: true,
-    quicklinks: true,
-    snippets: true,
-    notes: true,
+    settings: Object.keys(mappedSettings(backup)).length,
+    disabledCommands: list(backup.builtin_package_scriptCommands?.disabledCommands).length,
+    scriptCommandFolders: list(backup.builtin_package_scriptCommands?.scriptCommandsDirectories).length,
+    commandHotkeys: roots.filter((r) => String(r?.hotkey || '').trim()).length,
+    commandAliases: roots.filter((r) => aliasFrom(r?.searchTerms)).length,
+    pinnedCommands: list(backup.builtin_package_navigation?.pinnedMenuItems).length,
+    aiChats: list(backup['builtin_package_open-ai']?.aiChats).length,
+    quicklinks: list(backup.builtin_package_quicklinks?.quicklinks).length,
+    snippets: list(backup.builtin_package_snippets?.snippets).length,
+    notes: list(backup.builtin_package_raycastNotes?.notes).length,
   };
 }
 
-const RAYCAST_KEYCODE_TO_KEY: Record<number, string> = {
-  0: 'A',
-  1: 'S',
-  2: 'D',
-  3: 'F',
-  4: 'H',
-  5: 'G',
-  6: 'Z',
-  7: 'X',
-  8: 'C',
-  9: 'V',
-  11: 'B',
-  12: 'Q',
-  13: 'W',
-  14: 'E',
-  15: 'R',
-  16: 'Y',
-  17: 'T',
-  18: '1',
-  19: '2',
-  20: '3',
-  21: '4',
-  22: '6',
-  23: '5',
-  24: '=',
-  25: '9',
-  26: '7',
-  27: '-',
-  28: '8',
-  29: '0',
-  30: ']',
-  31: 'O',
-  32: 'U',
-  33: '[',
-  34: 'I',
-  35: 'P',
-  36: 'Return',
-  37: 'L',
-  38: 'J',
-  39: "'",
-  40: 'K',
-  41: ';',
-  42: '\\',
-  43: ',',
-  44: '/',
-  45: 'N',
-  46: 'M',
-  47: '.',
-  48: 'Tab',
-  49: 'Space',
-  50: '`',
-  51: 'Backspace',
-  53: 'Escape',
-  71: 'Clear',
-  76: 'Enter',
-  96: 'F5',
-  97: 'F6',
-  98: 'F7',
-  99: 'F3',
-  100: 'F8',
-  101: 'F9',
-  103: 'F11',
-  105: 'F13',
-  106: 'F16',
-  107: 'F14',
-  109: 'F10',
-  111: 'F12',
-  113: 'F15',
-  114: 'Insert',
-  115: 'Home',
-  116: 'PageUp',
-  117: 'Delete',
-  118: 'F4',
-  119: 'End',
-  120: 'F2',
-  121: 'PageDown',
-  122: 'F1',
-  123: 'Left',
-  124: 'Right',
-  125: 'Down',
-  126: 'Up',
-};
+function unsupported(backup: Backup): string[] {
+  return ([
+    ['clipboard history', backup.builtin_package_clipboardHistory?.clipboardHistoryRecords],
+    ['Raycast extensions', backup.builtin_package_raycastExtensions?.extensions],
+    ['MCP servers', backup.builtin_package_mcp?.mcpServers],
+  ] as const).filter(([, items]) => list(items as unknown[]).length).map(([name]) => name);
+}
+
+// ─── Reading the backup ──────────────────────────────────────────────
 
 function promptForPassword(message: string): string | null {
   try {
-    const response = execFileSync(
-      '/usr/bin/osascript',
-      [
-        '-e',
-        `set userInput to text returned of (display dialog "${message}" with title "${PASSWORD_PROMPT_TITLE}" default answer "" with hidden answer buttons {"Cancel", "Import"} default button "Import")`,
-        '-e',
-        'return userInput',
-      ],
-      { encoding: 'utf8' }
-    );
-    const password = String(response || '').trim();
-    return password || null;
+    const script = `set userInput to text returned of (display dialog "${message}" with title "Import Raycast Backup" default answer "" with hidden answer buttons {"Cancel", "Import"} default button "Import")`;
+    return String(execFileSync('/usr/bin/osascript', ['-e', script, '-e', 'return userInput'], { encoding: 'utf8' })).trim() || null;
   } catch (error: any) {
-    const messageText = `${String(error?.message || '')}\n${String(error?.stderr || '')}`.toLowerCase();
-    if (messageText.includes('user canceled') || messageText.includes('(-128)')) {
-      return null;
-    }
+    if (/user canceled|\(-128\)/i.test(`${error?.message}\n${error?.stderr}`)) return null;
     throw error;
   }
 }
 
-function parseMaybePlainJson(raw: Buffer): RaycastBackup | null {
-  const trimmed = raw.toString('utf8').trim();
-  if (!trimmed.startsWith('{')) return null;
-  return JSON.parse(trimmed) as RaycastBackup;
-}
-
-function findGzipOffset(buffer: Buffer): number {
-  for (let index = 0; index < Math.min(buffer.length - 2, 64); index += 1) {
-    if (buffer[index] === 0x1f && buffer[index + 1] === 0x8b && buffer[index + 2] === 0x08) {
-      return index;
-    }
-  }
-  return -1;
-}
-
-function decryptRaycastBuffer(raw: Buffer, password: string): Buffer {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'supercmd-rayconfig-'));
-  const inputPath = path.join(tempDir, 'backup.rayconfig');
-  const outputPath = path.join(tempDir, 'backup.decrypted');
+/** AES-256-CBC (no salt, key from the password) around a gzip stream. */
+function decrypt(raw: Buffer, password: string): Buffer {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supercmd-rayconfig-'));
+  const input = path.join(dir, 'backup.rayconfig');
+  const output = path.join(dir, 'backup.decrypted');
   try {
-    fs.writeFileSync(inputPath, raw);
-    // Route openssl output to a file instead of stdout. spawnSync's default
-    // 1 MB stdout buffer overflows with ENOBUFS for large Raycast backups
-    // (many snippets / quicklinks / preferences); writing through -out skips
-    // that limit entirely.
-    execFileSync(
-      'openssl',
-      ['enc', '-d', '-aes-256-cbc', '-nosalt', '-in', inputPath, '-out', outputPath, '-k', password],
-      { stdio: ['ignore', 'ignore', 'pipe'] }
-    );
-    const decrypted = fs.readFileSync(outputPath);
-    const gzipOffset = findGzipOffset(decrypted);
-    if (gzipOffset < 0) {
-      throw new Error('Failed to read import data; password is not valid.');
-    }
-    return zlib.gunzipSync(decrypted.subarray(gzipOffset));
+    fs.writeFileSync(input, raw);
+    // Output to a file: large backups overflow spawnSync's stdout buffer.
+    execFileSync('openssl', ['enc', '-d', '-aes-256-cbc', '-nosalt', '-in', input, '-out', output, '-k', password], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const data = fs.readFileSync(output);
+    const offset = data.subarray(0, 66).findIndex((byte, i) => byte === 0x1f && data[i + 1] === 0x8b && data[i + 2] === 0x08);
+    if (offset < 0) throw new Error(BAD_PASSWORD);
+    return zlib.gunzipSync(data.subarray(offset));
   } catch (error: any) {
-    const message = `${String(error?.message || error || '')}\n${String(error?.stderr || '')}`;
-    if (
-      message.includes('bad decrypt') ||
-      message.includes('BAD_DECRYPT') ||
-      message.includes('error:1C800064') ||
-      message.includes('error:1e000065')
-    ) {
-      throw new Error('Failed to read import data; password is not valid.');
-    }
+    if (/bad decrypt|BAD_DECRYPT|error:1C800064|error:1e000065/.test(`${error?.message || error}\n${error?.stderr || ''}`)) throw new Error(BAD_PASSWORD);
     throw error;
   } finally {
-    try {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
-function loadRaycastBackupFromFile(filePath: string, password: string | null): RaycastBackup {
+function readBackup(filePath: string, password: string | null): Backup {
   const raw = fs.readFileSync(filePath);
-  const plain = parseMaybePlainJson(raw);
-  if (plain) return plain;
-  if (!password) {
-    throw new Error('A password is required to import this Raycast backup.');
-  }
-  const jsonBuffer = decryptRaycastBuffer(raw, password);
-  return JSON.parse(jsonBuffer.toString('utf8')) as RaycastBackup;
+  const text = raw.toString('utf8').trim();
+  if (text.startsWith('{')) return JSON.parse(text);
+  if (!password) throw new Error('A password is required to import this Raycast backup.');
+  return JSON.parse(decrypt(raw, password).toString('utf8'));
 }
 
-function normalizeNavigationStyle(value: unknown): AppSettings['navigationStyle'] | null {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (normalized === 'macos') return 'macos';
-  if (normalized === 'vim') return 'vim';
-  return null;
-}
-
-function normalizeLauncherViewMode(value: unknown): AppSettings['launcherViewMode'] | null {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (normalized === 'compact') return 'compact';
-  if (normalized === 'default' || normalized === 'expanded') return 'expanded';
-  return null;
-}
-
-function decodeRaycastHotkey(value: unknown): string | null {
-  const raw = String(value || '').trim();
-  if (!raw) return null;
-  const parts = raw.split('-').map((part) => String(part || '').trim()).filter(Boolean);
-  if (parts.length === 0) return null;
-  const keyCode = Number(parts[parts.length - 1]);
-  if (!Number.isFinite(keyCode)) return null;
-  const key = RAYCAST_KEYCODE_TO_KEY[keyCode];
-  if (!key) return null;
-
-  const modifiers: string[] = [];
-  for (const modifier of parts.slice(0, -1)) {
-    const normalized = modifier.toLowerCase();
-    if (normalized === 'command' || normalized === 'cmd') {
-      modifiers.push('Command');
-      continue;
-    }
-    if (normalized === 'control' || normalized === 'ctrl') {
-      modifiers.push('Control');
-      continue;
-    }
-    if (normalized === 'option' || normalized === 'alt') {
-      modifiers.push('Alt');
-      continue;
-    }
-    if (normalized === 'shift') {
-      modifiers.push('Shift');
-      continue;
-    }
-    if (normalized === 'fn' || normalized === 'function') {
-      modifiers.push('Fn');
-      continue;
+export async function previewRaycastConfigImport(parent?: BrowserWindow) {
+  const empty = { canceled: true, selections: Object.fromEntries(CATEGORIES.map((c) => [c, true])) as RaycastImportSelections, counts: Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<Category, number>, unsupported: [] as string[], warnings: [] as string[] };
+  const options = { title: 'Import Raycast Backup', filters: [{ name: 'Raycast Backup', extensions: ['rayconfig', 'json'] }], properties: ['openFile' as const] };
+  const picked = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+  if (picked.canceled || !picked.filePaths.length) return empty;
+  const filePath = path.resolve(picked.filePaths[0]);
+  let password: string | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const backup = readBackup(filePath, password);
+      const sessionId = `ray-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      sessions.set(sessionId, { filePath, backup });
+      return { ...empty, canceled: false, sessionId, filePath, raycastVersion: backup.raycast_version, counts: counts(backup), unsupported: unsupported(backup) };
+    } catch (error: any) {
+      if (!/password is (not valid|required)/.test(String(error?.message))) throw error;
+      password = promptForPassword(attempt ? 'Password was not valid. Try again.' : 'Enter the password for the Raycast backup.');
+      if (!password) return { ...empty, filePath };
     }
   }
-
-  return [...modifiers, key].join('+');
+  throw new Error(BAD_PASSWORD);
 }
 
-function normalizeAliasCandidate(searchTerms: unknown): string | null {
-  const raw = String(searchTerms || '').trim().toLowerCase();
-  if (!raw) return null;
-  const tokens = raw
-    .split(',')
-    .map((token) => token.trim())
-    .filter((token) => /^[a-z0-9][a-z0-9 -]*$/.test(token));
-  if (tokens.length === 0) return null;
+// ─── AI chats ────────────────────────────────────────────────────────
 
-  const counts = new Map<string, number>();
-  for (const token of tokens) {
-    counts.set(token, (counts.get(token) || 0) + 1);
+type Message = { role: 'user' | 'assistant'; content: string; createdAt: number };
+const asRecord = (value: unknown): Record<string, any> | null => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : null);
+
+/** Milliseconds from epoch ms, epoch seconds, Apple reference-date seconds, or a date string. */
+function timestamp(value: unknown, fallback: number): number {
+  const n = typeof value === 'string' && value.trim() && Number.isFinite(Number(value)) ? Number(value) : value;
+  if (typeof n === 'number' && Number.isFinite(n)) {
+    if (n > 1e11) return Math.round(n);
+    if (n > 1e9) return Math.round(n * 1000);
+    if (n > 5e8) return Math.round((n + 978307200) * 1000);
   }
-
-  const ranked = [...counts.entries()].sort((a, b) => {
-    if (b[1] !== a[1]) return b[1] - a[1];
-    if (b[0].length !== a[0].length) return b[0].length - a[0].length;
-    return a[0].localeCompare(b[0]);
-  });
-  const [candidate, count] = ranked[0] || [];
-  if (!candidate) return null;
-  if (candidate.length >= 4) return candidate;
-  if (candidate.length >= 3 && count >= 2) return candidate;
-  return null;
+  const parsed = typeof n === 'string' ? Date.parse(n.trim()) : NaN;
+  return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function normalizeRaycastPath(rawPath: string): string {
-  const trimmed = String(rawPath || '').trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('~/')) {
-    return path.resolve(path.join(os.homedir(), trimmed.slice(2)));
-  }
-  return path.resolve(trimmed);
-}
+const TEXT_KEYS = ['content', 'text', 'body', 'message', 'prompt', 'response', 'answer', 'question', 'markdown', 'output', 'summary', 'transcript', 'completion', 'value'];
+const META_KEY = /^(id|uuid|title|name|createdAt|updatedAt|timestamp|date|role|type|model|metadata)$/i;
 
-function resolveRaycastCommandId(
-  item: RaycastRootSearchRecord | RaycastPinnedMenuItem,
-  appCommandIdByPath: Map<string, string>,
-  scriptCommandIdByPath: Map<string, string>
-): string | null {
-  const fallbackId = 'id' in item ? String(item.id || '') : '';
-  const key = String(item?.key || fallbackId).trim();
-  if (key) {
-    const builtinId = RAYCAST_BUILTIN_COMMAND_ID_MAP[key];
-    if (builtinId) return builtinId;
-
-    if (key.startsWith(RAYCAST_SCRIPT_COMMAND_PREFIX)) {
-      const scriptPath = normalizeRaycastPath(key.slice(RAYCAST_SCRIPT_COMMAND_PREFIX.length));
-      if (scriptPath) {
-        const scriptId = scriptCommandIdByPath.get(scriptPath);
-        if (scriptId) return scriptId;
-      }
-    }
-  }
-
-  const itemPath = normalizeRaycastPath(String(item?.path || ''));
-  if (itemPath) {
-    const appId = appCommandIdByPath.get(itemPath);
-    if (appId) return appId;
-    const scriptId = scriptCommandIdByPath.get(itemPath);
-    if (scriptId) return scriptId;
-  }
-
-  return null;
-}
-
-function buildImportPreview(data: RaycastBackup): string {
-  const aiChats = Array.isArray(data['builtin_package_open-ai']?.aiChats)
-    ? data['builtin_package_open-ai']?.aiChats?.length || 0
-    : 0;
-  const quicklinks = Array.isArray(data.builtin_package_quicklinks?.quicklinks)
-    ? data.builtin_package_quicklinks?.quicklinks?.length || 0
-    : 0;
-  const snippets = Array.isArray(data.builtin_package_snippets?.snippets)
-    ? data.builtin_package_snippets?.snippets?.length || 0
-    : 0;
-  const notes = Array.isArray(data.builtin_package_raycastNotes?.notes)
-    ? data.builtin_package_raycastNotes?.notes?.length || 0
-    : 0;
-  const lines = [
-    `Raycast version: ${String(data.raycast_version || 'unknown')}`,
-    `AI chats: ${aiChats}`,
-    `Quicklinks: ${quicklinks}`,
-    `Snippets: ${snippets}`,
-    `Notes: ${notes}`,
-    '',
-    'This import will only bring over categories that Griff can map cleanly today.',
-    'It will skip clipboard history, Raycast extensions, and MCP server config.',
-  ];
-  return lines.join('\n');
-}
-
-function countPreviewStats(data: RaycastBackup): RaycastImportPreview['counts'] {
-  const rootSearchItems = Array.isArray(data.builtin_package_rootSearch?.rootSearch)
-    ? data.builtin_package_rootSearch?.rootSearch || []
-    : [];
-  const settingsCount =
-    Number(Boolean(decodeRaycastHotkey(data.builtin_package_raycastPreferences?.preferencesGeneral?.raycastGlobalHotkey))) +
-    Number(Boolean(normalizeNavigationStyle(data.builtin_package_raycastPreferences?.preferencesAdvanced?.navigationCommandStyleIdentifierKey))) +
-    Number(Boolean(normalizeLauncherViewMode(data.builtin_package_raycastPreferences?.preferencesAppearance?.raycastPreferredWindowMode))) +
-    Number(Number.isFinite(Number(data.builtin_package_raycastPreferences?.preferencesAdvanced?.popToRootTimeout)));
-
-  return {
-    settings: settingsCount,
-    disabledCommands: data.builtin_package_scriptCommands?.disabledCommands?.length || 0,
-    scriptCommandFolders: data.builtin_package_scriptCommands?.scriptCommandsDirectories?.length || 0,
-    commandHotkeys: rootSearchItems.filter((item) => Boolean(String(item?.hotkey || '').trim())).length,
-    commandAliases: rootSearchItems.filter((item) => Boolean(normalizeAliasCandidate(item?.searchTerms))).length,
-    pinnedCommands: data.builtin_package_navigation?.pinnedMenuItems?.length || 0,
-    aiChats: data['builtin_package_open-ai']?.aiChats?.length || 0,
-    quicklinks: data.builtin_package_quicklinks?.quicklinks?.length || 0,
-    snippets: data.builtin_package_snippets?.snippets?.length || 0,
-    notes: data.builtin_package_raycastNotes?.notes?.length || 0,
-  };
-}
-
-function collectUnsupportedCategories(data: RaycastBackup): string[] {
-  const unsupported: string[] = [];
-  if ((data.builtin_package_clipboardHistory?.clipboardHistoryRecords?.length || 0) > 0) unsupported.push('clipboard history');
-  if ((data.builtin_package_raycastExtensions?.extensions?.length || 0) > 0) unsupported.push('Raycast extensions');
-  if ((data.builtin_package_mcp?.mcpServers?.length || 0) > 0) unsupported.push('MCP servers');
-  return unsupported;
-}
-
-function createBucketResult(found = 0): RaycastImportBucketResult {
-  return { found, imported: 0, skipped: 0, failed: 0 };
-}
-
-function asRecord(value: unknown): Record<string, any> | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  return value as Record<string, any>;
-}
-
-function parseTimestamp(value: unknown, fallback: number): number {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    if (value > 1e11) return Math.round(value);
-    if (value > 1e9) return Math.round(value * 1000);
-    if (value > 5e8) return Math.round((value + 978307200) * 1000);
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (trimmed) {
-      const asNumber = Number(trimmed);
-      if (Number.isFinite(asNumber)) return parseTimestamp(asNumber, fallback);
-      const asDate = Date.parse(trimmed);
-      if (Number.isFinite(asDate)) return asDate;
-    }
-  }
-  return fallback;
-}
-
-function extractTextChunks(value: unknown, depth = 0): string[] {
+/** Text found in a message-like value: known text fields first, else any non-metadata field. */
+function textChunks(value: unknown, depth = 0): string[] {
   if (depth > 4 || value == null) return [];
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed ? [trimmed] : [];
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    return [String(value)];
-  }
-  if (Array.isArray(value)) {
-    return value.flatMap((entry) => extractTextChunks(entry, depth + 1));
-  }
+  if (typeof value === 'string') return value.trim() ? [value.trim()] : [];
+  if (typeof value === 'number' || typeof value === 'boolean') return [String(value)];
+  if (Array.isArray(value)) return value.flatMap((v) => textChunks(v, depth + 1));
   const record = asRecord(value);
   if (!record) return [];
-
-  const directKeys = [
-    'content',
-    'text',
-    'body',
-    'message',
-    'prompt',
-    'response',
-    'answer',
-    'question',
-    'markdown',
-    'output',
-    'summary',
-    'transcript',
-    'completion',
-    'value',
-  ];
-  const chunks: string[] = [];
-  for (const key of directKeys) {
-    if (Object.prototype.hasOwnProperty.call(record, key)) {
-      chunks.push(...extractTextChunks(record[key], depth + 1));
-    }
-  }
-
-  if (chunks.length > 0) return chunks;
-
-  for (const [key, child] of Object.entries(record)) {
-    if (/^(id|uuid|title|name|createdAt|updatedAt|timestamp|date|role|type|model|metadata)$/i.test(key)) {
-      continue;
-    }
-    chunks.push(...extractTextChunks(child, depth + 1));
-  }
-
-  return chunks;
+  const known = TEXT_KEYS.filter((k) => k in record).flatMap((k) => textChunks(record[k], depth + 1));
+  return known.length ? known : Object.entries(record).filter(([k]) => !META_KEY.test(k)).flatMap(([, v]) => textChunks(v, depth + 1));
 }
+const textOf = (value: unknown) => [...new Set(textChunks(value).map((c) => c.trim()).filter(Boolean))].join('\n\n').trim();
 
-function uniqueText(chunks: string[]): string {
-  const seen = new Set<string>();
-  const next: string[] = [];
-  for (const chunk of chunks) {
-    const normalized = chunk.trim();
-    if (!normalized || seen.has(normalized)) continue;
-    seen.add(normalized);
-    next.push(normalized);
-  }
-  return next.join('\n\n').trim();
-}
-
-function normalizeImportedRole(value: unknown): 'user' | 'assistant' {
-  const raw = String(value || '').trim().toLowerCase();
-  if (
-    raw === 'user' ||
-    raw === 'human' ||
-    raw === 'prompt' ||
-    raw === 'question' ||
-    raw === 'input'
-  ) {
-    return 'user';
-  }
-  return 'assistant';
-}
-
-function extractConversationArray(record: Record<string, any>): unknown[] {
-  const directKeys = [
-    'messages',
-    'turns',
-    'entries',
-    'items',
-    'chatMessages',
-    'conversationMessages',
-    'conversation',
-    'history',
-    'nodes',
-  ];
-  for (const key of directKeys) {
-    if (Array.isArray(record[key])) return record[key];
-  }
-  for (const value of Object.values(record)) {
-    if (!Array.isArray(value)) continue;
-    if (value.some((entry) => asRecord(entry))) return value;
-  }
-  return [];
-}
-
-function extractMessagesFromRaycastEntry(entry: unknown, index: number): Array<{
-  role: 'user' | 'assistant';
-  content: string;
-  createdAt: number;
-}> {
-  const fallbackTs = Date.now() + index;
-  if (typeof entry === 'string') {
-    const trimmed = entry.trim();
-    return trimmed ? [{ role: 'assistant', content: trimmed, createdAt: fallbackTs }] : [];
-  }
+function messagesOf(entry: unknown, index: number): Message[] {
+  const fallback = Date.now() + index;
+  if (typeof entry === 'string') return entry.trim() ? [{ role: 'assistant', content: entry.trim(), createdAt: fallback }] : [];
   const record = asRecord(entry);
   if (!record) return [];
-
-  const pairedFields: Array<[keyof typeof record, keyof typeof record]> = [
-    ['prompt', 'response'],
-    ['question', 'answer'],
-    ['input', 'output'],
-    ['userMessage', 'assistantMessage'],
-    ['request', 'response'],
-  ];
-  for (const [userKey, assistantKey] of pairedFields) {
-    const userText = uniqueText(extractTextChunks(record[userKey]));
-    const assistantText = uniqueText(extractTextChunks(record[assistantKey]));
-    if (!userText && !assistantText) continue;
-    const createdAt = parseTimestamp(
-      record.createdAt ?? record.timestamp ?? record.date,
-      fallbackTs
-    );
-    const next: Array<{ role: 'user' | 'assistant'; content: string; createdAt: number }> = [];
-    if (userText) next.push({ role: 'user', content: userText, createdAt });
-    if (assistantText) next.push({ role: 'assistant', content: assistantText, createdAt: createdAt + 1 });
-    return next;
+  for (const [userKey, assistantKey] of [['prompt', 'response'], ['question', 'answer'], ['input', 'output'], ['userMessage', 'assistantMessage'], ['request', 'response']]) {
+    const user = textOf(record[userKey]);
+    const assistant = textOf(record[assistantKey]);
+    if (!user && !assistant) continue;
+    const createdAt = timestamp(record.createdAt ?? record.timestamp ?? record.date, fallback);
+    return [...(user ? [{ role: 'user' as const, content: user, createdAt }] : []), ...(assistant ? [{ role: 'assistant' as const, content: assistant, createdAt: createdAt + 1 }] : [])];
   }
-
-  const content = uniqueText(extractTextChunks(record));
+  const content = textOf(record);
   if (!content) return [];
-  const role = normalizeImportedRole(
-    record.role ?? record.type ?? record.authorRole ?? record.senderRole ?? record.author?.role ?? record.sender?.role
-  );
-  const createdAt = parseTimestamp(
-    record.createdAt ?? record.updatedAt ?? record.timestamp ?? record.date,
-    fallbackTs
-  );
-  return [{ role, content, createdAt }];
+  const role = String(record.role ?? record.type ?? record.authorRole ?? record.senderRole ?? record.author?.role ?? record.sender?.role ?? '').trim().toLowerCase();
+  return [{
+    role: ['user', 'human', 'prompt', 'question', 'input'].includes(role) ? 'user' : 'assistant',
+    content,
+    createdAt: timestamp(record.createdAt ?? record.updatedAt ?? record.timestamp ?? record.date, fallback),
+  }];
 }
 
-function normalizeRaycastConversation(chat: unknown, index: number): Record<string, any> | null {
+function conversationOf(chat: unknown, index: number): Record<string, any> | null {
   const record = asRecord(chat);
   if (!record) return null;
-  const rawMessages = extractConversationArray(record);
-  const messages = rawMessages.flatMap((entry, messageIndex) => extractMessagesFromRaycastEntry(entry, messageIndex));
-  if (messages.length === 0) {
-    const fallbackContent = uniqueText(extractTextChunks(record.preview ?? record.lastMessage ?? record.summary));
-    if (fallbackContent) {
-      messages.push({
-        role: 'assistant',
-        content: fallbackContent,
-        createdAt: parseTimestamp(record.updatedAt ?? record.createdAt, Date.now() + index),
-      });
-    }
+  const entries = ['messages', 'turns', 'entries', 'items', 'chatMessages', 'conversationMessages', 'conversation', 'history', 'nodes'].map((k) => record[k]).find(Array.isArray)
+    || Object.values(record).find((v) => Array.isArray(v) && v.some(asRecord)) || [];
+  const messages = (entries as unknown[]).flatMap(messagesOf);
+  if (!messages.length) {
+    const preview = textOf(record.preview ?? record.lastMessage ?? record.summary);
+    if (preview) messages.push({ role: 'assistant', content: preview, createdAt: timestamp(record.updatedAt ?? record.createdAt, Date.now() + index) });
   }
-  if (messages.length === 0) return null;
-
-  const firstUserMessage = messages.find((message) => message.role === 'user')?.content || '';
-  const title = String(record.title || record.name || '').trim() || firstMeaningfulLine(firstUserMessage) || 'Imported Chat';
-  const sourceConversationId = String(
-    record.id ??
-    record.uuid ??
-    record.chatId ??
-    record.conversationId ??
-    record.identifier ??
-    ''
-  ).trim();
-  const createdAt = parseTimestamp(
-    record.createdAt ?? record.timestamp ?? messages[0]?.createdAt,
-    messages[0]?.createdAt || Date.now() + index
-  );
-  const updatedAt = parseTimestamp(
-    record.updatedAt ?? record.lastUpdatedAt ?? record.modifiedAt ?? messages[messages.length - 1]?.createdAt,
-    messages[messages.length - 1]?.createdAt || createdAt
-  );
-
-  const metadata: Record<string, any> = {};
-  for (const key of ['model', 'modelName', 'provider', 'temperature']) {
-    if (record[key] !== undefined) {
-      metadata[key] = record[key];
-    }
-  }
-
+  if (!messages.length) return null;
+  const sourceId = String(record.id ?? record.uuid ?? record.chatId ?? record.conversationId ?? record.identifier ?? '').trim();
+  const createdAt = timestamp(record.createdAt ?? record.timestamp ?? messages[0].createdAt, messages[0].createdAt);
+  const last = messages[messages.length - 1].createdAt;
+  const metadata = Object.fromEntries(['model', 'modelName', 'provider', 'temperature'].filter((k) => record[k] !== undefined).map((k) => [k, record[k]]));
+  const firstUser = messages.find((m) => m.role === 'user')?.content;
   return {
-    id: sourceConversationId ? `raycast-${sourceConversationId}` : undefined,
-    title,
+    id: sourceId ? `raycast-${sourceId}` : undefined,
+    title: String(record.title || record.name || '').trim() || firstLine(firstUser || ''),
     createdAt,
-    updatedAt,
+    updatedAt: timestamp(record.updatedAt ?? record.lastUpdatedAt ?? record.modifiedAt ?? last, last || createdAt),
     source: 'raycast',
-    ...(sourceConversationId ? { sourceConversationId } : {}),
-    ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
-    messages: messages.map((message, messageIndex) => ({
-      id: `${sourceConversationId || `chat-${index}`}-msg-${messageIndex}`,
-      role: message.role,
-      content: message.content,
-      createdAt: message.createdAt,
-    })),
+    ...(sourceId ? { sourceConversationId: sourceId } : {}),
+    ...(Object.keys(metadata).length ? { metadata } : {}),
+    messages: messages.map((m, i) => ({ id: `${sourceId || `chat-${index}`}-msg-${i}`, ...m })),
   };
 }
 
-function importAiChats(data: RaycastBackup, warnings: string[]): RaycastImportBucketResult {
-  const source = Array.isArray(data['builtin_package_open-ai']?.aiChats)
-    ? data['builtin_package_open-ai']?.aiChats || []
-    : [];
-  const result = createBucketResult(source.length);
-  if (source.length === 0) return result;
-
-  const normalizedConversations = source
-    .map((chat, index) => normalizeRaycastConversation(chat, index))
-    .filter((conversation): conversation is Record<string, any> => Boolean(conversation));
-
-  result.failed = source.length - normalizedConversations.length;
-  if (result.failed > 0) {
-    warnings.push(`Skipped ${result.failed} Raycast AI chat${result.failed === 1 ? '' : 's'} that could not be mapped cleanly.`);
-  }
-  if (normalizedConversations.length === 0) return result;
-
-  const existingIds = new Set(getAiChatSnapshot().conversations.map((conversation) => conversation.id));
-  for (const conversation of normalizedConversations) {
-    const conversationId = String(conversation.id || '').trim();
-    if (conversationId && existingIds.has(conversationId)) {
-      result.skipped += 1;
-      continue;
-    }
-    result.imported += 1;
-  }
-
-  mergeAiChatSnapshot({
-    version: 1,
-    conversations: normalizedConversations as any,
-  });
+function importAiChats(backup: Backup, warnings: string[]): Bucket {
+  const source = list(backup['builtin_package_open-ai']?.aiChats);
+  const result = bucket(source.length);
+  const conversations = source.map(conversationOf).filter(Boolean) as Array<Record<string, any>>;
+  result.failed = source.length - conversations.length;
+  if (result.failed) warnings.push(`Skipped ${plural(result.failed, 'Raycast AI chat')} that could not be mapped cleanly.`);
+  if (!conversations.length) return result;
+  const existing = new Set(getAiChatSnapshot().conversations.map((c) => c.id));
+  for (const c of conversations) c.id && existing.has(c.id) ? result.skipped++ : result.imported++;
+  mergeAiChatSnapshot({ version: 1, conversations: conversations as any });
   return result;
 }
 
-function firstMeaningfulLine(text: string): string {
-  const line = String(text || '')
-    .split('\n')
-    .map((entry) => entry.trim())
-    .find(Boolean);
-  return line || 'Untitled';
-}
+// ─── Items ───────────────────────────────────────────────────────────
 
-function applySettingsFromBackup(
-  data: RaycastBackup,
-  options: { includeSettings: boolean; includeDisabledCommands: boolean; includeScriptCommandFolders: boolean }
-): {
-  settingsImported: boolean;
-  disabledCommandsImported: number;
-  scriptCommandFoldersImported: number;
-} {
-  const patch: Partial<AppSettings> = {};
-  const currentSettings = loadSettings();
-  const preferences = data.builtin_package_raycastPreferences;
-  if (options.includeSettings) {
-    const globalShortcut = decodeRaycastHotkey(preferences?.preferencesGeneral?.raycastGlobalHotkey);
-    if (globalShortcut) patch.globalShortcut = globalShortcut;
-
-    const navigationStyle = normalizeNavigationStyle(
-      preferences?.preferencesAdvanced?.navigationCommandStyleIdentifierKey
-    );
-    if (navigationStyle) patch.navigationStyle = navigationStyle;
-
-    const launcherViewMode = normalizeLauncherViewMode(
-      preferences?.preferencesAppearance?.raycastPreferredWindowMode
-    );
-    if (launcherViewMode) patch.launcherViewMode = launcherViewMode;
-
-    const popToRootTimeout = Number(preferences?.preferencesAdvanced?.popToRootTimeout);
-    if (Number.isFinite(popToRootTimeout) && popToRootTimeout >= 0) {
-      patch.popToRootSearchTimeoutSeconds = popToRootTimeout;
-    }
+function importQuicklinks(backup: Backup): Bucket {
+  const source = list(backup.builtin_package_quicklinks?.quicklinks);
+  const result = bucket(source.length);
+  const key = (name: string, url: string) => `${name.trim().toLowerCase()}::${url.trim().toLowerCase()}`;
+  const existing = new Set(getAllQuickLinks().map((q) => key(q.name, q.urlTemplate)));
+  for (const item of source) {
+    const name = String(item?.name || '').trim();
+    const url = String(item?.url || '').trim();
+    if (!name || !url) { result.failed++; continue; }
+    // Identical quick links are skipped in either conflict mode.
+    if (existing.has(key(name, url))) { result.skipped++; continue; }
+    createQuickLink({ name, urlTemplate: url, icon: url.includes('{argument}') ? 'Search' : 'Globe' });
+    existing.add(key(name, url));
+    result.imported++;
   }
-
-  let disabledCommandsImported = 0;
-  const disabledCommandIds = new Set<string>();
-
-  const importedScriptCommandFolders = Array.isArray(data.builtin_package_scriptCommands?.scriptCommandsDirectories)
-    ? data.builtin_package_scriptCommands?.scriptCommandsDirectories
-        ?.map((entry) => String(entry || '').trim())
-        .filter(Boolean)
-        .map((entry) => entry.startsWith('~/') ? path.join(os.homedir(), entry.slice(2)) : entry) || []
-    : [];
-  if (options.includeScriptCommandFolders && importedScriptCommandFolders.length > 0) {
-    const merged = new Set([
-      ...(currentSettings.scriptCommandFolders || []),
-      ...importedScriptCommandFolders,
-    ]);
-    patch.scriptCommandFolders = [...merged];
-  }
-
-  if (patch.scriptCommandFolders) {
-    saveSettings(patch);
-  }
-
-  const disabledScriptCommands = options.includeDisabledCommands && Array.isArray(data.builtin_package_scriptCommands?.disabledCommands)
-    ? data.builtin_package_scriptCommands?.disabledCommands || []
-    : [];
-  if (disabledScriptCommands.length > 0) {
-    invalidateScriptCommandsCache();
-    const scriptCommandsByPath = new Map(
-      discoverScriptCommands().map((command) => [path.resolve(command.scriptPath), command.id] as const)
-    );
-    for (const rawCommand of disabledScriptCommands) {
-      const rawValue = String(rawCommand || '').trim();
-      const scriptPath = rawValue.startsWith(RAYCAST_SCRIPT_COMMAND_PREFIX)
-        ? normalizeRaycastPath(rawValue.slice(RAYCAST_SCRIPT_COMMAND_PREFIX.length))
-        : '';
-      if (!scriptPath) continue;
-      const commandId = scriptCommandsByPath.get(scriptPath);
-      if (!commandId) continue;
-      disabledCommandIds.add(commandId);
-    }
-  }
-
-  if (disabledCommandIds.size > 0) {
-    const existing = new Set(loadSettings().disabledCommands || []);
-    const beforeSize = existing.size;
-    for (const commandId of disabledCommandIds) {
-      existing.add(commandId);
-    }
-    patch.disabledCommands = [...existing];
-    disabledCommandsImported = existing.size - beforeSize;
-  }
-
-  if (Object.keys(patch).length === 0) {
-    return {
-      settingsImported: false,
-      disabledCommandsImported,
-      scriptCommandFoldersImported: importedScriptCommandFolders.length,
-    };
-  }
-
-  saveSettings(patch);
-  return {
-    settingsImported: true,
-    disabledCommandsImported,
-    scriptCommandFoldersImported: importedScriptCommandFolders.length,
-  };
-}
-
-async function importCommandCustomizations(
-  data: RaycastBackup,
-  warnings: string[],
-  options: {
-    includeHotkeys: boolean;
-    includeAliases: boolean;
-    includePinnedCommands: boolean;
-    conflictMode: 'skip' | 'overwrite';
-  }
-): Promise<{
-  commandHotkeysImported: number;
-  commandAliasesImported: number;
-  pinnedCommandsImported: number;
-}> {
-  const rootSearchItems = Array.isArray(data.builtin_package_rootSearch?.rootSearch)
-    ? data.builtin_package_rootSearch?.rootSearch || []
-    : [];
-  const pinnedMenuItems = Array.isArray(data.builtin_package_navigation?.pinnedMenuItems)
-    ? data.builtin_package_navigation?.pinnedMenuItems || []
-    : [];
-  if (rootSearchItems.length === 0 && pinnedMenuItems.length === 0) {
-    return {
-      commandHotkeysImported: 0,
-      commandAliasesImported: 0,
-      pinnedCommandsImported: 0,
-    };
-  }
-
-  invalidateScriptCommandsCache();
-  invalidateCache();
-
-  const [availableCommands, scriptCommands] = await Promise.all([
-    getAvailableCommands(),
-    Promise.resolve(discoverScriptCommands()),
-  ]);
-  const appCommandIdByPath = new Map<string, string>();
-  const commandById = new Map<string, CommandInfo>();
-  for (const command of availableCommands) {
-    commandById.set(command.id, command);
-    if (command.category === 'app' && command.path) {
-      appCommandIdByPath.set(path.resolve(command.path), command.id);
-    }
-  }
-  const scriptCommandIdByPath = new Map<string, string>();
-  for (const command of scriptCommands) {
-    scriptCommandIdByPath.set(path.resolve(command.scriptPath), command.id);
-  }
-
-  const settings = loadSettings();
-  const nextHotkeys = { ...(settings.commandHotkeys || {}) };
-  const nextAliases = { ...(settings.commandAliases || {}) };
-  const nextPinnedCommands = new Set((settings.pinnedCommands || []).map((entry) => String(entry || '').trim()).filter(Boolean));
-
-  let commandHotkeysImported = 0;
-  let commandAliasesImported = 0;
-  let pinnedCommandsImported = 0;
-  let hotkeyConflictCount = 0;
-  let hotkeyUnmappedCount = 0;
-  let aliasConflictCount = 0;
-  let aliasUnmappedCount = 0;
-  let favoriteUnmappedCount = 0;
-
-  for (const item of rootSearchItems) {
-    const hasHotkey = options.includeHotkeys && Boolean(String(item?.hotkey || '').trim());
-    const hasSearchTerms = options.includeAliases && Boolean(String(item?.searchTerms || '').trim());
-    if (!hasHotkey && !hasSearchTerms) continue;
-
-    const commandId = resolveRaycastCommandId(item, appCommandIdByPath, scriptCommandIdByPath);
-    if (!commandId) {
-      if (hasHotkey) hotkeyUnmappedCount += 1;
-      if (hasSearchTerms) aliasUnmappedCount += 1;
-      continue;
-    }
-
-    if (hasHotkey) {
-      const decodedHotkey = decodeRaycastHotkey(item.hotkey);
-      if (decodedHotkey) {
-        const existingHotkey = String(nextHotkeys[commandId] || '').trim();
-        if (!existingHotkey) {
-          nextHotkeys[commandId] = decodedHotkey;
-          commandHotkeysImported += 1;
-        } else if (existingHotkey !== decodedHotkey && options.conflictMode === 'overwrite') {
-          nextHotkeys[commandId] = decodedHotkey;
-          commandHotkeysImported += 1;
-        } else if (existingHotkey !== decodedHotkey) {
-          hotkeyConflictCount += 1;
-        }
-      }
-    }
-
-    if (hasSearchTerms) {
-      const aliasCandidate = normalizeAliasCandidate(item.searchTerms);
-      if (!aliasCandidate) continue;
-      const existingAlias = String(nextAliases[commandId] || '').trim();
-      if (!existingAlias) {
-        nextAliases[commandId] = aliasCandidate;
-        commandAliasesImported += 1;
-      } else if (existingAlias !== aliasCandidate && options.conflictMode === 'overwrite') {
-        nextAliases[commandId] = aliasCandidate;
-        commandAliasesImported += 1;
-      } else if (existingAlias !== aliasCandidate) {
-        aliasConflictCount += 1;
-      }
-    }
-  }
-
-  for (const rawPinnedItem of options.includePinnedCommands ? pinnedMenuItems : []) {
-    const pinnedItem = typeof rawPinnedItem === 'string'
-      ? { key: rawPinnedItem }
-      : rawPinnedItem;
-    const commandId = resolveRaycastCommandId(pinnedItem, appCommandIdByPath, scriptCommandIdByPath);
-    if (!commandId) {
-      favoriteUnmappedCount += 1;
-      continue;
-    }
-    if (!commandById.has(commandId)) {
-      favoriteUnmappedCount += 1;
-      continue;
-    }
-    if (!nextPinnedCommands.has(commandId)) {
-      nextPinnedCommands.add(commandId);
-      pinnedCommandsImported += 1;
-    }
-  }
-
-  const patch: Partial<AppSettings> = {};
-  if (commandHotkeysImported > 0) {
-    patch.commandHotkeys = nextHotkeys;
-  }
-  if (commandAliasesImported > 0) {
-    patch.commandAliases = nextAliases;
-  }
-  if (pinnedCommandsImported > 0) {
-    patch.pinnedCommands = [...nextPinnedCommands];
-  }
-  if (Object.keys(patch).length > 0) {
-    saveSettings(patch);
-  }
-
-  if (hotkeyConflictCount > 0) {
-    warnings.push(`Skipped ${hotkeyConflictCount} Raycast command hotkey${hotkeyConflictCount === 1 ? '' : 's'} because Griff already has a different shortcut.`);
-  }
-  if (hotkeyUnmappedCount > 0) {
-    warnings.push(`Skipped ${hotkeyUnmappedCount} Raycast command hotkey${hotkeyUnmappedCount === 1 ? '' : 's'} that could not be mapped to a Griff command.`);
-  }
-  if (aliasConflictCount > 0) {
-    warnings.push(`Skipped ${aliasConflictCount} Raycast alias candidate${aliasConflictCount === 1 ? '' : 's'} because Griff already has a different alias.`);
-  }
-  if (aliasUnmappedCount > 0) {
-    warnings.push(`Skipped ${aliasUnmappedCount} Raycast search alias candidate${aliasUnmappedCount === 1 ? '' : 's'} that could not be mapped to a Griff command.`);
-  }
-  if (favoriteUnmappedCount > 0) {
-    warnings.push(`Skipped ${favoriteUnmappedCount} Raycast favorite${favoriteUnmappedCount === 1 ? '' : 's'} that could not be mapped to a Griff command.`);
-  }
-
-  return {
-    commandHotkeysImported,
-    commandAliasesImported,
-    pinnedCommandsImported,
-  };
-}
-
-function importQuicklinks(data: RaycastBackup, conflictMode: 'skip' | 'overwrite'): RaycastImportBucketResult {
-  const source = Array.isArray(data.builtin_package_quicklinks?.quicklinks)
-    ? data.builtin_package_quicklinks?.quicklinks || []
-    : [];
-  const result = createBucketResult(source.length);
-  const existing = getAllQuickLinks();
-  const existingKeys = new Set(
-    existing.map((item) => `${item.name.trim().toLowerCase()}::${item.urlTemplate.trim().toLowerCase()}`)
-  );
-
-  for (const quicklink of source) {
-    const name = String(quicklink?.name || '').trim();
-    const url = String(quicklink?.url || '').trim();
-    if (!name || !url) {
-      result.failed += 1;
-      continue;
-    }
-    const dedupeKey = `${name.toLowerCase()}::${url.toLowerCase()}`;
-    if (existingKeys.has(dedupeKey) && conflictMode !== 'overwrite') {
-      result.skipped += 1;
-      continue;
-    }
-    if (existingKeys.has(dedupeKey) && conflictMode === 'overwrite') {
-      const duplicate = existing.find((item) => `${item.name.trim().toLowerCase()}::${item.urlTemplate.trim().toLowerCase()}` === dedupeKey);
-      if (duplicate) {
-        result.skipped += 1;
-        continue;
-      }
-    }
-    createQuickLink({
-      name,
-      urlTemplate: url,
-      icon: url.includes('{argument}') ? 'Search' : 'Globe',
-    });
-    existingKeys.add(dedupeKey);
-    result.imported += 1;
-  }
-
   return result;
 }
 
-function importSnippets(data: RaycastBackup, conflictMode: 'skip' | 'overwrite'): RaycastImportBucketResult {
-  const source = Array.isArray(data.builtin_package_snippets?.snippets)
-    ? data.builtin_package_snippets?.snippets || []
-    : [];
-  const result = createBucketResult(source.length);
+function importSnippets(backup: Backup, mode: ConflictMode): Bucket {
+  const source = list(backup.builtin_package_snippets?.snippets);
+  const result = bucket(source.length);
   const existing = getAllSnippets();
-
-  for (const snippet of source) {
-    const name = String(snippet?.name || '').trim();
-    const content = typeof snippet?.text === 'string' ? snippet.text : '';
-    const keyword = typeof snippet?.keyword === 'string' ? snippet.keyword.trim() : undefined;
-    if (!name || content.length === 0) {
-      result.failed += 1;
-      continue;
-    }
-    const duplicate = existing.find(
-      (item) =>
-        item.name.trim().toLowerCase() === name.toLowerCase() ||
-        (keyword && item.keyword && item.keyword.trim().toLowerCase() === keyword.toLowerCase())
-    );
+  for (const item of source) {
+    const name = String(item?.name || '').trim();
+    const content = typeof item?.text === 'string' ? item.text : '';
+    const keyword = typeof item?.keyword === 'string' ? item.keyword.trim() : undefined;
+    const pinned = Boolean(item?.pinned);
+    if (!name || !content) { result.failed++; continue; }
+    const duplicate = existing.find((s) => s.name.trim().toLowerCase() === name.toLowerCase() || (keyword && s.keyword?.trim().toLowerCase() === keyword.toLowerCase()));
     if (duplicate) {
-      if (conflictMode === 'overwrite') {
-        updateSnippet(duplicate.id, { name, content, keyword, pinned: Boolean(snippet?.pinned) });
-        result.imported += 1;
-        continue;
-      }
-      result.skipped += 1;
+      if (mode === 'overwrite') { updateSnippet(duplicate.id, { name, content, keyword, pinned }); result.imported++; } else result.skipped++;
       continue;
     }
     const created = createSnippet({ name, content, keyword });
-    if (snippet?.pinned) {
-      updateSnippet(created.id, { pinned: true });
-    }
-    existing.push({ ...created, pinned: Boolean(snippet?.pinned) });
-    result.imported += 1;
+    if (pinned) updateSnippet(created.id, { pinned });
+    existing.push({ ...created, pinned });
+    result.imported++;
   }
-
   return result;
 }
 
-function importNotes(data: RaycastBackup, conflictMode: 'skip' | 'overwrite'): RaycastImportBucketResult {
-  const source = Array.isArray(data.builtin_package_raycastNotes?.notes)
-    ? data.builtin_package_raycastNotes?.notes || []
-    : [];
-  const result = createBucketResult(source.length);
+function importNotes(backup: Backup, mode: ConflictMode): Bucket {
+  const source = list(backup.builtin_package_raycastNotes?.notes);
+  const result = bucket(source.length);
   const existing = getAllNotes();
-
-  for (const note of source) {
-    const content = String(note?.text || '').trim();
-    const title = String(note?.title || '').trim() || firstMeaningfulLine(content);
-    if (!title && !content) {
-      result.failed += 1;
-      continue;
-    }
-    const duplicate = existing.find(
-      (item) =>
-        item.title.trim().toLowerCase() === title.toLowerCase() &&
-        item.content.trim() === content
-    );
+  for (const item of source) {
+    const content = String(item?.text || '').trim();
+    const title = String(item?.title || '').trim() || firstLine(content);
+    const pinned = Boolean(item?.pinned);
+    const duplicate = existing.find((n) => n.title.trim().toLowerCase() === title.toLowerCase() && n.content.trim() === content);
     if (duplicate) {
-      if (conflictMode === 'overwrite') {
-        updateNote(duplicate.id, { title, content, pinned: Boolean(note?.pinned) });
-        result.imported += 1;
-        continue;
-      }
-      result.skipped += 1;
+      if (mode === 'overwrite') { updateNote(duplicate.id, { title, content, pinned }); result.imported++; } else result.skipped++;
       continue;
     }
     const created = createNote({ title, content });
-    if (note?.pinned) {
-      updateNote(created.id, { pinned: true });
-    }
-    existing.push({ ...created, content, title, pinned: Boolean(note?.pinned) });
-    result.imported += 1;
+    if (pinned) updateNote(created.id, { pinned });
+    existing.push({ ...created, title, content, pinned });
+    result.imported++;
   }
-
   return result;
 }
 
-type ImportProgressReporter = (payload: Omit<RaycastImportProgress, 'sessionId'>) => void;
+// ─── Settings and commands ───────────────────────────────────────────
 
-function createEmptyImportResult(partial?: Partial<RaycastImportResult>): RaycastImportResult {
-  return {
-    canceled: false,
-    settingsImported: false,
-    disabledCommandsImported: 0,
-    scriptCommandFoldersImported: 0,
-    commandHotkeysImported: 0,
-    commandAliasesImported: 0,
-    pinnedCommandsImported: 0,
-    aiChats: createBucketResult(),
-    quicklinks: createBucketResult(),
-    snippets: createBucketResult(),
-    notes: createBucketResult(),
-    unsupported: [],
-    warnings: [],
-    ...partial,
-  };
-}
-
-function createEmptyPreview(partial?: Partial<RaycastImportPreview>): RaycastImportPreview {
-  return {
-    canceled: false,
-    selections: createDefaultSelections(),
-    counts: {
-      settings: 0,
-      disabledCommands: 0,
-      scriptCommandFolders: 0,
-      commandHotkeys: 0,
-      commandAliases: 0,
-      pinnedCommands: 0,
-      aiChats: 0,
-      quicklinks: 0,
-      snippets: 0,
-      notes: 0,
-    },
-    unsupported: [],
-    warnings: [],
-    ...partial,
-  };
-}
-
-async function selectAndLoadRaycastBackup(parentWindow?: BrowserWindow): Promise<{
-  canceled: boolean;
-  filePath?: string;
-  backup?: RaycastBackup;
-}> {
-  const dialogOptions = {
-    title: 'Import Raycast Backup',
-    filters: [
-      { name: 'Raycast Backup', extensions: ['rayconfig', 'json'] },
-    ],
-    properties: ['openFile'] as Array<'openFile'>,
-  };
-
-  const selection = parentWindow
-    ? await dialog.showOpenDialog(parentWindow, dialogOptions)
-    : await dialog.showOpenDialog(dialogOptions);
-
-  if (selection.canceled || selection.filePaths.length === 0) {
-    return { canceled: true };
+function importSettings(backup: Backup, s: RaycastImportSelections) {
+  const patch: Partial<AppSettings> = s.settings ? mappedSettings(backup) : {};
+  const folders = list(backup.builtin_package_scriptCommands?.scriptCommandsDirectories).map((d) => String(d || '').trim()).filter(Boolean).map(expandHome);
+  if (s.scriptCommandFolders && folders.length) {
+    patch.scriptCommandFolders = [...new Set([...(loadSettings().scriptCommandFolders || []), ...folders])];
+    // Save now so the disabled script commands below are discovered in the new folders.
+    saveSettings(patch);
   }
+  let disabledCommandsImported = 0;
+  const disabled = s.disabledCommands ? list(backup.builtin_package_scriptCommands?.disabledCommands) : [];
+  if (disabled.length) {
+    invalidateScriptCommandsCache();
+    const byPath = new Map(discoverScriptCommands().map((c) => [path.resolve(c.scriptPath), c.id]));
+    const ids = disabled.map((raw) => String(raw || '').trim()).filter((raw) => raw.startsWith(SCRIPT_PREFIX))
+      .map((raw) => byPath.get(resolvePath(raw.slice(SCRIPT_PREFIX.length)))).filter(Boolean) as string[];
+    if (ids.length) {
+      const existing = new Set(loadSettings().disabledCommands || []);
+      const before = existing.size;
+      ids.forEach((id) => existing.add(id));
+      patch.disabledCommands = [...existing];
+      disabledCommandsImported = existing.size - before;
+    }
+  }
+  const settingsImported = Object.keys(patch).length > 0;
+  if (settingsImported) saveSettings(patch);
+  return { settingsImported, disabledCommandsImported, scriptCommandFoldersImported: folders.length };
+}
 
-  const filePath = path.resolve(selection.filePaths[0]);
-  let backup: RaycastBackup | null = null;
-  let password: string | null = null;
+async function importCommandCustomizations(backup: Backup, s: RaycastImportSelections, mode: ConflictMode, warnings: string[]) {
+  const roots = list(backup.builtin_package_rootSearch?.rootSearch);
+  const pins = s.pinnedCommands ? list(backup.builtin_package_navigation?.pinnedMenuItems) : [];
+  const counts = { commandHotkeysImported: 0, commandAliasesImported: 0, pinnedCommandsImported: 0 };
+  if (!roots.length && !pins.length) return counts;
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      backup = loadRaycastBackupFromFile(filePath, password);
-      break;
-    } catch (error: any) {
-      const message = String(error?.message || error || '');
-      if (
-        message.includes('password is not valid') ||
-        message.includes('password is required')
-      ) {
-        const promptedPassword = promptForPassword(attempt === 0 ? PASSWORD_PROMPT_MESSAGE : PASSWORD_RETRY_MESSAGE);
-        if (!promptedPassword) {
-          return { canceled: true, filePath };
-        }
-        password = promptedPassword;
-        continue;
-      }
-      throw error;
+  invalidateScriptCommandsCache();
+  invalidateCache();
+  const commands = await getAvailableCommands();
+  const known = new Set(commands.map((c) => c.id));
+  const byPath = new Map<string, string>([
+    ...commands.filter((c) => c.category === 'app' && c.path).map((c) => [path.resolve(c.path!), c.id] as [string, string]),
+    ...discoverScriptCommands().map((c) => [path.resolve(c.scriptPath), c.id] as [string, string]),
+  ]);
+  const commandIdOf = (item: CommandRef): string | null => {
+    const key = String(item?.key || item?.id || '').trim();
+    if (BUILTIN_COMMANDS[key]) return BUILTIN_COMMANDS[key];
+    const scriptPath = key.startsWith(SCRIPT_PREFIX) ? resolvePath(key.slice(SCRIPT_PREFIX.length)) : '';
+    return (scriptPath && byPath.get(scriptPath)) || byPath.get(resolvePath(item?.path)) || null;
+  };
+
+  const settings = loadSettings();
+  const hotkeys = { ...(settings.commandHotkeys || {}) };
+  const aliases = { ...(settings.commandAliases || {}) };
+  const pinned = new Set((settings.pinnedCommands || []).map((p) => String(p || '').trim()).filter(Boolean));
+  const skipped = { hotkeyConflict: 0, hotkeyUnmapped: 0, aliasConflict: 0, aliasUnmapped: 0, favoriteUnmapped: 0 };
+
+  /** Set a value unless a different one exists (overwrite mode replaces it). */
+  const assign = (table: Record<string, string>, id: string, value: string) => {
+    const current = String(table[id] || '').trim();
+    if (current && current !== value && mode !== 'overwrite') return 'conflict';
+    if (current === value) return 'same';
+    table[id] = value;
+    return 'set';
+  };
+
+  for (const item of roots) {
+    const hasHotkey = s.commandHotkeys && Boolean(String(item?.hotkey || '').trim());
+    const hasTerms = s.commandAliases && Boolean(String(item?.searchTerms || '').trim());
+    if (!hasHotkey && !hasTerms) continue;
+    const id = commandIdOf(item);
+    if (!id) {
+      if (hasHotkey) skipped.hotkeyUnmapped++;
+      if (hasTerms) skipped.aliasUnmapped++;
+      continue;
+    }
+    const hotkey = hasHotkey ? decodeHotkey(item.hotkey) : null;
+    if (hotkey) {
+      const outcome = assign(hotkeys, id, hotkey);
+      if (outcome === 'set') counts.commandHotkeysImported++;
+      else if (outcome === 'conflict') skipped.hotkeyConflict++;
+    }
+    const alias = hasTerms ? aliasFrom(item.searchTerms) : null;
+    if (alias) {
+      const outcome = assign(aliases, id, alias);
+      if (outcome === 'set') counts.commandAliasesImported++;
+      else if (outcome === 'conflict') skipped.aliasConflict++;
     }
   }
 
-  if (!backup) {
-    throw new Error('Failed to read import data; password is not valid.');
+  for (const raw of pins) {
+    const id = commandIdOf(typeof raw === 'string' ? { key: raw } : raw);
+    if (!id || !known.has(id)) skipped.favoriteUnmapped++;
+    else if (!pinned.has(id)) { pinned.add(id); counts.pinnedCommandsImported++; }
   }
 
-  return {
-    canceled: false,
-    filePath,
-    backup,
-  };
+  const patch: Partial<AppSettings> = {};
+  if (counts.commandHotkeysImported) patch.commandHotkeys = hotkeys;
+  if (counts.commandAliasesImported) patch.commandAliases = aliases;
+  if (counts.pinnedCommandsImported) patch.pinnedCommands = [...pinned];
+  if (Object.keys(patch).length) saveSettings(patch);
+
+  const note = (n: number, what: string, why: string) => { if (n) warnings.push(`Skipped ${plural(n, what)} ${why}.`); };
+  note(skipped.hotkeyConflict, 'Raycast command hotkey', 'because Griff already has a different shortcut');
+  note(skipped.hotkeyUnmapped, 'Raycast command hotkey', 'that could not be mapped to a Griff command');
+  note(skipped.aliasConflict, 'Raycast alias candidate', 'because Griff already has a different alias');
+  note(skipped.aliasUnmapped, 'Raycast search alias candidate', 'that could not be mapped to a Griff command');
+  note(skipped.favoriteUnmapped, 'Raycast favorite', 'that could not be mapped to a Griff command');
+  return counts;
 }
 
-export async function previewRaycastConfigImport(parentWindow?: BrowserWindow): Promise<RaycastImportPreview> {
-  const loaded = await selectAndLoadRaycastBackup(parentWindow);
-  if (loaded.canceled || !loaded.backup || !loaded.filePath) {
-    return createEmptyPreview({
-      canceled: true,
-      filePath: loaded.filePath,
-    });
-  }
-
-  const sessionId = createImportSessionId();
-  importSessions.set(sessionId, {
-    filePath: loaded.filePath,
-    backup: loaded.backup,
-  });
-
-  return createEmptyPreview({
-    canceled: false,
-    sessionId,
-    filePath: loaded.filePath,
-    raycastVersion: loaded.backup.raycast_version,
-    counts: countPreviewStats(loaded.backup),
-    unsupported: collectUnsupportedCategories(loaded.backup),
-  });
-}
+// ─── Import ──────────────────────────────────────────────────────────
 
 export async function executeRaycastConfigImport(
-  options: RaycastImportOptions,
-  reportProgress?: ImportProgressReporter
-): Promise<RaycastImportResult> {
-  const session = importSessions.get(String(options.sessionId || '').trim());
-  if (!session) {
-    throw new Error('Raycast import session expired. Choose the backup again.');
-  }
-
-  const backup = session.backup;
-  const filePath = session.filePath;
+  options: { sessionId: string; conflictMode: ConflictMode; selections: RaycastImportSelections },
+  report?: (payload: Omit<RaycastImportProgress, 'sessionId'>) => void,
+) {
+  const session = sessions.get(String(options.sessionId || '').trim());
+  if (!session) throw new Error('Raycast import session expired. Choose the backup again.');
+  const { backup, filePath } = session;
+  const s = options.selections;
   const warnings: string[] = [];
-  const previewCounts = countPreviewStats(backup);
-  const totalSteps = Math.max(
-    1,
-    Number(Boolean(options.selections.settings || options.selections.disabledCommands || options.selections.scriptCommandFolders)) +
-      Number(Boolean(options.selections.aiChats)) +
-      Number(Boolean(options.selections.quicklinks)) +
-      Number(Boolean(options.selections.snippets)) +
-      Number(Boolean(options.selections.notes)) +
-      Number(Boolean(options.selections.commandHotkeys)) +
-      Number(Boolean(options.selections.commandAliases)) +
-      Number(Boolean(options.selections.pinnedCommands))
-  );
+  const found = counts(backup);
+  const settingsStep = s.settings || s.disabledCommands || s.scriptCommandFolders;
+  const steps: Category[] = (['aiChats', 'quicklinks', 'snippets', 'notes', 'commandHotkeys', 'commandAliases', 'pinnedCommands'] as Category[]).filter((c) => s[c]);
+  const totalSteps = Math.max(1, steps.length + Number(settingsStep));
   let completedSteps = 0;
-  const emitCategoryProgress = (
-    category: keyof RaycastImportSelections,
-    message: string,
-    currentItem?: number,
-    totalItems?: number,
-  ) => {
-    reportProgress?.({
-      stage: 'category',
-      category,
-      message,
-      completedSteps,
-      totalSteps,
-      ...(currentItem !== undefined ? { currentItem } : {}),
-      ...(totalItems !== undefined ? { totalItems } : {}),
-    });
+  const progress = (category: Category, message: string) => report?.({ stage: 'category', category, message, completedSteps: ++completedSteps, totalSteps });
+  report?.({ stage: 'starting', message: 'Starting Raycast import…', completedSteps, totalSteps });
+
+  const settings = importSettings(backup, s);
+  if (settingsStep) progress('settings', 'Applied mapped settings and command state');
+  const run = <T extends Bucket>(category: Category, label: string, fn: () => T): Bucket => {
+    if (!s[category]) return bucket(found[category]);
+    const result = fn();
+    progress(category, `Imported ${result.imported} ${label}`);
+    return result;
   };
-  reportProgress?.({
-    stage: 'starting',
-    message: 'Starting Raycast import…',
-    completedSteps,
-    totalSteps,
-  });
+  const aiChats = run('aiChats', 'AI chats', () => importAiChats(backup, warnings));
+  const quicklinks = run('quicklinks', 'quicklinks', () => importQuicklinks(backup));
+  const snippets = run('snippets', 'snippets', () => importSnippets(backup, options.conflictMode));
+  const notes = run('notes', 'notes', () => importNotes(backup, options.conflictMode));
+  const commands = await importCommandCustomizations(backup, s, options.conflictMode, warnings);
+  if (s.commandHotkeys) progress('commandHotkeys', `Imported ${commands.commandHotkeysImported} command hotkeys`);
+  if (s.commandAliases) progress('commandAliases', `Imported ${commands.commandAliasesImported} aliases`);
+  if (s.pinnedCommands) progress('pinnedCommands', `Imported ${commands.pinnedCommandsImported} favorites`);
 
-  const { settingsImported, disabledCommandsImported, scriptCommandFoldersImported } = applySettingsFromBackup(backup, {
-    includeSettings: options.selections.settings,
-    includeDisabledCommands: options.selections.disabledCommands,
-    includeScriptCommandFolders: options.selections.scriptCommandFolders,
-  });
-  if (options.selections.settings || options.selections.disabledCommands || options.selections.scriptCommandFolders) {
-    completedSteps += 1;
-    emitCategoryProgress('settings', 'Applied mapped settings and command state');
-  }
-
-  const aiChats = options.selections.aiChats ? importAiChats(backup, warnings) : createBucketResult(previewCounts.aiChats);
-  if (options.selections.aiChats) {
-    completedSteps += 1;
-    emitCategoryProgress('aiChats', `Imported ${aiChats.imported} AI chats`);
-  }
-
-  const quicklinks = options.selections.quicklinks ? importQuicklinks(backup, options.conflictMode) : createBucketResult(previewCounts.quicklinks);
-  if (options.selections.quicklinks) {
-    completedSteps += 1;
-    emitCategoryProgress('quicklinks', `Imported ${quicklinks.imported} quicklinks`);
-  }
-
-  const snippets = options.selections.snippets ? importSnippets(backup, options.conflictMode) : createBucketResult(previewCounts.snippets);
-  if (options.selections.snippets) {
-    completedSteps += 1;
-    emitCategoryProgress('snippets', `Imported ${snippets.imported} snippets`);
-  }
-
-  const notes = options.selections.notes ? importNotes(backup, options.conflictMode) : createBucketResult(previewCounts.notes);
-  if (options.selections.notes) {
-    completedSteps += 1;
-    emitCategoryProgress('notes', `Imported ${notes.imported} notes`);
-  }
-
-  const {
-    commandHotkeysImported,
-    commandAliasesImported,
-    pinnedCommandsImported,
-  } = await importCommandCustomizations(backup, warnings, {
-    includeHotkeys: options.selections.commandHotkeys,
-    includeAliases: options.selections.commandAliases,
-    includePinnedCommands: options.selections.pinnedCommands,
-    conflictMode: options.conflictMode,
-  });
-  if (options.selections.commandHotkeys) {
-    completedSteps += 1;
-    emitCategoryProgress('commandHotkeys', `Imported ${commandHotkeysImported} command hotkeys`);
-  }
-  if (options.selections.commandAliases) {
-    completedSteps += 1;
-    emitCategoryProgress('commandAliases', `Imported ${commandAliasesImported} aliases`);
-  }
-  if (options.selections.pinnedCommands) {
-    completedSteps += 1;
-    emitCategoryProgress('pinnedCommands', `Imported ${pinnedCommandsImported} favorites`);
-  }
-
-  importSessions.delete(options.sessionId);
-  reportProgress?.({
-    stage: 'done',
-    message: 'Raycast import complete',
-    completedSteps: totalSteps,
-    totalSteps,
-  });
-
-  return createEmptyImportResult({
-    canceled: false,
-    filePath,
-    raycastVersion: backup.raycast_version,
-    settingsImported,
-    disabledCommandsImported,
-    scriptCommandFoldersImported,
-    commandHotkeysImported,
-    commandAliasesImported,
-    pinnedCommandsImported,
-    aiChats,
-    quicklinks,
-    snippets,
-    notes,
-    unsupported: collectUnsupportedCategories(backup),
-    warnings,
-  });
-}
-
-export async function importRaycastConfigFromFile(parentWindow?: BrowserWindow): Promise<RaycastImportResult> {
-  const preview = await previewRaycastConfigImport(parentWindow);
-  if (preview.canceled || !preview.sessionId) {
-    return createEmptyImportResult({
-      canceled: true,
-      filePath: preview.filePath,
-      raycastVersion: preview.raycastVersion,
-      unsupported: preview.unsupported,
-    });
-  }
-
-  const confirm = parentWindow
-    ? await dialog.showMessageBox(parentWindow, {
-        type: 'question',
-        buttons: ['Cancel', 'Import'],
-        defaultId: 1,
-        cancelId: 0,
-        noLink: true,
-        title: 'Import Raycast Backup',
-        message: 'Review the Raycast backup before importing.',
-        detail: buildImportPreview(importSessions.get(preview.sessionId)?.backup || { raycast_version: preview.raycastVersion }),
-      })
-    : await dialog.showMessageBox({
-        type: 'question',
-        buttons: ['Cancel', 'Import'],
-        defaultId: 1,
-        cancelId: 0,
-        noLink: true,
-        title: 'Import Raycast Backup',
-        message: 'Review the Raycast backup before importing.',
-        detail: buildImportPreview(importSessions.get(preview.sessionId)?.backup || { raycast_version: preview.raycastVersion }),
-      });
-
-  if (confirm.response !== 1) {
-    importSessions.delete(preview.sessionId);
-    return createEmptyImportResult({
-      canceled: true,
-      filePath: preview.filePath,
-      raycastVersion: preview.raycastVersion,
-      unsupported: preview.unsupported,
-    });
-  }
-
-  return executeRaycastConfigImport({
-    sessionId: preview.sessionId,
-    conflictMode: 'skip',
-    selections: preview.selections,
-  });
+  sessions.delete(options.sessionId);
+  report?.({ stage: 'done', message: 'Raycast import complete', completedSteps: totalSteps, totalSteps });
+  return {
+    canceled: false, filePath, raycastVersion: backup.raycast_version, ...settings, ...commands,
+    aiChats, quicklinks, snippets, notes, unsupported: unsupported(backup), warnings,
+  };
 }

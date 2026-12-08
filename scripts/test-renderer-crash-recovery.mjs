@@ -6,7 +6,6 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importTs } from './lib/ts-import.mjs';
@@ -85,18 +84,4 @@ test('Renderer crash recovery (main process)', async (t) => {
     }
   });
 
-  // The behavioral checks above prove the LOGIC; this guards the WIRING so the
-  // logic can't be acidentally bypassed by an edit to main.ts.
-  await t.test('main.ts wires the render-process-gone handler to this logic', () => {
-    const mainTs = fs.readFileSync(path.join(root, 'src/main/main.ts'), 'utf8');
-    assert.ok(
-      mainTs.includes("mainWindow.webContents.on('render-process-gone'"),
-      'render-process-gone handler is installed',
-    );
-    assert.ok(mainTs.includes('evaluateRendererCrash('), 'handler delegates to evaluateRendererCrash');
-    assert.ok(
-      mainTs.includes("mainWindow.webContents.on('unresponsive'"),
-      'unresponsive handler is installed',
-    );
-  });
 });

@@ -7,9 +7,9 @@
  * - Shows save status in footer
  */
 
-import React, { useState, useEffect, useRef, useCallback, useMemo, createElement } from 'react';
+import React, { useState, useEffect, useRef, useCallback, createElement } from 'react';
 import ReactDOM from 'react-dom';
-import { Image, Save, FilePlus, RotateCcw, Download, Copy, Sun, Moon } from 'lucide-react';
+import { Image, FilePlus, RotateCcw, Download, Copy, Sun, Moon } from 'lucide-react';
 import IconCodeEditor from './icons/Snippet';
 
 const canvasIconStyle = {
@@ -19,6 +19,8 @@ const canvasIconStyle = {
   '--nc-gradient-2-color-2': '#fcd34d90',
 } as React.CSSProperties;
 import ExtensionActionFooter from './components/ExtensionActionFooter';
+import { useActionPanel } from './components/ActionPanel';
+import { useI18n } from './i18n';
 
 // Excalidraw's UMD bundle expects React/ReactDOM as window globals
 (window as any).React = React;
@@ -68,24 +70,26 @@ interface CanvasEditorViewProps {
 }
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type Scene = { elements: any[]; appState: any; files: any };
+
+/** openError for a canvas the index does not list; translated when shown. */
+const NOT_LISTED = 'canvas-not-listed';
 
 const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) => {
+  const { t } = useI18n();
   const [title, setTitle] = useState('Untitled Canvas');
   const [currentCanvasId, setCurrentCanvasId] = useState<string | null>(canvasId);
   const [isExcalidrawLoaded, setIsExcalidrawLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** The canvas itself could not be opened or created: nothing to edit, nor to retry into. */
+  const [openError, setOpenError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [isInstalled, setIsInstalled] = useState<boolean | null>(null);
   const [installStatus, setInstallStatus] = useState<{ status: string; progress?: number; error?: string } | null>(null);
   const [sceneReady, setSceneReady] = useState(false);
   const [ExcalidrawComponent, setExcalidrawComponent] = useState<any>(null);
-  const [showActions, setShowActions] = useState(false);
   const [excalidrawKey, setExcalidrawKey] = useState(0);
-  const [selectedActionIndex, setSelectedActionIndex] = useState(0);
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
-
-  const isGlassyTheme = document.documentElement.classList.contains('sc-glassy') || document.body.classList.contains('sc-glassy');
-  const isNativeLiquidGlass = document.documentElement.classList.contains('sc-native-liquid-glass') || document.body.classList.contains('sc-native-liquid-glass');
 
   const initialSceneRef = useRef<any>(null);
   const savedLibraryRef = useRef<any[]>([]);
@@ -93,102 +97,85 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Check if canvas lib is installed
   useEffect(() => {
     window.electron.canvasCheckInstalled().then(setIsInstalled);
-  }, []);
-
-  // Load persisted library items once on mount
-  useEffect(() => {
-    window.electron.loadCanvasLibrary?.().then((items: any[]) => {
-      if (items?.length) savedLibraryRef.current = items;
-    });
-  }, []);
-
-  // Listen for install status updates
-  useEffect(() => {
-    const cleanup = window.electron.onCanvasInstallStatus((payload: any) => {
+    window.electron.loadCanvasLibrary?.().then((items: any[]) => { if (items?.length) savedLibraryRef.current = items; });
+    const offInstall = window.electron.onCanvasInstallStatus((payload: any) => {
       setInstallStatus(payload);
-      if (payload.status === 'done') {
-        setIsInstalled(true);
-        setInstallStatus(null);
-      }
+      if (payload.status === 'done') { setIsInstalled(true); setInstallStatus(null); }
     });
-    return cleanup;
+    // Library items sent from the library browser ("Add to Excalidraw").
+    const offLibrary = window.electron.onCanvasAddLibrary?.((payload) => {
+      const items = payload?.libraryItems;
+      const api = excalidrawApiRef.current;
+      if (!items?.length || !api) return;
+      if (typeof api.updateLibrary === 'function') api.updateLibrary({ libraryItems: items, merge: true, openLibraryMenu: true });
+      else api.updateScene({ libraryItems: items });
+    });
+    return () => {
+      offInstall?.();
+      offLibrary?.();
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    };
   }, []);
 
-  // Create or load canvas + scene data — runs when props change (including canvas switching)
+  // Open the canvas (or create one), loading its scene before Excalidraw mounts.
+  // Open the canvas this window is for (or create one), loading its scene before Excalidraw mounts.
   useEffect(() => {
-    const init = async () => {
-      // Use the prop directly, not the stale state
+    let stale = false; // development StrictMode runs this twice: only one may create a canvas
+    void (async () => {
       let id = canvasId;
-
-      if (mode === 'edit' && id) {
-        // Load existing canvas
-        const canvases = await window.electron.canvasGetAll();
-        const canvas = canvases.find((c: any) => c.id === id);
-        if (canvas) setTitle(canvas.title);
-      } else {
-        // Create new canvas with date-based title
-        const title = await generateCanvasTitle();
-        const canvas = await window.electron.canvasCreate({ title });
-        id = canvas.id;
-        setTitle(canvas.title);
-      }
-
-      // Sync state
-      setCurrentCanvasId(id);
-
-      // Load scene data BEFORE mounting Excalidraw
-      initialSceneRef.current = null;
-      if (id) {
-        const scene = await window.electron.canvasGetScene(id);
-        if (scene && scene.elements && scene.elements.length > 0) {
-          initialSceneRef.current = scene;
-          // Restore the theme the canvas was last saved in so element colours
-          // (which are stored absolutely, not theme-relative) stay correct.
-          // e.g. text created in light mode has dark stroke — opening in dark
-          // mode would make it invisible against the dark background.
-          const savedTheme = scene.appState?.theme as 'dark' | 'light' | undefined;
-          if (savedTheme === 'dark' || savedTheme === 'light') {
-            setTheme(savedTheme);
-          }
+      try {
+        if (mode === 'edit' && id) {
+          const canvas = (await window.electron.canvasGetAll()).find((c: any) => c.id === id);
+          // Edits to a canvas the index does not list could never be saved.
+          if (!canvas) throw Object.assign(new Error('not listed'), { code: NOT_LISTED });
+          if (stale) return;
+          setTitle(canvas.title);
+        } else {
+          const title = await generateCanvasTitle();
+          if (stale) return;
+          const canvas = await window.electron.canvasCreate({ title });
+          id = canvas.id;
+          setTitle(canvas.title);
         }
+        setCurrentCanvasId(id);
+        const scene = id ? await window.electron.canvasGetScene(id) : null;
+        if (scene?.elements?.length) {
+          initialSceneRef.current = scene;
+          // Element colours are stored absolutely: reopen in the theme they were drawn in.
+          const savedTheme = scene.appState?.theme;
+          if (savedTheme === 'dark' || savedTheme === 'light') setTheme(savedTheme);
+        }
+        setExcalidrawKey((k) => k + 1);
+      } catch (error: any) {
+        if (stale) return;
+        // The canvas index or scene could not be read: say so instead of loading forever.
+        console.error('[Canvas] Failed to open canvas:', error);
+        setOpenError(error?.code === NOT_LISTED ? NOT_LISTED : String(error?.message || ''));
       }
-
-      // Force Excalidraw re-mount with new data by changing key
-      setExcalidrawKey((k) => k + 1);
       setSceneReady(true);
-    };
-    init();
-  }, [mode, canvasId]);
+    })();
+    return () => { stale = true; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load Excalidraw bundle when installed AND scene is ready
+  // Load the Excalidraw bundle (and its CSS) once installed and the scene is known.
   useEffect(() => {
     if (!isInstalled || !sceneReady || isExcalidrawLoaded || loadError) return;
-
-    const existingBundle = (window as any).ExcalidrawBundle;
-    if (existingBundle?.Excalidraw) {
-      setExcalidrawComponent(() => existingBundle.Excalidraw);
-      setIsExcalidrawLoaded(true);
-      return;
-    }
-
-    const loadExcalidraw = async () => {
+    const ready = (bundle: any) => { setExcalidrawComponent(() => bundle.Excalidraw); setIsExcalidrawLoaded(true); };
+    if ((window as any).ExcalidrawBundle?.Excalidraw) return ready((window as any).ExcalidrawBundle);
+    void (async () => {
       try {
         if (!document.getElementById('excalidraw-css')) {
-          try {
-            const cssRes = await fetch('sc-asset://canvas-lib/excalidraw-bundle.css');
-            if (cssRes.ok) {
-              const cssText = await cssRes.text();
-              const style = document.createElement('style');
-              style.id = 'excalidraw-css';
-              style.textContent = cssText;
-              document.head.appendChild(style);
-            }
-          } catch {}
+          const css = await fetch('sc-asset://canvas-lib/excalidraw-bundle.css').then((r) => (r.ok ? r.text() : null)).catch(() => null);
+          if (css) {
+            const style = document.createElement('style');
+            style.id = 'excalidraw-css';
+            style.textContent = css;
+            document.head.appendChild(style);
+          }
         }
-
         await new Promise<void>((resolve, reject) => {
           const script = document.createElement('script');
           script.src = 'sc-asset://canvas-lib/excalidraw-bundle.js';
@@ -196,334 +183,181 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
           script.onerror = () => reject(new Error('Failed to load Excalidraw bundle'));
           document.head.appendChild(script);
         });
-
         const bundle = (window as any).ExcalidrawBundle;
-        if (!bundle || !bundle.Excalidraw) {
-          throw new Error('Excalidraw bundle loaded but component not found');
-        }
-
-        setExcalidrawComponent(() => bundle.Excalidraw);
-        setIsExcalidrawLoaded(true);
+        if (!bundle?.Excalidraw) throw new Error('Excalidraw bundle loaded but component not found');
+        ready(bundle);
       } catch (e: any) {
         console.error('[Canvas] Failed to load Excalidraw:', e);
         setLoadError(e.message || 'Failed to load canvas editor');
       }
-    };
-
-    loadExcalidraw();
+    })();
   }, [isInstalled, sceneReady, isExcalidrawLoaded, loadError]);
 
-  const saveThumbnailAsync = useCallback(async (elements: any[], appState: any, files: any) => {
-    if (!currentCanvasId) return;
+  /** The scene as saved: without live collaborator state. */
+  const snapshot = (): Scene | null => {
+    const api = excalidrawApiRef.current;
+    if (!api) return null;
+    const { collaborators, ...appState } = api.getAppState();
+    return { elements: api.getSceneElements(), appState, files: api.getFiles() };
+  };
+  const flashStatus = (status: SaveStatus, ms: number) => {
+    setSaveStatus(status);
+    if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    statusTimerRef.current = setTimeout(() => setSaveStatus('idle'), ms);
+  };
+  const saveThumbnail = useCallback(async (scene: Scene) => {
+    const bundle = (window as any).ExcalidrawBundle;
+    const elements = scene.elements.filter((el: any) => !el.isDeleted);
+    if (!currentCanvasId || !bundle?.exportToSvg || !elements.length) return;
     try {
-      const bundle = (window as any).ExcalidrawBundle;
-      if (!bundle?.exportToSvg) return;
-      const nonDeletedElements = elements.filter((el: any) => !el.isDeleted);
-      if (!nonDeletedElements.length) return;
-      const svg: SVGSVGElement = await bundle.exportToSvg({
-        elements: nonDeletedElements,
-        appState: { ...appState, exportWithDarkMode: theme === 'dark', exportBackground: true },
-        files,
-      });
+      const svg: SVGSVGElement = await bundle.exportToSvg({ elements, appState: { ...scene.appState, exportWithDarkMode: theme === 'dark', exportBackground: true }, files: scene.files });
       await window.electron.canvasSaveThumbnail(currentCanvasId, svg.outerHTML);
-    } catch { /* thumbnail failure is non-critical */ }
+    } catch { /* a missing thumbnail is not worth an error */ }
   }, [currentCanvasId, theme]);
-
-  const handleSaveNow = useCallback(async () => {
-    if (!currentCanvasId || !excalidrawApiRef.current) return;
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+  /** Saves the scene and its thumbnail, showing the status for `statusMs`; false if the scene could not be saved. */
+  const save = useCallback(async (scene: Scene | null, statusMs: number): Promise<boolean> => {
+    if (!currentCanvasId || !scene) return true;
     setSaveStatus('saving');
     try {
-      const elements = excalidrawApiRef.current.getSceneElements();
-      const { collaborators, ...savableAppState } = excalidrawApiRef.current.getAppState();
-      const files = excalidrawApiRef.current.getFiles();
-      await window.electron.canvasSaveScene(currentCanvasId, { elements, appState: savableAppState, files });
-      void saveThumbnailAsync(elements, savableAppState, files);
-      setSaveStatus('saved');
-      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
-      statusTimerRef.current = setTimeout(() => setSaveStatus('idle'), 5_000);
+      await window.electron.canvasSaveScene(currentCanvasId, scene);
+      void saveThumbnail(scene);
+      flashStatus('saved', statusMs);
+      return true;
     } catch {
       setSaveStatus('error');
+      return false;
     }
-  }, [currentCanvasId, saveThumbnailAsync]);
-
-  // Auto-save with size-adaptive debounce
-  const handleSceneChange = useCallback((elements: any[], appState: any, files: any) => {
-    if (!currentCanvasId) return;
+  }, [currentCanvasId, saveThumbnail]);
+  const cancelAutosave = () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-
-    const estimatedSize = JSON.stringify({ elements, files }).length;
-    const debounceMs = estimatedSize > 5_000_000 ? 30_000 : 10_000;
-
-    saveTimerRef.current = setTimeout(async () => {
-      setSaveStatus('saving');
-      try {
-        const { collaborators, ...savableAppState } = appState;
-        await window.electron.canvasSaveScene(currentCanvasId!, { elements, appState: savableAppState, files });
-        void saveThumbnailAsync(elements, savableAppState, files);
-        setSaveStatus('saved');
-        if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
-        statusTimerRef.current = setTimeout(() => setSaveStatus('idle'), 1_500);
-      } catch {
-        setSaveStatus('error');
-      }
-    }, debounceMs);
-  }, [currentCanvasId, saveThumbnailAsync]);
-
-  // Export as PNG image
-  const handleExportImage = useCallback(async () => {
-    if (!excalidrawApiRef.current) return;
+    saveTimerRef.current = null;
+  };
+  /** Saves the scene as it is now. */
+  const saveNow = () => {
+    cancelAutosave();
+    return save(snapshot(), 5_000);
+  };
+  /** Saves and waits for the thumbnail too, before the window goes away. */
+  const saveForClose = async () => {
+    cancelAutosave();
+    const scene = snapshot();
+    if (!currentCanvasId || !scene) return;
+    // Nothing drawn after this snapshot would be saved: no editing until the window goes, or the save fails.
+    const editable = (on: boolean) => excalidrawApiRef.current?.updateScene({ appState: { viewModeEnabled: !on } });
+    editable(false);
     try {
-      const bundle = (window as any).ExcalidrawBundle;
-      if (!bundle?.exportToBlob) return;
-      const elements = excalidrawApiRef.current.getSceneElements();
-      const appState = excalidrawApiRef.current.getAppState();
-      const files = excalidrawApiRef.current.getFiles();
-      const blob = await bundle.exportToBlob({
-        elements,
-        appState: { ...appState, exportWithDarkMode: theme === 'dark' },
-        files,
-        mimeType: 'image/png',
-      });
-      // Convert blob to buffer and save via clipboard or file dialog
-      const buffer = await blob.arrayBuffer();
-      const uint8 = new Uint8Array(buffer);
-      // Write to temp file and let user save
-      const dataUrl = URL.createObjectURL(blob);
+      await window.electron.canvasSaveScene(currentCanvasId, scene);
+    } catch (error) {
+      editable(true);
+      throw error;
+    }
+    await saveThumbnail(scene);
+  };
+
+  // Autosave after a pause; longer for big scenes.
+  const handleSceneChange = (elements: any[], appState: any, files: any) => {
+    if (!currentCanvasId) return;
+    cancelAutosave();
+    const delay = JSON.stringify({ elements, files }).length > 5_000_000 ? 30_000 : 10_000;
+    const { collaborators, ...savable } = appState;
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      void save({ elements, appState: savable, files }, 1_500);
+    }, delay);
+  };
+
+  const exportPng = async () => {
+    const bundle = (window as any).ExcalidrawBundle;
+    const scene = snapshot();
+    if (!bundle?.exportToBlob || !scene) return null;
+    return bundle.exportToBlob({ ...scene, appState: { ...scene.appState, exportWithDarkMode: theme === 'dark' }, mimeType: 'image/png' }) as Promise<Blob>;
+  };
+  const exportImage = async () => {
+    try {
+      const blob = await exportPng();
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = dataUrl;
+      a.href = url;
       a.download = `${title.replace(/[/\\?%*:|"<>]/g, '-')}.png`;
       a.click();
-      URL.revokeObjectURL(dataUrl);
+      URL.revokeObjectURL(url);
     } catch (e) {
       console.error('[Canvas] Export image failed:', e);
     }
-  }, [title, theme]);
-
-  // New canvas (save current + open new)
-  const handleNewCanvas = useCallback(async () => {
-    await handleSaveNow();
-    const title = await generateCanvasTitle();
-    const canvas = await window.electron.canvasCreate({ title });
-    setCurrentCanvasId(canvas.id);
-    setTitle(canvas.title);
-    initialSceneRef.current = null;
-    if (excalidrawApiRef.current) {
-      excalidrawApiRef.current.resetScene();
+  };
+  const copyImage = async () => {
+    try {
+      const blob = await exportPng();
+      if (!blob) return;
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      flashStatus('saved', 1_500);
+    } catch (e) {
+      console.error('[Canvas] Copy as image failed:', e);
     }
-  }, [handleSaveNow]);
-
-  // Reset canvas
-  const handleReset = useCallback(() => {
-    if (excalidrawApiRef.current) {
-      excalidrawApiRef.current.resetScene();
-    }
-  }, []);
-
-  // Export JSON
-  const handleExportJSON = useCallback(async () => {
-    if (!currentCanvasId) return;
-    await window.electron.canvasExport(currentCanvasId, 'json');
-  }, [currentCanvasId]);
-
-  const handleToggleTheme = useCallback(() => {
-    const newTheme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(newTheme);
-    localStorage.setItem('canvas-theme', newTheme);
-    if (excalidrawApiRef.current) {
-      excalidrawApiRef.current.updateScene({ appState: { theme: newTheme } });
-    }
-  }, [theme]);
-
-  const handleTitleChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const newTitle = e.target.value;
-    setTitle(newTitle);
-    if (currentCanvasId) {
-      window.electron.canvasUpdate(currentCanvasId, { title: newTitle });
-    }
-  }, [currentCanvasId]);
-
-  const handleInstall = useCallback(async () => {
+  };
+  // A new canvas opens in its own window; this one closes once its drawing is saved (see openCanvasWindow).
+  const newCanvas = () => window.electron.openCanvasWindow('create');
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    localStorage.setItem('canvas-theme', next);
+    excalidrawApiRef.current?.updateScene({ appState: { theme: next } });
+  };
+  const install = async () => {
     setInstallStatus({ status: 'downloading', progress: 0 });
     try {
       await window.electron.canvasInstall();
     } catch (e: any) {
       setInstallStatus({ status: 'error', error: e.message || 'Installation failed' });
     }
-  }, []);
+  };
 
-  // Copy canvas as image to clipboard
-  const handleCopyAsImage = useCallback(async () => {
-    if (!excalidrawApiRef.current) return;
-    try {
-      const bundle = (window as any).ExcalidrawBundle;
-      if (!bundle?.exportToBlob) return;
-      const elements = excalidrawApiRef.current.getSceneElements();
-      const { collaborators, ...appState } = excalidrawApiRef.current.getAppState();
-      const files = excalidrawApiRef.current.getFiles();
-      const blob = await bundle.exportToBlob({
-        elements, appState: { ...appState, exportWithDarkMode: theme === 'dark' }, files, mimeType: 'image/png',
-      });
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      setSaveStatus('saved');
-      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
-      statusTimerRef.current = setTimeout(() => setSaveStatus('idle'), 1_500);
-    } catch (e) {
-      console.error('[Canvas] Copy as image failed:', e);
-    }
-  }, [theme]);
+  const icon = (Icon: React.ComponentType<{ className?: string }>) => <Icon className="w-4 h-4" />;
+  const panel = useActionPanel([
+    { title: 'Export Image', icon: icon(Image), shortcut: ['⇧', '⌘', 'E'], execute: exportImage },
+    { title: 'Copy as Image', icon: icon(Copy), shortcut: ['⇧', '⌘', 'C'], execute: copyImage },
+    { title: 'Save to Disk', icon: icon(Download), execute: () => currentCanvasId && window.electron.canvasExport(currentCanvasId, 'json') },
+    { title: 'New Canvas', icon: icon(FilePlus), shortcut: ['⌘', 'N'], execute: newCanvas },
+    { title: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode', icon: icon(theme === 'dark' ? Sun : Moon), execute: toggleTheme },
+    { title: 'Reset Canvas', icon: icon(RotateCcw), execute: () => excalidrawApiRef.current?.resetScene() },
+  ]);
 
-  const actions = useMemo(() => [
-    { title: 'Export Image', icon: <Image className="w-4 h-4" />, shortcut: ['⇧', '⌘', 'E'], execute: handleExportImage },
-    { title: 'Copy as Image', icon: <Copy className="w-4 h-4" />, shortcut: ['⇧', '⌘', 'C'], execute: handleCopyAsImage },
-    { title: 'Save to Disk', icon: <Download className="w-4 h-4" />, shortcut: [] as string[], execute: handleExportJSON },
-    { title: 'New Canvas', icon: <FilePlus className="w-4 h-4" />, shortcut: ['⌘', 'N'], execute: handleNewCanvas },
-    { title: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode', icon: theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />, shortcut: [] as string[], execute: handleToggleTheme },
-    { title: 'Reset Canvas', icon: <RotateCcw className="w-4 h-4" />, shortcut: [] as string[], execute: handleReset },
-  ], [theme, handleExportImage, handleCopyAsImage, handleExportJSON, handleNewCanvas, handleToggleTheme, handleReset]);
-
-  // Keyboard shortcuts
+  // Capture phase: ahead of Excalidraw's own key handling.
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      // When actions menu is open: navigate and execute
-      if (showActions) {
-        if (e.key === 'ArrowDown') {
-          e.preventDefault();
-          e.stopPropagation();
-          setSelectedActionIndex((i) => Math.min(i + 1, actions.length - 1));
-          return;
-        }
-        if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          e.stopPropagation();
-          setSelectedActionIndex((i) => Math.max(0, i - 1));
-          return;
-        }
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation();
-          actions[selectedActionIndex]?.execute();
-          setShowActions(false);
-          return;
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          setShowActions(false);
-          return;
-        }
-        if (e.key === 'k' && e.metaKey) {
-          e.preventDefault();
-          e.stopPropagation();
-          setShowActions(false);
-          return;
-        }
-        return;
-      }
-
+    const onKey = (e: KeyboardEvent) => {
+      if (panel.handleKey(e) || panel.open) return;
       if (e.key === 's' && e.metaKey) {
         e.preventDefault();
-        handleSaveNow();
-        return;
-      }
-      if (e.key === 'e' && e.metaKey && e.shiftKey) {
+        void saveNow();
+      } else if (e.key === 'Escape') {
         e.preventDefault();
-        handleExportImage();
-        return;
-      }
-      if (e.key === 'c' && e.metaKey && e.shiftKey) {
-        e.preventDefault();
-        handleCopyAsImage();
-        return;
-      }
-      if (e.key === 'n' && e.metaKey) {
-        e.preventDefault();
-        handleNewCanvas();
-        return;
-      }
-      if (e.key === 'k' && e.metaKey) {
-        e.preventDefault();
-        setShowActions((v) => !v);
-        setSelectedActionIndex(0);
-        return;
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        // Save scene + thumbnail before closing
-        if (currentCanvasId && excalidrawApiRef.current) {
-          const elements = excalidrawApiRef.current.getSceneElements();
-          const { collaborators, ...appState } = excalidrawApiRef.current.getAppState();
-          const files = excalidrawApiRef.current.getFiles();
-          Promise.all([
-            window.electron.canvasSaveScene(currentCanvasId, { elements, appState, files }),
-            saveThumbnailAsync(elements, appState, files),
-          ]).finally(() => window.close());
-        } else {
-          window.close();
-        }
-        return;
+        // Closing asks for the final save (see onCanvasSaveBeforeClose); a failed save keeps the window open.
+        window.close();
       }
     };
-    // Use capture phase so we intercept before Excalidraw's own handlers
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, [showActions, selectedActionIndex, actions, handleSaveNow, handleExportImage, handleCopyAsImage, handleNewCanvas, currentCanvasId, saveThumbnailAsync]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
 
-  // Load library items sent from main process (via "Add to Excalidraw" in library browser)
-  useEffect(() => {
-    const cleanup = window.electron.onCanvasAddLibrary?.((payload) => {
-      const items = payload?.libraryItems;
-      if (!items?.length || !excalidrawApiRef.current) return;
-      const api = excalidrawApiRef.current;
-      if (typeof api.updateLibrary === 'function') {
-        api.updateLibrary({ libraryItems: items, merge: true, openLibraryMenu: true });
-      } else {
-        api.updateScene({ libraryItems: items });
-      }
-    });
-    return cleanup;
-  }, []);
-
-  // After each canvas mount, scroll to fit all elements so they're always visible.
-  // The saved scrollX/scrollY can be misaligned if the window size changed between
-  // sessions, leaving elements off-screen and impossible to click on.
+  // Fit the saved scene into view on open: saved scroll offsets can strand elements off-screen in a resized window.
   useEffect(() => {
     if (!sceneReady || !initialSceneRef.current?.elements?.length) return;
     const timer = setTimeout(() => {
       const api = excalidrawApiRef.current;
-      if (!api) return;
-      const elements = api.getSceneElements?.();
-      if (elements?.length) {
-        api.scrollToContent?.(elements, { fitToContent: true, animate: false });
-      }
+      const elements = api?.getSceneElements?.();
+      if (elements?.length) api.scrollToContent?.(elements, { fitToContent: true, animate: false });
     }, 150);
     return () => clearTimeout(timer);
   }, [excalidrawKey, sceneReady]);
 
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
-    };
-  }, []);
-
-  // Save scene + thumbnail before the canvas window closes
-  useEffect(() => {
-    const cleanup = window.electron.onCanvasSaveBeforeClose(() => {
-      const doClose = async () => {
-        if (!currentCanvasId || !excalidrawApiRef.current) return;
-        const elements = excalidrawApiRef.current.getSceneElements();
-        const { collaborators, ...appState } = excalidrawApiRef.current.getAppState();
-        const files = excalidrawApiRef.current.getFiles();
-        await window.electron.canvasSaveScene(currentCanvasId, { elements, appState, files });
-        await saveThumbnailAsync(elements, appState, files);
-      };
-      doClose().finally(() => {
-        window.electron.canvasSaveComplete();
-      });
+  // Main asks for a final save before closing the window; a failed save keeps it open, showing the error.
+  useEffect(() => window.electron.onCanvasSaveBeforeClose(() => {
+    saveForClose().then(() => window.electron.canvasSaveComplete(true), () => {
+      setSaveStatus('error');
+      window.electron.canvasSaveComplete(false);
     });
-    return cleanup;
-  }, [currentCanvasId, saveThumbnailAsync]);
+  }), [currentCanvasId, saveThumbnail]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Install screen
   if (isInstalled === false) {
@@ -539,7 +373,7 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
           {installStatus?.status === 'error' ? (
             <>
               <p className="text-[12px] text-red-400 mb-4">{installStatus.error || 'Download failed'}</p>
-              <button onClick={handleInstall} className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg border border-[var(--snippet-divider-strong)] bg-white/[0.14] text-[14px] font-medium text-[var(--text-primary)] hover:bg-white/[0.2] transition-colors">
+              <button onClick={install} className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg border border-[var(--snippet-divider-strong)] bg-white/[0.14] text-[14px] font-medium text-[var(--text-primary)] hover:bg-white/[0.2] transition-colors">
                 Retry Download
               </button>
             </>
@@ -553,7 +387,7 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
               </p>
             </>
           ) : (
-            <button onClick={handleInstall} className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg border border-[var(--snippet-divider-strong)] bg-white/[0.14] text-[14px] font-medium text-[var(--text-primary)] hover:bg-white/[0.2] transition-colors">
+            <button onClick={install} className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg border border-[var(--snippet-divider-strong)] bg-white/[0.14] text-[14px] font-medium text-[var(--text-primary)] hover:bg-white/[0.2] transition-colors">
               Download & Install
             </button>
           )}
@@ -570,16 +404,18 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
     );
   }
 
-  if (loadError) {
+  if (openError !== null || loadError) {
     return (
       <div className="flex-1 flex items-center justify-center">
         <div className="text-center max-w-sm">
           <div className="text-4xl mb-3">⚠️</div>
-          <p className="text-[14px] font-medium text-white/70 mb-1">Failed to load canvas</p>
-          <p className="text-[12px] text-white/40 mb-4">{loadError}</p>
-          <button onClick={() => { setLoadError(null); setIsExcalidrawLoaded(false); }} className="px-4 py-2 rounded-lg text-[13px] font-medium text-white bg-indigo-500/20">
-            Retry
-          </button>
+          <p className="text-[14px] font-medium text-white/70 mb-1">{openError !== null ? t('canvas.openFailed') : 'Failed to load canvas'}</p>
+          <p className="text-[12px] text-white/40 mb-4">{openError === NOT_LISTED ? t('canvas.notListed') : openError ?? loadError}</p>
+          {openError === null && (
+            <button onClick={() => { setLoadError(null); setIsExcalidrawLoaded(false); }} className="px-4 py-2 rounded-lg text-[13px] font-medium text-white bg-indigo-500/20">
+              Retry
+            </button>
+          )}
         </div>
       </div>
     );
@@ -619,7 +455,10 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
       <div className="h-[38px] flex items-center justify-center" style={{ WebkitAppRegion: 'drag' } as any}>
         <input
           value={title}
-          onChange={handleTitleChange}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            if (currentCanvasId) window.electron.canvasUpdate(currentCanvasId, { title: e.target.value });
+          }}
           className="max-w-[260px] appearance-none bg-transparent p-0 text-center text-[12px] leading-[38px] text-white/50 font-medium outline-none"
           style={{ WebkitAppRegion: 'no-drag' } as any}
           placeholder="Canvas title..."
@@ -668,93 +507,19 @@ const CanvasEditorView: React.FC<CanvasEditorViewProps> = ({ mode, canvasId }) =
         ) : null}
       </div>
 
-      {/* Actions overlay — matches Snippets pattern */}
-      {showActions && (
-        <div
-          className="fixed inset-0 z-50"
-          onClick={() => setShowActions(false)}
-          style={{ background: 'var(--bg-scrim)' }}
-        >
-          <div
-            className="absolute bottom-12 right-3 w-80 max-h-[65vh] rounded-xl overflow-hidden flex flex-col shadow-2xl"
-            style={
-              isNativeLiquidGlass
-                ? {
-                    background: 'rgba(var(--surface-base-rgb), 0.72)',
-                    backdropFilter: 'blur(44px) saturate(155%)',
-                    WebkitBackdropFilter: 'blur(44px) saturate(155%)',
-                    border: '1px solid rgba(var(--on-surface-rgb), 0.22)',
-                    boxShadow: '0 18px 38px -12px rgba(var(--backdrop-rgb), 0.26)',
-                  }
-                : isGlassyTheme
-                ? {
-                    background: 'linear-gradient(160deg, rgba(var(--on-surface-rgb), 0.08), rgba(var(--on-surface-rgb), 0.01)), rgba(var(--surface-base-rgb), 0.42)',
-                    backdropFilter: 'blur(96px) saturate(190%)',
-                    WebkitBackdropFilter: 'blur(96px) saturate(190%)',
-                    border: '1px solid rgba(var(--on-surface-rgb), 0.05)',
-                  }
-                : {
-                    background: 'var(--card-bg)',
-                    backdropFilter: 'blur(40px)',
-                    WebkitBackdropFilter: 'blur(40px)',
-                    border: '1px solid var(--border-primary)',
-                  }
-            }
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex-1 overflow-y-auto py-1">
-              {actions.map((action, idx) => (
-                <div
-                  key={idx}
-                  className={`mx-1 px-2.5 py-1.5 rounded-lg border border-transparent flex items-center gap-2.5 cursor-pointer transition-colors hover:bg-[var(--overlay-item-hover-bg)] text-[var(--text-secondary)] ${
-                    idx === selectedActionIndex ? 'bg-[var(--action-menu-selected-bg)]' : ''
-                  }`}
-                  style={
-                    idx === selectedActionIndex
-                      ? {
-                          background: 'var(--action-menu-selected-bg)',
-                          borderColor: 'var(--action-menu-selected-border)',
-                          boxShadow: 'var(--action-menu-selected-shadow)',
-                        }
-                      : undefined
-                  }
-                  onMouseMove={() => setSelectedActionIndex(idx)}
-                  onClick={() => { action.execute(); setShowActions(false); }}
-                >
-                  {action.icon && (
-                    <span className="text-[var(--text-muted)]">{action.icon}</span>
-                  )}
-                  <span className="flex-1 text-sm truncate">{action.title}</span>
-                  {action.shortcut.length > 0 && (
-                    <span className="flex items-center gap-0.5">
-                      {action.shortcut.map((k, keyIdx) => (
-                        <kbd
-                          key={`${idx}-${keyIdx}`}
-                          className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded bg-[var(--kbd-bg)] text-[11px] font-medium text-[var(--text-muted)]"
-                        >
-                          {k}
-                        </kbd>
-                      ))}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {panel.panel}
 
       {/* Footer — uses ExtensionActionFooter for consistent styling */}
       <ExtensionActionFooter
         leftContent={<span className="truncate">{renderSaveStatus()}</span>}
         primaryAction={{
           label: 'Save',
-          onClick: handleSaveNow,
+          onClick: () => void saveNow(),
           shortcut: ['⌘', 'S'],
         }}
         actionsButton={{
           label: 'Actions',
-          onClick: () => setShowActions((v) => !v),
+          onClick: () => panel.setOpen(!panel.open),
           shortcut: ['⌘', 'K'],
         }}
       />

@@ -21,10 +21,6 @@ function hexToRgb(hex: string): [number, number, number] {
   ];
 }
 
-export function normalizeBaseColorHex(value: string): string {
-  return normalizeHex(value);
-}
-
 export function applyBaseColor(baseColor: string): void {
   const [r, g, b] = hexToRgb(baseColor);
   document.documentElement.style.setProperty('--sc-base-rgb', `${r}, ${g}, ${b}`);

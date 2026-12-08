@@ -50,9 +50,9 @@ consuming local resources.
   ([sign-macos.cjs](../../../scripts/sign-macos.cjs)) paired with the workflow's
   `--verify` step. `mac.identity: null` alone leaves a linker-only signature
   that breaks macOS TCC identity matching.
-- **In-app updates disabled**: keep `griff.updatesEnabled: false` in
-  `package.json` (`ensureAppUpdaterConfigured` checks it before loading the
-  updater; `--publish never` alone does not disable runtime checks).
+- **In-app updates disabled**: the app ships no updater; keep
+  `griff.updatesEnabled: false` in `package.json` as the record that none is
+  wanted (`--publish never` only affects packaging).
 - **Local replacement**: installing or replacing the running app is a separate
   task; the first switch from SuperCmd follows
   [migrate-from-supercmd](../migrate-from-supercmd/SKILL.md). Ad-hoc builds may require the owner to re-approve Gatekeeper or re-grant
